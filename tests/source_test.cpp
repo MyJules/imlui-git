@@ -3,6 +3,7 @@
 import std;
 
 import git.git_program;
+import git.git_reader;
 import git.parse;
 import git.path_text;
 import git.types;
@@ -18,6 +19,9 @@ using namespace std::string_view_literals;
 using git::Change;
 using git::LineKind;
 using git::RefKind;
+
+fs::path thisProgram;
+constexpr std::string_view versionVariable = "TEST_GIT_VERSION";
 
 // Fixed text
 
@@ -156,6 +160,10 @@ void testParseOther() {
           "the user's filter wins, another runs nothing");
     check(map.size() == 3, "and an empty `process` doesn't take the user's `clean` away");
     check(git::safeFilters("global\0filter.lfs.clean\ngit-lfs clean\0"sv).empty(), "nothing to keep out");
+
+    check(git::parseVersion("git version 2.54.0.windows.1\n") == std::pair{2, 54}, "git's version");
+    check(git::parseVersion("git version 3.1\n") == std::pair{3, 1}, "a short one");
+    check(git::parseVersion("something else 2.40\n") == std::pair{0, 0}, "none");
 }
 
 /// Each name is another text, and comes back from it: two of them must never name one file.
@@ -515,6 +523,55 @@ void testErrors() {
     same(errorOf([&] { (void)source.info(stop.get_token()); }), "Stopped", "stopped before it starts");
 }
 
+void testOldGit() {
+    Folder folder{"old git"};
+    // This program stands in for it: see main().
+    fs::copy_file(thisProgram, folder.path / (gitFile.extension() == ".exe" ? "git.exe" : "git"));
+    const auto with = [&](const std::string& version) {
+        wrap::Environment environment = testEnvironment;
+        std::erase_if(environment, [](const auto& variable) { return variable.first == "PATH"; });
+        environment.emplace_back("PATH", git::textOf(folder.path));
+        environment.emplace_back(versionVariable, version);
+        git::GitProgram source{folder.path, environment};
+        return errorOf([&] { (void)source.status({}); });
+    };
+    check(with("git version 2.30.2").starts_with("This needs git 2.31 or newer, and there is git version 2.30.2"),
+          "an old git");
+    check(with("git version 1.9.5.msysgit.1").starts_with("This needs git 2.31 or newer"), "a very old one");
+    check(!with("git version 2.31.0").contains("This needs"), "the oldest that will do");
+}
+
+/// With `core.worktree` the files are where git finds another repository, or none.
+void testFilesElsewhere() {
+    Repo here{"elsewhere"}, other{"another"};
+    here.write("a", "1\n");
+    here.commit("Here");
+    other.write("b", "1\n");
+    other.commit("Another");
+    Folder plain{"plain"};
+    for (const fs::path& files : {other.folder.path, plain.path}) {
+        here.git({"config", "core.worktree", git::textOf(files)});
+        auto source = here.source();
+        same(subjects(source.log({}, {})), "Here", "its own commits");
+        std::ofstream{files / "a"} << "2\n";
+        check(std::ranges::contains(source.status({}), "a", &git::WorkFile::path), "its files are there");
+        same(source.workDiff("a", false, {}).lines.size(), 3, "a diff");
+        source.stage({"a"}, {});
+        source.makeCommit("Here again", {});
+        same(subjects(source.log({}, {})), "Here again, Here", "a commit");
+        same(other.git({"log", "--format=%s"}), "Another", "not in the other one");
+        here.git({"reset", "-q", "--hard", "HEAD~1"});
+    }
+#if !defined(_WIN32)
+    Folder odd{"new\nline"};
+    runGit(odd.path, {"init", "-q", "-b", "main"});
+    std::ofstream{odd.path / "a"} << "1\n";
+    git::GitProgram source{odd.path, testEnvironment};
+    source.stageAll({});
+    check(!source.makeCommit("One", {}).empty() && !source.info({}).merging, "a folder with a newline in its name");
+#endif
+}
+
 /// A repository whose config names programs to run, and a user's config that changes what git prints.
 void testHostile() {
     Repo repo{"hostile"};
@@ -658,7 +715,13 @@ void testTogether() {
 
 } // namespace
 
-int main() {
+int main(int, char** arguments) {
+    for (const auto& [name, value] : wrap::environment())
+        if (name == versionVariable) { // testOldGit() runs this as git
+            std::cout << value << '\n';
+            return 0;
+        }
+    thisProgram = arguments[0];
     testParseLog();
     testParseCommit();
     testParseStatus();
@@ -672,6 +735,7 @@ int main() {
     const std::pair<std::string_view, void (*)()> tests[] = {
         {"process", testProcess}, {"empty", testEmpty},       {"history", testHistory},     {"upstream", testUpstream},
         {"changes", testChanges}, {"conflict", testConflict}, {"submodule", testSubmodule}, {"text", testText},
-        {"errors", testErrors},   {"hostile", testHostile},   {"together", testTogether}};
+        {"errors", testErrors},   {"hostile", testHostile},   {"together", testTogether},   {"old git", testOldGit},
+        {"elsewhere", testFilesElsewhere}};
     return runTests(tests);
 }

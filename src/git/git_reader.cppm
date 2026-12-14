@@ -35,6 +35,8 @@ protected:
         std::filesystem::path git; ///< the program
         std::filesystem::path root;
         std::filesystem::path own; ///< the folder git keeps this work tree's state in
+        /// Options that name the two, "" where git finds them from `root` by itself.
+        Arguments named{};
     };
 
     Repository repository(const std::stop_token& stop);
@@ -99,8 +101,9 @@ private:
     std::optional<Repository> m_repository;
 };
 
-/// git's bytes as the path of a file.
+/// git's bytes as the path of a file, and back.
 [[nodiscard]] std::filesystem::path pathOf(std::string_view bytes);
+[[nodiscard]] std::string textOf(const std::filesystem::path& path);
 
 } // namespace git
 
@@ -114,6 +117,7 @@ namespace fs = std::filesystem;
 
 constexpr std::size_t maxPatch = 8 * 1024 * 1024; ///< what is read of a diff
 constexpr std::ptrdiff_t maxUntracked = 1000;     ///< more are shown by folder
+constexpr std::pair oldestGit{2, 31};
 
 /// Settings that keep git from running programs, writing, or printing by the user's taste.
 constexpr std::string_view settings[] = {
@@ -215,6 +219,15 @@ fs::path pathOf(std::string_view bytes) {
 #endif
 }
 
+std::string textOf(const fs::path& path) {
+#if defined(_WIN32)
+    const std::u8string text = path.generic_u8string();
+    return {text.begin(), text.end()};
+#else
+    return path.native();
+#endif
+}
+
 GitReader::GitReader(fs::path folder, wrap::Environment environment)
     : m_folder{std::move(folder)}, m_environment{cleanEnvironment(std::move(environment))} {}
 
@@ -225,8 +238,14 @@ GitReader::Repository GitReader::repository(const std::stop_token& stop) {
     const auto program = wrap::findProgram("git", m_environment);
     if (!program) throw std::runtime_error{"git isn't installed, or isn't in PATH"};
 
-    const wrap::Output top = runIn({.git = *program, .root = m_folder, .own = {}},
-                                   {"rev-parse", "--show-toplevel", "--absolute-git-dir"}, m_environment, stop);
+    Repository found{.git = *program, .root = m_folder, .own = {}, .named = {}};
+    const auto ask = [&](Arguments arguments) { return runIn(found, std::move(arguments), m_environment, stop); };
+    // An older one doesn't know GIT_CONFIG_COUNT, and would run the filters that a repository's config names.
+    if (const wrap::Output version = ask({"version"}); parseVersion(version.out) < oldestGit)
+        throw std::runtime_error{std::format("This needs git {}.{} or newer, and there is {}", oldestGit.first,
+                                             oldestGit.second, cleanText(firstLine(version.out)))};
+    // One by one: a folder's name may have a newline in it.
+    const wrap::Output top = ask({"rev-parse", "--show-toplevel"});
     if (top.exitCode != 0) {
         if (top.err.contains("not a git repository"))
             throw std::runtime_error{pathText(m_folder) + " isn't in a git repository"};
@@ -234,10 +253,18 @@ GitReader::Repository GitReader::repository(const std::stop_token& stop) {
             throw std::runtime_error{"This repository has no work tree: it is a bare one, or the .git folder itself"};
         throw std::runtime_error{errorText(top.err)};
     }
-    std::string_view folders = top.out;
-    if (folders.ends_with('\n')) folders.remove_suffix(1);
-    const std::size_t line = folders.rfind('\n');
-    m_repository = {.git = *program, .root = pathOf(folders.substr(0, line)), .own = pathOf(folders.substr(line + 1))};
+    const auto folder = [](const wrap::Output& output) {
+        return pathOf(std::string_view{output.out}.substr(0, output.out.size() - (output.out.ends_with('\n') ? 1 : 0)));
+    };
+    found.own = folder(ask({"rev-parse", "--absolute-git-dir"}));
+    found.root = folder(top);
+    if (found.root != m_folder) {
+        // With core.worktree the files may be where git finds no repository, or another one.
+        const wrap::Output there = ask({"rev-parse", "--absolute-git-dir"});
+        if (there.exitCode != 0 || folder(there) != found.own)
+            found.named = {"--git-dir=" + textOf(found.own), "--work-tree=" + textOf(found.root)};
+    }
+    m_repository = std::move(found);
     return *m_repository;
 }
 
@@ -245,6 +272,7 @@ wrap::Output GitReader::runIn(const Repository& at, Arguments arguments, wrap::E
                               const std::stop_token& stop, std::function<bool(std::string_view)> read) {
     std::error_code ec;
     if (!fs::is_directory(at.root, ec)) throw std::runtime_error{"There is no folder " + pathText(at.root)};
+    arguments.insert_range(arguments.begin(), at.named);
     wrap::Output output = wrap::run({.file = at.git,
                                      .arguments = std::move(arguments),
                                      .folder = at.root,

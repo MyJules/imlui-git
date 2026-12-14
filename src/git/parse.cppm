@@ -33,6 +33,9 @@ struct Status {
     std::vector<WorkFile> files;
     bool operator==(const Status&) const = default;
 };
+/// The first two numbers of "git version 2.31.1"; zeros when it says something else.
+[[nodiscard]] std::pair<int, int> parseVersion(std::string_view text);
+
 /// `git status --porcelain=v2 --branch -z`.
 [[nodiscard]] Status parseStatus(std::string_view text);
 
@@ -299,6 +302,11 @@ CommitDetails parseCommit(std::string_view text) {
     details.body.erase(details.body.find_last_not_of('\n') + 1);
     details.files = parseFiles(reader.rest());
     return details;
+}
+
+std::pair<int, int> parseVersion(std::string_view text) {
+    if (!takePrefix(text, "git version ")) return {};
+    return {number(text), numberAfter(text, ".")};
 }
 
 Status parseStatus(std::string_view text) {

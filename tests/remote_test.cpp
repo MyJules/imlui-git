@@ -166,6 +166,12 @@ void testDiverged() {
     check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "what the user usually does");
     r.here.git({"config", "branch.main.rebase", "false"});
     check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "for this branch");
+    r.here.git({"config", "branch.main.rebase", ""});
+    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "an empty value is no");
+    r.here.git({"config", "--unset", "branch.main.rebase"});
+    r.here.git({"config", "--unset", "pull.rebase"});
+    std::ofstream{r.here.folder.path / ".git/config", std::ios::app} << "[pull]\n\trebase\n";
+    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "a name alone is yes");
     check(source.integrate(PullWay::Merge, {}).result == PullResult::Merged, "merged");
     check(r.here.git({"log", "-1", "--format=%p"}).contains(' '), "a merge commit");
     r.here.git({"reset", "-q", "--hard", "HEAD~1"});

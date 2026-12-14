@@ -251,10 +251,6 @@ std::string listed(std::string text, const std::vector<std::string>& paths) {
     return text;
 }
 
-std::string textOf(const fs::path& path) {
-    const std::u8string text = path.generic_u8string();
-    return {text.begin(), text.end()};
-}
 
 std::string readFile(const fs::path& path) {
     std::ifstream file{path, std::ios::binary};
@@ -362,6 +358,7 @@ std::string GitProgram::finish(const std::function<void()>& waits) {
 wrap::Output GitProgram::write(Arguments arguments, std::string_view input, bool apart,
                                const wrap::Environment& extra) {
     const Repository at = repository({});
+    arguments.insert_range(arguments.begin(), at.named);
     wrap::Environment environment = m_environment;
     for (const auto& [name, value] : extra) {
         std::erase_if(environment, [&](const auto& variable) { return variable.first == name; });
@@ -425,8 +422,11 @@ void GitProgram::stageAll(std::stop_token stop) {
     changing(stop, [&] {
         if (conflicts().empty()) return writeOrThrow({"add", "--all"});
         std::vector<std::string> names;
-        for (const WorkFile& file : workFiles("normal", {}))
-            if (file.unstaged && file.unstaged != Change::Conflicted) names.push_back(file.path);
+        for (const WorkFile& file : workFiles("normal", {})) {
+            if (!file.unstaged || file.unstaged == Change::Conflicted) continue;
+            names.push_back(file.path);
+            if (file.unstaged == Change::Renamed) names.push_back(file.oldPath);
+        }
         add(names);
     });
 }
@@ -1102,6 +1102,7 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
 
 wrap::Output GitProgram::talk(Arguments arguments, const Progress& progress, const std::stop_token& stop) {
     const Repository at = repository(stop);
+    arguments.insert_range(arguments.begin(), at.named);
     std::string line, last;
     const auto read = [&](std::string_view bytes) {
         for (const char c : bytes) {
@@ -1131,7 +1132,8 @@ std::string GitProgram::setting(const std::string& name, const std::stop_token& 
     const wrap::Output output = run({"config", "--get", name}, stop);
     if (output.exitCode != 0) return {};
     std::string value = firstLine(output.out);
-    if (value.empty()) return "true"; // a name alone
+    if (value.empty()) // "name" alone is true, "name =" is false
+        return firstLine(run({"config", "--bool", "--get", name}, stop).out);
     for (char& c : value)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return value;

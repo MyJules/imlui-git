@@ -179,6 +179,7 @@ void testStageNames() {
 void testStageConflict() {
     Repo repo{"stage conflict"};
     auto source = repo.source();
+    repo.write("old", lines(1, 9));
     startMerge(repo);
     check(source.info({}).merging, "a merge is going on");
     same(status(repo), "UU f\nM  g", "a conflict");
@@ -189,6 +190,13 @@ void testStageConflict() {
     same(status(repo), "UU f\nM  g\nA  new", "all but it");
     source.unstageAll({});
     same(status(repo), "UU f\n M g\n?? new", "and back");
+    // A rename that git was only told of, as editors do with `add --intent-to-add`.
+    fs::rename(repo.folder.path / "old", repo.folder.path / "moved");
+    repo.git({"add", "--intent-to-add", "moved"});
+    source.stageAll({});
+    same(status(repo), "UU f\nM  g\nR  old -> moved\nA  new", "both names of it");
+    source.unstageAll({});
+    fs::rename(repo.folder.path / "moved", repo.folder.path / "old");
     check(source.info({}).merging, "still a merge");
     check(errorOf([&] { source.makeCommit("x", {}); }).contains("unresolved conflicts:\n  f"), "no commit yet");
 
