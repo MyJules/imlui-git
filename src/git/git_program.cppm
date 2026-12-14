@@ -48,6 +48,9 @@ public:
     void push(const PushPlan& plan, const Progress& progress, std::stop_token stop) override;
     std::string switchTo(RefKind kind, const std::string& name, std::stop_token stop) override;
     void createBranch(const std::string& name, const std::string& from, std::stop_token stop) override;
+    int onlyIn(RefKind kind, const std::string& name, std::stop_token stop) override;
+    void deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
+                      std::stop_token stop) override;
 
     /// Waits for the change that is being made, after the app has ended. `waits` is called if there is one. Returns
     /// what nobody could be told anymore: why it failed.
@@ -100,6 +103,8 @@ private:
     std::string fieldsOf(const std::string& branch, std::string_view format, const std::stop_token& stop = {});
     /// A ref's whole name; throws when there is none.
     std::string fullName(RefKind kind, const std::string& name);
+    /// "origin/topic" as the remote and the branch's name there.
+    std::pair<std::string, std::string> splitRemote(const std::string& name);
     /// Throws when another commit can't be brought into the checked out branch now. Returns that one's name.
     std::string branchToChange();
     /// Whether a branch without commits of its own may just move forward, by the user's config.
@@ -979,16 +984,20 @@ std::string GitProgram::fullName(RefKind kind, const std::string& name) {
     return full;
 }
 
+std::pair<std::string, std::string> GitProgram::splitRemote(const std::string& name) {
+    std::size_t length = name.find('/');
+    for (const std::string& remote : remotes({})) // a remote's name may have a slash
+        if (name.starts_with(remote + "/")) length = std::max(length, remote.size());
+    return {name.substr(0, length), name.substr(length + 1)};
+}
+
 std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::stop_token stop) {
     return changing(stop, [&] {
         const std::string full = fullName(kind, name);
         std::string local = full.substr(prefixOf(kind).size());
         Arguments arguments{"switch", "--no-guess", "--no-overwrite-ignore"};
         if (kind == RefKind::Remote) {
-            std::size_t remote = local.find('/');
-            for (const std::string& other : remotes({})) // a remote's name may have a slash
-                if (local.starts_with(other + "/")) remote = std::max(remote, other.size());
-            local.erase(0, remote + 1);
+            local = splitRemote(local).second;
             if (!exists(std::format("{}{}", heads, local)))
                 append(arguments, Arguments{"--track", "--create", local, "--end-of-options", full});
         }
@@ -1007,6 +1016,49 @@ void GitProgram::createBranch(const std::string& name, const std::string& from, 
         if (exists(std::format("{}{}", heads, name)))
             throw std::runtime_error{"There is a branch " + name + " already"};
         writeOrThrow({"switch", "--no-track", "--no-overwrite-ignore", "--create", name, "--end-of-options", from});
+    });
+}
+
+int GitProgram::onlyIn(RefKind kind, const std::string& name, std::stop_token stop) {
+    const std::string full = fullName(kind, name);
+    const std::string called = full.substr(prefixOf(kind).size());
+    Arguments arguments{full, "--not"};
+    if (exists("HEAD", stop) && run({"symbolic-ref", "--quiet", "HEAD"}, stop).exitCode != 0)
+        arguments.emplace_back("HEAD"); // on no branch: it has commits of its own
+    // Each --exclude is for the next one of the three.
+    if (kind == RefKind::Remote) {
+        append(arguments, Arguments{"--branches", "--exclude=" + called,
+                                    "--exclude=" + splitRemote(called).first + "/HEAD", "--remotes", "--tags"});
+    } else {
+        append(arguments, Arguments{"--exclude=" + called, "--branches", "--remotes", "--tags"});
+    }
+    return count(std::move(arguments), stop);
+}
+
+void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
+                              std::stop_token stop) {
+    changing(stop, [&] {
+        if (kind == RefKind::Tag) throw std::runtime_error{"A tag is no branch"};
+        const std::string full = fullName(kind, name);
+        if (firstLine(text({"rev-parse", "--verify", full}, {})) != id)
+            throw std::runtime_error{name + " has other commits by now. Look at it again."};
+        const std::string called = full.substr(prefixOf(kind).size());
+        if (kind == RefKind::Branch) return writeOrThrow({"branch", "-D", "--end-of-options", called});
+
+        const auto [remote, there] = splitRemote(called);
+        const std::string target = std::format("{}{}", heads, there);
+        // The remote deletes it only if nobody has pushed to it since it was fetched.
+        const wrap::Output output = talk({"push", "--progress", "--no-follow-tags", "--recurse-submodules=no",
+                                          std::format("--force-with-lease={}:{}", target, id), "--end-of-options",
+                                          remote, ":" + target},
+                                         progress, stop);
+        if (output.exitCode == 0) return;
+        if (output.err.contains("(stale info)"))
+            throw std::runtime_error{std::format("{} isn't on the remote as it was last fetched: fetch, and look at it "
+                                                 "again. If it is gone there, `git remote prune {}` takes it from the "
+                                                 "list.",
+                                                 name, remote)};
+        throw std::runtime_error{failureText(output.err, "git push --delete")};
     });
 }
 

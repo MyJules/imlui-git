@@ -95,6 +95,12 @@ public:
     virtual std::string switchTo(RefKind kind, const std::string& name, std::stop_token stop) = 0;
     /// A new branch at the commit `from`, and to it.
     virtual void createBranch(const std::string& name, const std::string& from, std::stop_token stop) = 0;
+    /// How many commits a branch has that no other branch or tag has, as far as is known: they are lost with it.
+    [[nodiscard]] virtual int onlyIn(RefKind kind, const std::string& name, std::stop_token stop) = 0;
+    /// Deletes a branch that is still at the commit `id`, whether it is merged or not; a remote's one there, for
+    /// everybody, and nothing here but what is known of it.
+    virtual void deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
+                              std::stop_token stop) = 0;
 };
 
 } // namespace git

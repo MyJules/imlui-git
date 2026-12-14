@@ -57,6 +57,8 @@ public:
     imlui::Future<void> push(PushPlan plan);
     imlui::Future<std::string> switchTo(RefKind kind, std::string name);
     imlui::Future<void> createBranch(std::string name, std::string from);
+    imlui::Future<int> onlyIn(RefKind kind, std::string name);
+    imlui::Future<void> deleteBranch(RefKind kind, std::string name, std::string id);
 
     [[nodiscard]] std::string progress() const { return m_progress; }
 
@@ -153,6 +155,11 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("Switches to a branch, or to the local one of a remote's; answers with its name.")
         .method("createBranch", &Viewer::createBranch, {"name", "from"})
         .doc("Makes a branch at a commit and switches to it.")
+        .method("onlyIn", &Viewer::onlyIn, {"kind", "name"})
+        .doc("How many commits a branch has that are in no other branch or tag.")
+        .method("deleteBranch", &Viewer::deleteBranch, {"kind", "name", "id"})
+        .doc("Deletes a branch, merged or not, if it is still at the commit `id`; a remote's one on the remote. "
+             "Cancelling that stops git.")
         .property("progress", &Viewer::progress)
         .doc("How far the last fetch or push is: \"Receiving objects: 42%\".");
 }
@@ -307,6 +314,17 @@ imlui::Future<std::string> Viewer::switchTo(RefKind kind, std::string name) {
 imlui::Future<void> Viewer::createBranch(std::string name, std::string from) {
     return runAsync([source = m_source, name = std::move(name), from = std::move(from)](std::stop_token stop) {
         source->createBranch(name, from, stop);
+    });
+}
+imlui::Future<int> Viewer::onlyIn(RefKind kind, std::string name) {
+    return runAsync([source = m_source, kind, name = std::move(name)](std::stop_token stop) {
+        return source->onlyIn(kind, name, stop);
+    });
+}
+imlui::Future<void> Viewer::deleteBranch(RefKind kind, std::string name, std::string id) {
+    return runAsync([source = m_source, kind, name = std::move(name), id = std::move(id),
+                     progress = tellProgress()](std::stop_token stop) {
+        source->deleteBranch(kind, name, id, progress, stop);
     });
 }
 

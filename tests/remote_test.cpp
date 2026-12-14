@@ -424,6 +424,68 @@ void testCreate() {
     check(!r.here.git({"branch"}).contains("late"), "the branch isn't made then");
 }
 
+void testDelete() {
+    Remote r;
+    auto source = r.here.source();
+    const auto idOf = [&](const std::string& ref) { return r.here.git({"rev-parse", ref}); };
+    const auto remove = [&](RefKind kind, const std::string& name) {
+        source.deleteBranch(kind, name, idOf(name), quiet, {});
+    };
+    const auto branches = [&] {
+        std::string out = r.here.git({"for-each-ref", "--format=%(refname:short)", "refs/heads"});
+        std::ranges::replace(out, '\n', ',');
+        return out;
+    };
+    r.here.git({"branch", "merged"});
+    r.here.git({"switch", "-q", "-c", "topic"});
+    r.commit("a", "2\n", "Two");
+    r.commit("a", "3\n", "Three");
+    check(errorOf([&] { remove(RefKind::Branch, "topic"); }).contains("topic"), "not the one that is checked out");
+    r.here.git({"switch", "-q", "main"});
+
+    check(source.onlyIn(RefKind::Branch, "merged", {}) == 0, "all of it is elsewhere");
+    check(source.onlyIn(RefKind::Branch, "topic", {}) == 2, "commits of its own");
+    r.here.git({"tag", "kept", "topic~1"});
+    check(source.onlyIn(RefKind::Branch, "topic", {}) == 1, "a tag has one of them");
+    r.here.git({"switch", "-q", "--detach", "topic"});
+    check(source.onlyIn(RefKind::Branch, "topic", {}) == 0, "HEAD has them");
+    r.here.git({"switch", "-q", "main"});
+
+    remove(RefKind::Branch, "merged");
+    same(branches(), "main,topic", "deleted");
+    same(errorOf([&] { source.deleteBranch(RefKind::Branch, "topic", idOf("main"), quiet, {}); }),
+         "topic has other commits by now. Look at it again.", "not with commits nobody was asked about");
+    check(!errorOf([&] { source.deleteBranch(RefKind::Tag, "kept", idOf("kept"), quiet, {}); }).empty(), "nor a tag");
+    r.here.git({"push", "-q", "origin", "topic", "topic:feature/x"});
+    check(source.onlyIn(RefKind::Branch, "topic", {}) == 0, "a remote has them");
+    r.here.git({"tag", "topic", "main"}); // refs() calls the branch heads/topic now
+    remove(RefKind::Branch, "heads/topic");
+    same(branches(), "main", "one that isn't merged");
+    same(r.here.git({"tag"}), "kept\ntopic", "the tag of its name stays");
+    check(r.refs().contains("refs/heads/topic Three"), "and the remote's one");
+
+    check(source.onlyIn(RefKind::Remote, "origin/topic", {}) == 0, "two of the remote's branches have them");
+    remove(RefKind::Remote, "origin/topic");
+    check(!r.refs().contains("refs/heads/topic") && r.refs().contains("feature/x"), "on the remote: " + r.refs());
+    check(!r.here.git({"branch", "-r"}).contains("origin/topic"), "and not known here any more");
+    check(source.onlyIn(RefKind::Remote, "origin/feature/x", {}) == 1, "the last one with a commit");
+    r.here.git({"remote", "set-head", "origin", "feature/x"});
+    check(source.onlyIn(RefKind::Remote, "origin/feature/x", {}) == 1, "the remote's HEAD is no other branch");
+
+    // Somebody pushed to it, then deleted it.
+    r.there.git({"fetch", "-q"});
+    r.there.git({"switch", "-q", "feature/x"});
+    r.there.write("c", "1\n");
+    r.there.commit("Theirs");
+    r.there.git({"push", "-q", "origin", "feature/x"});
+    const std::string refused = errorOf([&] { remove(RefKind::Remote, "origin/feature/x"); });
+    check(refused.contains("isn't on the remote as it was last fetched"), "what is new there: " + refused);
+    check(r.refs().contains("refs/heads/feature/x Theirs"), "stays");
+    r.there.git({"push", "-q", "origin", ":feature/x"});
+    const std::string gone = errorOf([&] { remove(RefKind::Remote, "origin/feature/x"); });
+    check(gone.contains("git remote prune origin"), "one that is gone: " + gone);
+}
+
 } // namespace
 
 int main() {
@@ -431,6 +493,7 @@ int main() {
     const std::pair<std::string_view, void (*)()> tests[] = {
         {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged},
         {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
-        {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate}};
+        {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate},
+        {"delete", testDelete}};
     return runTests(tests);
 }

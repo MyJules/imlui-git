@@ -12,6 +12,7 @@ return {
         "lib/commit.lua",
         "lib/commits.lua",
         "lib/cursor.lua",
+        "lib/deleting.lua",
         "lib/diff.lua",
         "lib/format.lua",
         "lib/grouped.lua",

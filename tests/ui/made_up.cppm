@@ -54,6 +54,9 @@ public:
     void push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) override;
     std::string switchTo(git::RefKind kind, const std::string& name, std::stop_token stop) override;
     void createBranch(const std::string& name, const std::string& from, std::stop_token stop) override;
+    int onlyIn(git::RefKind kind, const std::string& name, std::stop_token stop) override;
+    void deleteBranch(git::RefKind kind, const std::string& name, const std::string& id, const git::Progress& progress,
+                      std::stop_token stop) override;
 
 private:
     friend class Fake;
@@ -110,6 +113,8 @@ private:
     git::Distance m_distance{.ours = 2, .theirs = 3, .pushed = 0};
     /// What `pulled` with conflicts leaves.
     void leaveConflicts(const git::Pulled& pulled);
+    int m_unmerged = 0;              ///< commits only a branch has
+    std::set<std::string> m_deleted; ///< branches
     std::string m_branch; ///< HEAD's, once it was switched to
     git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
     int m_ahead = 2, m_behind = 1;
@@ -140,6 +145,7 @@ public:
     void removeMarkers();
     void setPull(git::Pulled pulled);
     void setDistance(git::Distance distance);
+    void setUnmerged(int commits);
     void setRemotes(std::vector<std::string> names, bool hasUpstream);
 
 private:
@@ -491,6 +497,7 @@ std::vector<git::Ref> Repository::refs(std::stop_token stop) {
         ref(Tag, "v2.4.0", 9)};
     for (int i = 49; i < historyLength; i += 40)
         refs.push_back(ref(Tag, std::format("v2.{}.0-{}", 4 - i / 100, i), i));
+    std::erase_if(refs, [&](const git::Ref& each) { return each.kind != Tag && m_deleted.contains(each.name); });
     if (onBranch && m_newer > 0) refs.front().subject = commitNow(head()).subject;
     if (m_branch.empty()) return refs;
     refs.front().current = false;
@@ -850,6 +857,20 @@ void Repository::createBranch(const std::string& name, const std::string& from, 
     m_branch = name;
 }
 
+int Repository::onlyIn(git::RefKind, const std::string& name, std::stop_token stop) {
+    answer("onlyIn " + name, stop);
+    const std::scoped_lock lock{m_mutex};
+    return m_unmerged;
+}
+
+void Repository::deleteBranch(git::RefKind kind, const std::string& name, const std::string& id, const git::Progress&,
+                              std::stop_token stop) {
+    answer(std::format("deleteBranch {} {} {}", kind == git::RefKind::Remote ? "remote" : "branch", name, numberOf(id)),
+           stop);
+    const std::scoped_lock lock{m_mutex};
+    m_deleted.insert(name);
+}
+
 void Fake::declare(imlui::TypeBuilder<Fake>& type) {
     type.doc("What a test does to the made-up repository. Calls are named by how they start: \"log\", \"commit 3\".")
         .method("calls", &Fake::calls)
@@ -884,6 +905,8 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("What the next pulls come to. With files, a merge or a rebase has conflicts.")
         .method("setDistance", &Fake::setDistance, {"distance"})
         .doc("How far each other branch is from the checked out one.")
+        .method("setUnmerged", &Fake::setUnmerged, {"commits"})
+        .doc("How many commits of each branch are in no other one.")
         .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"});
 }
 
@@ -960,6 +983,10 @@ void Fake::makeStashesClash() {
 void Fake::setDistance(git::Distance distance) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_distance = distance;
+}
+void Fake::setUnmerged(int commits) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_unmerged = commits;
 }
 void Fake::setPull(git::Pulled pulled) {
     const std::scoped_lock lock{m_repository->m_mutex};

@@ -4,6 +4,7 @@ local app = require "lib.app"
 local changes = require "lib.changes"
 local commits = require "lib.commits"
 local branches = require "lib.branches"
+local deleting = require "lib.deleting"
 local help = require "lib.help"
 local joining = require "lib.joining"
 local long_text = require "views.long_text"
@@ -60,6 +61,7 @@ local KEYS = {
     { { "S" }, branches.switch, inBranches, help = { BRANCHES, "s", "Switch to the branch" } },
     { { "M" }, joining.merge, inBranches, help = { BRANCHES, "m", "Merge the branch into the one you are on" } },
     { { "B" }, joining.rebase, inBranches, help = { BRANCHES, "b", "Rebase the one you are on onto the branch" } },
+    { { "D" }, deleting.start, inBranches, help = { BRANCHES, "d", "Delete the branch, or a remote's one on the remote. It asks first" } },
     { { "N" }, new_branch.open, notTyping, help = { BRANCHES, "n", "New branch, from the selected branch or commit" } },
     { { "F" }, remote.fetch, notTyping, help = { REMOTE, "f", "Fetch" } },
     { { "P" }, remote.pull, notTyping, help = { REMOTE, "p", "Pull" } },
@@ -169,6 +171,7 @@ function M.hints()
         add("m", "merge", joining.merge)
         add("b", "rebase onto", joining.rebase)
     end
+    add("d", free and inBranches() and deleting.canStart() and "delete" or nil, deleting.start)
     if free and inChanges() then
         add("x", joining.abortVerb(), joining.abort)
         add("X", repo.isRebasing() and "skip commit" or nil, joining.skip)

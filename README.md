@@ -2,8 +2,8 @@
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
 committed yet. It stages files or parts of them, reverts, commits, amends and stashes, fetches, pulls and pushes, and
-switches, makes, merges and rebases branches. It never forces a push or deletes a branch. What loses work asks first:
-reverting files, deleting a stash, and aborting a merge or a rebase or leaving out one of its commits. An
+switches, makes, merges, rebases and deletes branches. It never forces a push. What loses work asks first: reverting
+files, deleting a stash or a branch, and aborting a merge or a rebase or leaving out one of its commits. An
 [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
 (`BACKENDS tui`).
 
@@ -42,6 +42,7 @@ imlui_git ~/code/app  # the one around this folder
 | s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
 | m | In Branches: merge the branch into the one you are on. It says first what comes in |
 | b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones couldn't be |
+| d | In Branches: delete the branch here, or a remote's one on the remote, for everybody. It asks first, and says how many commits no other branch or tag has. The last line names the commit it was at, to make it again with `git branch name commit` |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
 | ? or F1 | Help: all the keys |
 | F5 | Reload now, keeping the place |
