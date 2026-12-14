@@ -108,6 +108,18 @@ It is installed for you alone and needs no administrator. A newer setup updates 
 Apps. That takes it out of `PATH` and the menu again, and asks whether your settings go too. The zip has the same program
 for those who want no setup.
 
+## Install on Linux
+
+For 64-bit x86 systems with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and what came after them. Download the
+package from this repository's Releases page. Git is installed with it when it isn't there.
+
+```sh
+sudo apt install ./imlui-git_<version>_amd64.deb       # Debian, Ubuntu; to remove it: sudo apt remove imlui-git
+sudo dnf install ./imlui-git-<version>-1.x86_64.rpm    # Fedora; to remove it: sudo dnf remove imlui-git
+```
+
+Then type `imlui_git` in a repository. Your settings stay when the app is removed, in `~/.local/share/imlui/imlui-git`.
+
 ## Clone, build and run
 
 The app needs `git` 2.31 or newer in `PATH`, and says so when it finds an older one. Building it takes clang, CMake 4.5
@@ -135,6 +147,10 @@ cmake --build --preset clang-ship
 cpack --preset clang-ship
 ```
 
+The Linux packages are made the same way on Linux with `clang-linux-ship`, the rpm when `rpmbuild` is installed. They need
+at least the glibc they were built with: for older systems add `-DCMAKE_SYSROOT=<folder>` to the first command, with the
+C library, its headers and GCC's runtime of the oldest one.
+
 ## How it is made
 
 - `src/resources/`: the whole screen, in Lua.
@@ -150,7 +166,7 @@ cpack --preset clang-ship
   - These keep files from being lost: `revert_ways.cppm` decides what a revert does with each file, and
     `overwriting.cppm` with `in_the_way.cppm` finds those that git would overwrite.
 - `src/wrap/`: running a program and taking its output.
-- `package/`: the setup program and the zip.
+- `package/`: the setup program, the zip and the Linux packages.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
 or file system monitors, and what a partial clone lacks isn't fetched. Filters from your own config, as Git LFS's, do
