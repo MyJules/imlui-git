@@ -582,11 +582,8 @@ void testText() {
     same(draw(source.commitDiff(id, "two\nlines\t\"x\"", {})), "@.,1|\n+.,1|name\n", "in a commit, with a newline");
     fs::permissions(repo.folder.path / "latin", fs::perms::owner_exec, fs::perm_options::add);
     same(draw(source.workDiff("latin", false, {})), "\\.,.|Mode 100755, was 100644\n", "a mode");
-    fs::create_symlink("nowhere", repo.folder.path / "link");
-    same(draw(source.workDiff("link", false, {})), "@.,1|\n+.,1|nowhere\n\\.,.|No newline at end of file\n", "a link");
     fs::create_symlink(".", repo.folder.path / "here");
-    same(draw(source.workDiff("here", false, {})), "@.,1|\n+.,1|.\n\\.,.|No newline at end of file\n",
-         "a link to a folder");
+    same(draw(source.workDiff("here", false, {})), "\\.,.|A link to .\n", "a link to a folder");
 #endif
 }
 

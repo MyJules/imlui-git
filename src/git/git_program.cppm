@@ -371,6 +371,10 @@ Diff GitProgram::untracked(const std::string& path, const std::stop_token& stop)
             files.lines.push_back(noteLine(cleanText(name)));
         return files;
     }
+    // git would look into the folder a link leads to.
+    std::error_code ec;
+    if (const fs::path link = fs::read_symlink(repository(stop).root / pathOf(path), ec); !ec)
+        return note("A link to " + pathText(link));
     Arguments arguments{"diff", "--no-index", "--patch"};
     append(arguments, diffOptions);
     append(arguments, Arguments{"--", "/dev/null", "./" + path}); // "./": a file named "-" isn't the input
