@@ -105,6 +105,17 @@ struct LogQuery {
     bool operator==(const LogQuery&) const = default;
 };
 
+/// What a revert does, with every file it is about.
+struct RevertPlan {
+    bool staged = false;               ///< back to the last commit, else to what is staged
+    std::vector<std::string> restored; ///< as they were there
+    std::vector<std::string> deleted;  ///< for good: they are in no commit, and not staged either
+    std::vector<std::string> kept;     ///< ignored files: they stay, and only what is staged of them is undone
+    std::vector<std::string> left;     ///< submodules, other repositories and what is behind a link: not touched
+    int edited = 0;                    ///< of what is staged: files with changes that aren't, which are lost too
+    bool operator==(const RevertPlan&) const = default;
+};
+
 /// How a pull brings the upstream's commits in, once both sides have some.
 enum class PullWay { Ask, Merge, Rebase };
 enum class PullResult {
@@ -196,6 +207,14 @@ export template <> struct imlui::LuaFields<git::Pulled> {
         imlui::field("result", &git::Pulled::result), imlui::field("ahead", &git::Pulled::ahead),
         imlui::field("behind", &git::Pulled::behind), imlui::field("files", &git::Pulled::files),
         imlui::field("usual", &git::Pulled::usual)};
+};
+export template <>
+struct imlui::LuaFields<git::RevertPlan> {
+    static constexpr std::string_view name = "GitRevertPlan";
+    static constexpr std::tuple fields{
+        imlui::field("staged", &git::RevertPlan::staged),   imlui::field("restored", &git::RevertPlan::restored),
+        imlui::field("deleted", &git::RevertPlan::deleted), imlui::field("kept", &git::RevertPlan::kept),
+        imlui::field("left", &git::RevertPlan::left),       imlui::field("edited", &git::RevertPlan::edited)};
 };
 export template <> struct imlui::LuaFields<git::PushPlan> {
     static constexpr std::string_view name = "GitPushPlan";

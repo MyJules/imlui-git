@@ -25,6 +25,7 @@ return {
         "lib/question.lua",
         "lib/remote.lua",
         "lib/repo.lua",
+        "lib/reverting.lua",
         "lib/staging.lua",
         "lib/work.lua",
         "lib/writing.lua",

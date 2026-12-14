@@ -10,6 +10,7 @@ local look = require "lib.look"
 local new_branch = require "lib.new_branch"
 local remote = require "lib.remote"
 local repo = require "lib.repo"
+local reverting = require "lib.reverting"
 local staging = require "lib.staging"
 local work = require "lib.work"
 local writing = require "lib.writing"
@@ -36,6 +37,8 @@ local KEYS = {
     { { "PageDown" }, page(1) },
     { { "Space" }, staging.toggle, inChanges, help = { CHANGES, "Space", "Stage or unstage the file, or mark its conflict resolved" } },
     { { "A" }, staging.toggleAll, inChanges, help = { CHANGES, "a", "Stage everything, or unstage it all" } },
+    { { "R" }, reverting.file, inChanges, help = { CHANGES, "r", "Revert the file to what is staged, or a staged one to the last commit; delete an untracked one. It asks first" } },
+    { { "Shift+R" }, reverting.all, inChanges, help = { CHANGES, "R", "Revert all that isn't staged; when nothing is left there, all that is" } },
     { { "C" }, writing.open, inChanges, help = { CHANGES, "c", "Commit what is staged" } },
     { { "X" }, remote.abortMerge, inChanges, help = { CHANGES, "x", "Abort a merge" } },
     { { "S" }, branches.switch, inBranches, help = { BRANCHES, "s", "Switch to the branch" } },
@@ -140,6 +143,8 @@ function M.hints()
     if not ownFirst then add("Ctrl+Q", "quit", quit) end
     add("?", "help", help.show)
     add("a", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
+    add("r", free and inChanges() and reverting.verb() or nil, reverting.file)
+    add("R", free and inChanges() and reverting.allVerb() or nil, reverting.all)
     add("\u{2190}\u{2192}", inDiff() and "sideways" or nil)
     if free then
         add("p", remote.canPull() and "pull" or nil, remote.pull)

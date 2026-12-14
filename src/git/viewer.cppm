@@ -14,7 +14,8 @@ public:
     static void declare(imlui::TypeBuilder<Viewer>& type);
 
     /// Registers the Lua global `git`. `host`: the imlui::Engine, or a UI test's imlui::testing::TestHost.
-    template <class Host> static void install(Host& host, std::shared_ptr<Source> source) {
+    template <class Host>
+    static void install(Host& host, std::shared_ptr<Source> source) {
         auto viewer = std::make_shared<Viewer>();
         viewer->m_source = std::move(source);
         host.registerSingleton("git", viewer);
@@ -32,6 +33,8 @@ public:
     imlui::Future<void> unstage(std::vector<std::string> paths);
     imlui::Future<void> stageAll();
     imlui::Future<void> unstageAll();
+    imlui::Future<RevertPlan> revertPlan(std::vector<std::string> paths, bool staged);
+    imlui::Future<void> revert(RevertPlan plan);
     imlui::Future<std::string> makeCommit(std::string message);
     imlui::Future<std::string> preparedMessage();
     imlui::Future<void> fetch(bool all);
@@ -84,6 +87,11 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("Stages all but the files in conflict.")
         .method("unstageAll", &Viewer::unstageAll)
         .doc("Leaves nothing staged.")
+        .method("revertPlan", &Viewer::revertPlan, {"paths", "staged"})
+        .doc("What reverting files would do, for `revert`: they go back to what is staged of them, or with `staged` to "
+             "the last commit, and what is in neither is deleted. A folder stands for the untracked files in it.")
+        .method("revert", &Viewer::revert, {"plan"})
+        .doc("Does what the plan says with its files, and with no others. What they had can't be got back.")
         .method("makeCommit", &Viewer::makeCommit, {"message"})
         .doc("Commits what is staged; answers with the new commit's short id.")
         .method("preparedMessage", &Viewer::preparedMessage)
@@ -111,7 +119,8 @@ imlui::Future<Info> Viewer::info() {
     return runAsync([source = m_source](std::stop_token stop) { return source->info(stop); });
 }
 imlui::Future<std::vector<Commit>> Viewer::log(LogQuery query) {
-    return runAsync([source = m_source, query = std::move(query)](std::stop_token stop) { return source->log(query, stop); });
+    return runAsync(
+        [source = m_source, query = std::move(query)](std::stop_token stop) { return source->log(query, stop); });
 }
 imlui::Future<CommitDetails> Viewer::commit(std::string id) {
     return runAsync([source = m_source, id = std::move(id)](std::stop_token stop) { return source->commit(id, stop); });
@@ -134,16 +143,26 @@ imlui::Future<std::vector<Ref>> Viewer::refs() {
 }
 
 imlui::Future<void> Viewer::stage(std::vector<std::string> paths) {
-    return runAsync([source = m_source, paths = std::move(paths)](std::stop_token stop) { source->stage(paths, stop); });
+    return runAsync(
+        [source = m_source, paths = std::move(paths)](std::stop_token stop) { source->stage(paths, stop); });
 }
 imlui::Future<void> Viewer::unstage(std::vector<std::string> paths) {
-    return runAsync([source = m_source, paths = std::move(paths)](std::stop_token stop) { source->unstage(paths, stop); });
+    return runAsync(
+        [source = m_source, paths = std::move(paths)](std::stop_token stop) { source->unstage(paths, stop); });
 }
 imlui::Future<void> Viewer::stageAll() {
     return runAsync([source = m_source](std::stop_token stop) { source->stageAll(stop); });
 }
 imlui::Future<void> Viewer::unstageAll() {
     return runAsync([source = m_source](std::stop_token stop) { source->unstageAll(stop); });
+}
+imlui::Future<RevertPlan> Viewer::revertPlan(std::vector<std::string> paths, bool staged) {
+    return runAsync([source = m_source, paths = std::move(paths), staged](std::stop_token stop) {
+        return source->revertPlan(paths, staged, stop);
+    });
+}
+imlui::Future<void> Viewer::revert(RevertPlan plan) {
+    return runAsync([source = m_source, plan = std::move(plan)](std::stop_token stop) { source->revert(plan, stop); });
 }
 imlui::Future<std::string> Viewer::makeCommit(std::string message) {
     return runAsync([source = m_source, message = std::move(message)](std::stop_token stop) {

@@ -1,8 +1,8 @@
 # imlui git, in a terminal
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
-committed yet. It stages and commits, fetches, pulls and pushes, and switches and makes branches. It never forces a
-push, amends, stashes, deletes a branch or overwrites what isn't committed; only aborting a merge loses work, and asks
+committed yet. It stages, reverts and commits, fetches, pulls and pushes, and switches and makes branches. It never
+forces a push, amends, stashes or deletes a branch. Only reverting files and aborting a merge lose work, and both ask
 first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
 (`BACKENDS tui`).
 
@@ -24,6 +24,8 @@ imlui_git ~/code/app  # the one around this folder
 | / | Search the commits |
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved |
 | a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything |
+| r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
+| R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
 | x | In Changes, during a merge: abort it |
 | f | Fetch from all remotes |
@@ -38,6 +40,9 @@ imlui_git ~/code/app  # the one around this folder
 
 With the mouse, a click selects, a second click opens and the wheel scrolls. A click on a key in the last line does what
 the key does.
+
+What was reverted can't be got back. Ignored files are never deleted or overwritten, and files in conflict, submodules
+and other repositories inside this one are left alone.
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. A rebase with conflicts is undone at once, and everything is as it was.
@@ -61,7 +66,7 @@ one standalone executable; the other presets are in `CMakePresets.json`.
 - `src/resources/`: the whole screen, in Lua.
 - `src/git/`: the C++ behind the Lua global `git`. `types.cppm` has what scripts get, `source.cppm` the calls, `parse.cppm`
   reads what git prints. `git_reader.cppm` asks the `git` program and `git_program.cppm` has it change the repository,
-  on worker threads.
+  on worker threads; `revert.cppm` decides what a revert does with each file.
 - `src/wrap/`: running a program and taking its output.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools

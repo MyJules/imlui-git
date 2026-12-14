@@ -9,7 +9,8 @@ local M = {}
 local moving = {}
 function changes.arrived() moving = {} end
 
-local function failed(title)
+--- For a job's `failed`: shows what git said.
+function M.failed(title)
     return function(text)
         moving = {}
         if text:find("\n") then problem.show(title, text) else snackbar(text, { duration = 8000 }) end
@@ -32,6 +33,22 @@ local function nextRow(index)
         or not from.staged and find(index + 1, #rows, 1, function(row) return not row.staged end)
 end
 
+--- The paths a row stands for: two of a rename.
+function M.pathsOf(row)
+    return { row.path, row.oldPath ~= "" and row.change == "renamed" and row.oldPath or nil }
+end
+
+--- Whether something is being done with a row's file.
+function M.isMoving(row) return moving[row.key] ~= nil end
+
+--- Marks a row's file as on its way and goes on to the next one, if it is the selected one.
+function M.goOn(row)
+    moving[row.key] = true
+    local current = changes.cursor.item()
+    local to = current and current.key == row.key and nextRow(changes.cursor.index)
+    if to then changes.cursor.to(to) end
+end
+
 --- What Space does with the selected file: a word for it, nil for nothing.
 function M.verb()
     local row = changes.cursor.item()
@@ -42,20 +59,15 @@ end
 --- Stages the selected file, or unstages it.
 function M.toggle()
     local row = changes.cursor.item()
-    if not M.verb() or moving[row.key] or work.isTaken() then return end
-    moving[row.key] = true
-    local paths = { row.path }
-    if row.oldPath ~= "" and row.change == "renamed" then paths[2] = row.oldPath end
-    if row.change ~= "conflicted" then -- that one may have to stay
-        local to = nextRow(changes.cursor.index)
-        if to then changes.cursor.to(to) end
-    end
+    if not M.verb() or M.isMoving(row) or work.isTaken() then return end
+    local paths = M.pathsOf(row)
+    if row.change == "conflicted" then moving[row.key] = true else M.goOn(row) end -- that one may have to stay
     work.run(row.staged and {
         doing = "Unstaging", ask = function() return git:unstage(paths) end,
-        failed = failed("Git couldn't unstage " .. row.path),
+        failed = M.failed("Git couldn't unstage " .. row.path),
     } or {
         doing = "Staging", ask = function() return git:stage(paths) end,
-        failed = failed("Git couldn't stage " .. row.path),
+        failed = M.failed("Git couldn't stage " .. row.path),
     })
 end
 
@@ -73,9 +85,9 @@ function M.toggleAll()
     local verb = M.allVerb()
     if verb and work.isTaken() then return end
     if verb == "stage all" then
-        work.run { doing = "Staging", ask = function() return git:stageAll() end, failed = failed "Git couldn't stage the files" }
+        work.run { doing = "Staging", ask = function() return git:stageAll() end, failed = M.failed "Git couldn't stage the files" }
     elseif verb then
-        work.run { doing = "Unstaging", ask = function() return git:unstageAll() end, failed = failed "Git couldn't unstage the files" }
+        work.run { doing = "Unstaging", ask = function() return git:unstageAll() end, failed = M.failed "Git couldn't unstage the files" }
     end
 end
 

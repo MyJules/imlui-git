@@ -39,6 +39,12 @@ public:
     /// All but the files in conflict.
     virtual void stageAll(std::stop_token stop) = 0;
     virtual void unstageAll(std::stop_token stop) = 0;
+    /// What reverting these would do: what isn't staged in them goes, or what is. A folder ("new/") is for what is
+    /// untracked in it now. Files in conflict are left out.
+    [[nodiscard]] virtual RevertPlan revertPlan(const std::vector<std::string>& paths, bool staged,
+                                                std::stop_token stop) = 0;
+    /// The files `plan` names that are still as it says, and nothing else.
+    virtual void revert(const RevertPlan& plan, std::stop_token stop) = 0;
     /// What is staged, or the merge that waits for it. Returns the commit's short id.
     virtual std::string makeCommit(const std::string& message, std::stop_token stop) = 0;
     /// The message git has ready, as for a merge; "" without one.
