@@ -16,11 +16,6 @@ using namespace std::string_literals;
 using namespace std::string_view_literals;
 using namespace std::chrono_literals;
 
-void hook(const Repo& repo, std::string_view name, std::string_view script) {
-    repo.write(std::format(".git/hooks/{}", name), std::format("#!/bin/sh\n{}\n", script));
-    fs::permissions(repo.folder.path / ".git/hooks" / name, fs::perms::owner_exec, fs::perm_options::add);
-}
-
 // Texts
 
 void testFailureText() {
@@ -297,12 +292,7 @@ void testHooks() {
 
     repo.git({"config", "user.useConfigOnly", "true"});
     repo.git({"config", "user.email", ""});
-    git::GitProgram nobody{repo.folder.path, [] {
-                               wrap::Environment environment = testEnvironment;
-                               std::erase_if(environment, [](auto& v) { return v.first == "GIT_CONFIG_GLOBAL"; });
-                               environment.emplace_back("GIT_CONFIG_GLOBAL", "/dev/null");
-                               return environment;
-                           }()};
+    git::GitProgram nobody{repo.folder.path, environmentWith("/dev/null")};
     const std::string who = errorOf([&] { nobody.makeCommit("x", {}); });
     check(who.contains("tell me who you are") && who.contains("git config --global user.email"), "no name: " + who);
     repo.git({"config", "--unset", "user.email"});
@@ -327,12 +317,13 @@ void testFinishing() {
     auto source = repo.source();
     repo.write("a", "1\n");
     source.stageAll({});
-    hook(repo, "pre-commit", "sleep 2");
+    const Gate gate{repo};
+    hook(repo, "pre-commit", Gate::wait);
     std::stop_source stop;
     std::atomic<bool> second = false;
     {
         std::jthread first{[&] { source.makeCommit("First", stop.get_token()); }};
-        std::this_thread::sleep_for(500ms);
+        gate.waitForHook();
         const std::jthread other{[&] {
             repo.write("b", "1\n");
             source.stageAll({});
@@ -342,26 +333,36 @@ void testFinishing() {
         std::this_thread::sleep_for(300ms);
         check(!second, "the second waits");
         stop.request_stop();
+        gate.open();
     }
     same(repo.git({"log", "--format=%s"}), "Second\nFirst", "both, one after the other");
 
-    hook(repo, "pre-commit", "sleep 2; echo no; exit 1");
+    gate.close();
+    hook(repo, "pre-commit", std::format("{}echo no; exit 1", Gate::wait));
     repo.write("a", "2\n");
     source.stageAll({});
     stop = std::stop_source{};
     const std::jthread lost{[&] { (void)errorOf([&] { source.makeCommit("Kept", stop.get_token()); }); }};
-    std::this_thread::sleep_for(500ms);
+    gate.waitForHook();
     stop.request_stop();
     bool waited = false;
-    same(source.finish([&] { waited = true; }), "no\n\nThe message was:\n\nKept", "what failed, with the message");
+    const auto waits = [&] {
+        waited = true;
+        gate.open();
+    };
+    same(source.finish(waits), "no\n\nThe message was:\n\nKept", "what failed, with the message");
     check(waited, "it was waited for");
 
     // Two wait behind one that is being made: they aren't begun, nor wait for it any longer.
-    hook(repo, "pre-commit", "sleep 5");
+    gate.close();
+    hook(repo, "pre-commit", Gate::wait);
     stop = std::stop_source{};
-    const auto start = std::chrono::steady_clock::now();
-    const std::jthread made{[&] { source.makeCommit("Made", stop.get_token()); }};
-    std::this_thread::sleep_for(500ms);
+    std::atomic<bool> isMade = false;
+    const std::jthread made{[&] {
+        source.makeCommit("Made", stop.get_token());
+        isMade = true;
+    }};
+    gate.waitForHook();
     {
         const std::jthread stages{[&] {
             same(errorOf([&] { source.stageAll(stop.get_token()); }), "Stopped", "what waits ends");
@@ -372,8 +373,8 @@ void testFinishing() {
         std::this_thread::sleep_for(500ms);
         stop.request_stop();
     }
-    check(std::chrono::steady_clock::now() - start < 4s, "at once");
-    const std::string left = source.finish([] {});
+    check(!isMade, "at once");
+    const std::string left = source.finish([&] { gate.open(); });
     check(left.contains("Not done before the app was quit: staging") &&
               left.contains("Not done before the app was quit: the commit\n\nThe message was:\n\nŻółć"),
           "both are told: " + left);

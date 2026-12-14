@@ -657,18 +657,16 @@ void testProcess() {
     // Killed with the programs it started, at once.
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    const wrap::Program slow{.file = gitFile,
+    wrap::Program slow{.file = gitFile,
                              .arguments = {"-c", "alias.slow=!echo started; sleep 60; touch finished", "slow"},
                              .folder = folder.path,
                              .environment = testEnvironment};
     std::stop_source stop;
-    {
-        const std::jthread later{[&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds{1000});
-            stop.request_stop();
-        }};
-        check(wrap::run(slow, stop.get_token()).stopped, "stopped");
-    }
+    slow.read = [&](std::string_view) {
+        stop.request_stop();
+        return true;
+    };
+    check(wrap::run(slow, stop.get_token()).stopped, "stopped");
     wrap::Program enough = slow;
     enough.read = [](std::string_view) { return false; };
     check(wrap::run(enough, {}).enough, "enough was read");
@@ -692,7 +690,6 @@ void testProcess() {
 void testLeftRunning() {
     Folder folder{"left running"};
     using namespace std::chrono_literals;
-    using Clock = std::chrono::steady_clock;
     const auto program = [&](const std::string& script) {
         return wrap::Program{.file = gitFile,
                              .arguments = {"-c", "alias.run=!" + script, "run"},
@@ -700,14 +697,16 @@ void testLeftRunning() {
                              .environment = testEnvironment};
     };
     const auto isThere = [&](std::string_view name) { return fs::exists(folder.path / name); };
-    const auto start = Clock::now();
-    const auto output = wrap::run(program("(sleep 6; touch stays) & head -c 3000000 /dev/zero; echo end >&2"), {});
-    check(Clock::now() - start < 5s, "isn't waited for");
+    // It goes on until the test lets it, or for a minute.
+    const auto output = wrap::run(program("(for i in $(seq 600); do [ -e go ] && break; sleep 0.1; done; touch stays) & "
+                                          "head -c 3000000 /dev/zero; echo end >&2"),
+                                  {});
+    check(!isThere("stays"), "isn't waited for");
     check(output.out.size() == 3'000'000 && output.err == "end\n" && output.exitCode == 0, "nothing is lost");
 
     // It had ended by itself before it was to be stopped, and the one left goes then.
     std::stop_source late;
-    wrap::Program done = program("(sleep 3; touch gone) & echo done");
+    wrap::Program done = program("(sleep 4; touch gone) & echo done");
     done.read = [&](std::string_view) {
         std::this_thread::sleep_for(1500ms);
         late.request_stop();
@@ -717,15 +716,16 @@ void testLeftRunning() {
     check(ended.exitCode == 0 && !ended.stopped, "what is done isn't called stopped");
 
     std::stop_source stop;
-    wrap::Program works = program("(sleep 3; touch gone) & echo works; sleep 60");
+    wrap::Program works = program("(sleep 4; touch gone) & echo works; sleep 60");
     works.read = [&](std::string_view) {
         stop.request_stop();
         return true;
     };
     check(wrap::run(works, stop.get_token()).stopped, "stopped");
-    while (!isThere("stays") && Clock::now() - start < 30s)
-        std::this_thread::sleep_for(50ms);
-    check(isThere("stays") && !isThere("gone"), "a stop ends all it started, else it goes on");
+    std::this_thread::sleep_for(5s);
+    check(!isThere("gone"), "a stop ends all it started");
+    std::ofstream{folder.path / "go"};
+    waitFor(folder.path / "stays"); // else it goes on
 }
 
 void testTogether() {

@@ -147,6 +147,50 @@ export {
         return file ? std::string{std::istreambuf_iterator{file}, {}} : "(none)";
     }
 
+    /// `hooks`: the folder they are in.
+    void hook(const fs::path& hooks, std::string_view name, std::string_view script) {
+        fs::create_directories(hooks);
+        std::ofstream{hooks / name, std::ios::binary} << "#!/bin/sh\n" << script << "\n";
+        fs::permissions(hooks / name, fs::perms::owner_exec, fs::perm_options::add);
+    }
+    void hook(const Repo& repo, std::string_view name, std::string_view script) {
+        hook(repo.folder.path / ".git/hooks", name, script);
+    }
+
+    /// testEnvironment with another file as the user's config.
+    wrap::Environment environmentWith(const std::string& config) {
+        wrap::Environment environment = testEnvironment;
+        std::erase_if(environment, [](const auto& variable) { return variable.first == "GIT_CONFIG_GLOBAL"; });
+        environment.emplace_back("GIT_CONFIG_GLOBAL", config);
+        return environment;
+    }
+
+    /// Waits until the file is there. Not for ever: what comes next fails then.
+    void waitFor(const fs::path& file) {
+        for (int i = 0; i < 600 && !fs::exists(file); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        check(fs::exists(file), "in time: " + file.filename().string());
+    }
+
+    /// Where a hook waits for the test, and the test for the hook.
+    class Gate {
+    public:
+        explicit Gate(const Repo& repo) : m_folder{repo.folder.path / ".git"} {}
+        /// For the hook's script. It gives up after a minute.
+        static constexpr std::string_view wait =
+            "touch .git/begun; for i in $(seq 600); do [ -e .git/open ] && break; sleep 0.1; done; ";
+
+        void waitForHook() const { waitFor(m_folder / "begun"); }
+        void open() const { std::ofstream{m_folder / "open"}; }
+        void close() const {
+            fs::remove(m_folder / "open");
+            fs::remove(m_folder / "begun");
+        }
+
+    private:
+        fs::path m_folder;
+    };
+
     /// git's own short status: what a source's calls have to lead to.
     std::string status(Repo& repo) { return repo.git({"-c", "core.quotePath=false", "status", "--short"}); }
 

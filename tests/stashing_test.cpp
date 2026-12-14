@@ -510,12 +510,9 @@ void testNobody() {
     repo.commit("First");
     repo.git({"switch", "-q", "--detach"});
     repo.write("a", "2\n");
-    wrap::Environment environment = testEnvironment;
-    std::erase_if(environment, [](const auto& variable) { return variable.first == "GIT_CONFIG_GLOBAL"; });
     const Folder empty{"stash config"};
     std::ofstream{empty.path / "config"} << "[user]\nuseConfigOnly = true\n";
-    environment.emplace_back("GIT_CONFIG_GLOBAL", (empty.path / "config").string());
-    git::GitProgram source{repo.folder.path, environment};
+    git::GitProgram source{repo.folder.path, environmentWith((empty.path / "config").string())};
     same(stashFile(source, "a"), "", "stashed");
     check(stashes(source).at(0).subject.starts_with("WIP on (no branch): "), "on no branch");
     same(stashes(source).at(0).author, "git", "by git");

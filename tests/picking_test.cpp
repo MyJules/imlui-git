@@ -382,10 +382,7 @@ void testPickConfig() {
     // A filter of the user's runs in the diff too. One that only the repository names doesn't.
     const fs::path config = repo.folder.path / ".git/user";
     std::ofstream{config} << "[filter \"up\"]\nclean = tr a-z A-Z\n";
-    wrap::Environment environment = testEnvironment;
-    std::erase_if(environment, [](const auto& variable) { return variable.first == "GIT_CONFIG_GLOBAL"; });
-    environment.emplace_back("GIT_CONFIG_GLOBAL", config.string());
-    git::GitProgram users{repo.folder.path, environment};
+    git::GitProgram users{repo.folder.path, environmentWith(config.string())};
     repo.write("in/.gitattributes", "*.up filter=up\n*.own filter=own\n*.none filter=none\n");
     repo.git({"config", "filter.own.clean", "tr a-z A-Z"});
     for (const char* name : {"in/a.up", "in/a.own", "in/a.none"})

@@ -11,6 +11,7 @@ foreach(name source changing picking amending reverting stashing joining keeping
     imlui_set_warnings(git_${name}_tests)
     imlui_set_hardening(git_${name}_tests)
     add_test(NAME git.${name} COMMAND git_${name}_tests)
+    set_tests_properties(git.${name} PROPERTIES TIMEOUT 900)
 endforeach()
 
 add_subdirectory(ui)

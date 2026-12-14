@@ -63,12 +63,6 @@ std::string subjects(Repo& repo, const std::string& ref = "HEAD") {
     return out;
 }
 
-void hook(const fs::path& hooks, std::string_view name, std::string_view script) {
-    fs::create_directories(hooks);
-    std::ofstream{hooks / name, std::ios::binary} << "#!/bin/sh\n" << script << "\n";
-    fs::permissions(hooks / name, fs::perms::owner_exec, fs::perm_options::add);
-}
-
 // Fetching and pulling
 
 void testFetch() {
@@ -481,12 +475,12 @@ void testSigningIn() {
     check(errorOf([&] { mine.fetch(true, quiet, {}); }).starts_with("own my-askpass"), "the user's own");
 
     // It can be stopped, with what it started.
-    asksAs("sleep 60; touch finished");
+    asksAs("touch '" + ssh + ".begun'; sleep 60; touch finished");
     std::stop_source stop;
     const auto start = std::chrono::steady_clock::now();
     {
         const std::jthread later{[&] {
-            std::this_thread::sleep_for(800ms);
+            waitFor(ssh + ".begun");
             stop.request_stop();
         }};
         same(errorOf([&] { source.fetch(true, quiet, stop.get_token()); }), "Stopped", "one that never answers");
