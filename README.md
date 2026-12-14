@@ -64,6 +64,14 @@ What was reverted can't be got back. Left alone are files in conflict, submodule
 files git is told not to look at (`skip-worktree`, `assume-unchanged`) and what changed while the question was open; the
 app says so. Ignored files are never deleted or overwritten.
 
+A merge, a rebase and a stash that comes back never overwrite or delete a file that git doesn't know, an ignored one
+included: git itself would. Nothing is done then, and the app names the files that are in the way. It may name one that
+git would have left alone, as after a folder was renamed. What it can't know of is a file that a hook or another program
+makes meanwhile.
+
+When something else is checked out by the time a question about a merge or a rebase is answered, or the rebase has gone
+on to another commit, nothing is done either.
+
 A stash of one file has what is staged of it and what isn't, and both names of a renamed one; all else stays as it is,
 staged or not. A stash of what is staged leaves what isn't in the files. Where the two can't be told apart, nothing is
 stashed and the app says why: a file changed again in the same lines, a binary one, one that was staged as new and
@@ -85,7 +93,7 @@ since the question, nothing is pushed. Publishing a branch never replaces anythi
 
 ## Clone, build and run
 
-It needs `git` 2.31 or newer in `PATH`.
+It needs `git` 2.31 or newer in `PATH`, and says so when it finds an older one.
 
 ```sh
 git clone --recursive <imlui-git URL>     # or, after a plain clone: git submodule update --init
@@ -101,10 +109,16 @@ one standalone executable; the other presets are in `CMakePresets.json`.
 
 - `src/resources/`: the whole screen, in Lua.
   `lib/watching.lua` asks git now and then whether something changed, and has only that read again.
-- `src/git/`: the C++ behind the Lua global `git`. `types.cppm` has what scripts get, `source.cppm` the calls, `parse.cppm`
-  reads what git prints. `git_reader.cppm` asks the `git` program and `git_program.cppm` has it change the repository,
-  on worker threads; `revert.cppm` decides what a revert does with each file, and `stash_part.cppm` reads what a
-  stash of a part is made from.
+- `src/git/`: the C++ behind the Lua global `git`, which `viewer.cppm` makes. It runs on worker threads.
+  - `source.cppm` has the calls and `types.cppm` what they give. `git_program.cppm` answers them: it hands each one to
+    the module that knows how, and makes changes one at a time (`change_lock.cppm`).
+  - `runner.cppm` runs `git`, in two ways: to look at something, or to change it.
+  - These look: `work_tree.cppm`, `history.cppm`, `file_diffs.cppm`, and `queries.cppm` for what has to be known before a
+    change. `parse.cppm` and `status_entries.cppm` read what git prints.
+  - These change: `staging.cppm` with `pick_lines.cppm`, `committing.cppm`, `reverting.cppm`, `stashing.cppm` with
+    `part_stashing.cppm`, `branching.cppm`, `joining.cppm` (pull, merge, rebase) and `pushing.cppm` (fetch and push).
+  - These keep files from being lost: `revert_ways.cppm` decides what a revert does with each file, and
+    `overwriting.cppm` with `in_the_way.cppm` finds those that git would overwrite.
 - `src/wrap/`: running a program and taking its output.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
@@ -114,7 +128,8 @@ run.
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and
 the signing it asks for. They can't ask anything, as the terminal is the app's: what would need an answer fails and says
 so. Changes are made one after the other, and one that has begun is finished, also when you quit; only fetching and
-pushing can be stopped.
+pushing can be stopped. If one fails after you have quit, the app says so in the terminal, with the message of a commit
+that isn't made.
 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's
@@ -133,6 +148,7 @@ temporary folder, and the UI tests (`tests/ui/tests/`).
 - The commit a search, a branch or F5 goes back to is looked for among the first 10,000.
 - A submodule shows which commit it is at, not the uncommitted work in it.
 - A bare repository isn't shown.
+- A name that isn't valid UTF-8 is shown with git's signs for its bytes: `caf\351`.
 - A change of a file's line ends alone shows the same text removed and added.
 - With `core.ignorecase=false` on Windows a name in other letters is taken for another file, also by a revert.
 - macOS is untested.
