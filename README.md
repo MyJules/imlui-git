@@ -25,7 +25,7 @@ imlui_git ~/code/app  # the one around this folder
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved |
 | Space in the diff | In Changes: stage or unstage a part of the file, the lines with a bar at their left: the block of changed lines at the cursor, on another line the whole hunk, or the marked lines |
 | v | In the diff of Changes: mark lines from the cursor to where it moves, for Space; v again or Esc ends it. One line: v, Space |
-| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything |
+| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file |
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |

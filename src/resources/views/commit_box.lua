@@ -16,7 +16,7 @@ local function close() if isOpen() then app.state.box = "" end end
 local function field(name, props)
     local text, before, changed = "", "", -1
     props.text = bind(writing, name)
-    props.readOnly = function() return writing.committing end
+    props.readOnly = function() return writing.committing or writing.amending and writing.reading end
     props.onTextChanged = function(_, now)
         text, before, changed = now, text, ui.time()
     end

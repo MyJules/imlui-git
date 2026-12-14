@@ -36,6 +36,11 @@ function M.make()
         return branchName:focus() -- Enter left it
     end
     M.making, M.problem = true, ""
+    local function failed(text)
+        M.making, M.problem = false, text
+        app.state.box = "branch"
+        branchName:focus()
+    end
     work.run {
         doing = "Making the branch", ask = function() return git:createBranch(name, start) end,
         done = function()
@@ -43,11 +48,7 @@ function M.make()
             if app.state.box == "branch" then app.state.box = "" end
             snackbar("On the new branch " .. name)
         end,
-        failed = function(text)
-            M.making, M.problem = false, text
-            app.state.box = "branch"
-            branchName:focus()
-        end,
+        failed = failed, dropped = failed,
     }
 end
 

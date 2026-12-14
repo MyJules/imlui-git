@@ -58,6 +58,8 @@ end
 -- The lines whose changes Space takes: a word for them, the first and the last one; nil for none.
 local function picked()
     if not d.isCurrent() or whole() then return nil end
+    if d.unmarkedAt and (d.markedFrom or d.cursor.index ~= d.unmarkedAt) then d.unmarkedAt = nil end
+    if d.unmarkedAt then return nil end
     local word, first, last
     if d.markedFrom then
         word, first, last = "lines", math.min(d.markedFrom, d.cursor.index), math.max(d.markedFrom, d.cursor.index)
@@ -111,6 +113,7 @@ local function pick(row, first, last)
     end
     local stamp, all = d.value.stamp, #places == d.changes() and not d.value.truncated
     d.goOnAt = d.nextChange(last, 1) or d.nextChange(first, -1)
+    local wasAt, marked = d.cursor.index, d.markedFrom
     going = true
     work.run {
         doing = row.staged and "Unstaging" or "Staging",
@@ -123,7 +126,9 @@ local function pick(row, first, last)
             local now, at = changes.cursor.item(), d.goOnAt
             d.goOnAt = nil
             if not now or now.path ~= row.path or now.staged ~= row.staged then return end -- another one was selected
-            d.markedFrom = nil
+            -- The user may have gone on to other lines meanwhile, and marked some.
+            local stayed = d.cursor.index == wasAt and d.markedFrom == marked
+            if stayed then d.markedFrom = nil elseif not all then return end
             if all then staging.goOn(now) elseif at then d.cursor.to(at) end
         end,
         failed = function(text)

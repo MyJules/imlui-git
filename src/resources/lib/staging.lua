@@ -74,8 +74,15 @@ function M.toggle()
     })
 end
 
---- What A does: "stage all", "unstage all", nil for nothing.
+-- In a diff "all" is its file.
+local function inDiff() return app.state.changes == "diff" end
+
+--- What a does: "stage all", "unstage all", in a diff "stage file", nil for nothing.
 function M.allVerb()
+    if inDiff() then
+        local verb = M.verb()
+        return verb and verb:find("stage") and verb .. " file" or verb
+    end
     local staged
     for _, row in ipairs(changes.rows()) do
         if row.path and not row.staged and row.change ~= "conflicted" then return "stage all" end
@@ -85,6 +92,7 @@ function M.allVerb()
 end
 
 function M.toggleAll()
+    if inDiff() then return M.toggle() end
     local verb = M.allVerb()
     if verb and work.isTaken() then return end
     if verb == "stage all" then

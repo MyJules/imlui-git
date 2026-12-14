@@ -17,7 +17,8 @@ function M.isChange(line) return line.kind == "added" or line.kind == "deleted" 
 
 --- o.key, o.ask: a loader's. The diff has the loader's fields and `lines()`, `longest` (columns), `highest` (line number)
 --- and the `cursor` that moves its view. With o.picks that one is on a line, as lines can be picked from the diff
---- (lib/picking.lua); then there are `markedFrom`, where the marking of lines began, and `goOnAt`, where a pick goes on.
+--- (lib/picking.lua); then there are `markedFrom`, where the marking of lines began, `unmarkedAt`, where the cursor was when the
+--- marked lines had changed, and `goOnAt`, where a pick goes on.
 function M.new(o)
     local lines = {}
     local changed = {} -- up to each line, how many are added or deleted ones
@@ -25,7 +26,7 @@ function M.new(o)
 
     -- The first change is what one comes for: the view is at the top, if that shows it there.
     local function start()
-        d.markedFrom, d.goOnAt = nil, nil
+        d.markedFrom, d.unmarkedAt, d.goOnAt = nil, nil, nil
         d.cursor.first()
         local first = d.nextChange(0, 1)
         if not first then return end
@@ -34,18 +35,39 @@ function M.new(o)
         if d.cursor.list then d.cursor.list:positionViewAtIndex(top and 1 or first, top and "beginning" or "center") end
     end
 
+    -- Where the marking began in another reading, nil when the marked lines aren't all there as they were.
+    local function markedIn(before, to)
+        local from, cursorAt = d.markedFrom, d.cursor.index
+        local first, last = math.min(from, cursorAt), math.max(from, cursorAt)
+        local now = to(first)
+        for i = first, last do
+            local was, is = before[i], lines[now + i - first]
+            if not is or is.kind ~= was.kind or is.text ~= was.text then return nil end
+        end
+        return now + from - first, now + cursorAt - first
+    end
+
     -- In another reading of the same diff: the cursor stays on its line, and that where it is on the screen.
     local function stay(before)
         if #before == 0 then return start() end
         local to, same = line_match(before, lines)
         if same then return end
-        d.markedFrom = nil
         d.goOnAt = d.goOnAt and to(d.goOnAt)
         local c = d.cursor
+        local marked, cursorAt
+        if d.markedFrom then
+            marked, cursorAt = markedIn(before, to)
+            if not marked then snackbar("The marked lines have changed: mark them again", { duration = 6000 }) end
+        end
+        -- Space would take the block at the cursor then, which isn't what was marked: not before the cursor moves.
+        local unmarked = d.unmarkedAt == c.index or d.markedFrom and not marked
+        d.markedFrom = marked
         local top = math.max(1, c.list and c.list.firstVisibleIndex or 1)
         local shows = c.index >= top and c.index < top + c.rows()
-        local newTop = shows and to(c.index) - (c.index - top) or to(top)
-        c.index = to(c.index)
+        cursorAt = cursorAt or to(c.index)
+        local newTop = shows and cursorAt - (c.index - top) or to(top)
+        c.index = cursorAt
+        d.unmarkedAt = unmarked and cursorAt or nil
         if c.list and newTop ~= top then c.list:positionViewAtIndex(math.max(1, newTop), "beginning") end
     end
 

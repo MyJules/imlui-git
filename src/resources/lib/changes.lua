@@ -39,9 +39,18 @@ M.status = loader.new {
         rows = grouped(files, GROUPS, rowOf)
         if work.doing() == "" then M.arrived() end -- else it was asked before what is done now
         -- Not by its section: an untracked file is in another one once a part of it is staged.
+        local isThere = false
         place.keep(M.cursor, function(row)
-            return current and row.path == current.path and row.staged == current.staged
+            isThere = current ~= nil and row.path == current.path and row.staged == current.staged
+            return isThere
         end, M.cursor.index)
+        -- The keys in its diff were meant for this file, not for the one that is in its place now.
+        if current and not isThere and app.state.changes == "diff" then
+            app.state.changes = "files"
+            if work.doing() == "" and app.state.view == "changes" then
+                snackbar((current.staged and "%s isn't staged any more" or "%s has no changes left to stage"):format(current.path))
+            end
+        end
     end,
 }
 function M.rows() return rows end

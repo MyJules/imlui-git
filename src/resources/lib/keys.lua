@@ -38,7 +38,7 @@ local KEYS = {
     { { "PageDown" }, page(1) },
     { { "Space" }, picking.toggle, inChanges, help = { CHANGES, "Space", "Stage or unstage the file, or mark its conflict resolved; in the diff what has a bar at its left: the block of changed lines, the hunk or the marked lines" } },
     { { "V" }, picking.toggleMarking, function() return inChanges() and inDiff() end, help = { CHANGES, "v", "In the diff: mark lines for Space, from here to where you move; again or Esc ends it" } },
-    { { "A" }, staging.toggleAll, inChanges, help = { CHANGES, "a", "Stage everything, or unstage it all" } },
+    { { "A" }, staging.toggleAll, inChanges, help = { CHANGES, "a", "Stage everything, or unstage it all; in the diff only its file" } },
     { { "R" }, reverting.file, inChanges, help = { CHANGES, "r", "Revert the file to what is staged, or a staged one to the last commit; delete an untracked one. It asks first" } },
     { { "Shift+R" }, reverting.all, inChanges, help = { CHANGES, "R", "Revert all that isn't staged; when nothing is left there, all that is" } },
     { { "C" }, writing.open, inChanges, help = { CHANGES, "c", "Commit what is staged" } },

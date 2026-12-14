@@ -5,6 +5,18 @@ local s = state { doing = "", talking = false } -- what is being done, "" for no
 local queue, current = {}, nil
 local M = { state = s }
 
+-- Forgets what waits behind job `job`, which didn't come to its end: it was meant for a repository in which that had
+-- worked. `why`: "failed".
+local function drop(job, why)
+    local waiting = table.move(queue, 2, #queue, 1, {})
+    queue = {}
+    return function()
+        for _, waits in ipairs(waiting) do
+            if waits.dropped then waits.dropped(("Not done, as what came before it %s: %s"):format(why, job.doing)) end
+        end
+    end
+end
+
 local function step()
     local job = queue[1]
     s.doing, s.talking = job and job.doing or "", job and job.talks or false
@@ -15,8 +27,9 @@ local function step()
         if job.done then job.done(value) end
         step()
     end, function(problem)
-        queue = {} -- what waited was meant for a repository in which this had worked
+        local tell = drop(job, "failed")
         job.failed(tostring(problem))
+        tell()
         step()
     end)
 end
@@ -32,9 +45,10 @@ function M.endTalk() s.talking = false end
 function M.stop()
     if not s.talking then return end
     local what = s.doing
-    queue = {}
+    local tell = drop(queue[1], "was stopped")
     current:cancel()
     step()
+    tell()
     snackbar(what .. " was stopped")
 end
 
@@ -46,7 +60,7 @@ function M.isTaken()
 end
 
 --- job.doing: what it is; job.talks: whether it begins with a remote; job.ask(): its future; job.done(value),
---- job.failed(message).
+--- job.failed(message); job.dropped(message): it isn't done, as one before it failed, for one that has to know.
 function M.run(job)
     queue[#queue + 1] = job
     if #queue == 1 then step() end
