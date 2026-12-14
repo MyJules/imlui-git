@@ -136,6 +136,10 @@ local function pick(row, first, last)
             d.stale, d.goOnAt = true, nil
             staging.failed(("Git couldn't %s lines of %s"):format(row.staged and "unstage" or "stage", row.path))(text)
         end,
+        dropped = function()
+            d.goOnAt = nil
+            staging.dropped()
+        end,
     }
 end
 

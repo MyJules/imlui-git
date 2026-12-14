@@ -2,35 +2,52 @@
 local loader = require "lib.loader"
 
 local s = state { doing = "", talking = false } -- what is being done, "" for nothing; whether a remote is awaited
-local queue, current = {}, nil
+local queue = {} -- the jobs; the first one is at work
+local current -- its future
 local M = { state = s }
 
--- Forgets what waits behind job `job`, which didn't come to its end: it was meant for a repository in which that had
--- worked. `why`: "failed".
-local function drop(job, why)
+local step
+
+-- Ends the job at work: `tell(...)` says what came of it, then the next one begins.
+local function finish(tell, ...)
+    local told, mistake = xpcall(tell, debug.traceback, ...)
+    table.remove(queue, 1) -- only now: a job that `tell` asks for waits its turn
+    step()
+    if not told then error(mistake, 0) end -- it is reported, and the other jobs go on
+end
+
+-- What waits behind the job at work isn't done when that one fails or is stopped: it was meant for a repository in which
+-- that had worked. Takes it away and returns what to add to the message about that job, and a function that tells those
+-- who have a message of their own. `why`: "failed".
+local function drop(why)
+    local job = queue[1]
     local waiting = table.move(queue, 2, #queue, 1, {})
-    queue = {}
-    return function()
+    queue = { job }
+    local others = {}
+    for _, waits in ipairs(waiting) do
+        if not waits.dropped then others[#others + 1] = waits.doing end
+    end
+    local function tell()
         for _, waits in ipairs(waiting) do
             if waits.dropped then waits.dropped(("Not done, as what came before it %s: %s"):format(why, job.doing)) end
         end
     end
+    return #others > 0 and "\n\nSo this wasn't done either: " .. table.concat(others, ", ") .. "." or "", tell
 end
 
-local function step()
+function step()
     local job = queue[1]
     s.doing, s.talking = job and job.doing or "", job and job.talks or false
     if not job then return loader.reloadAll() end
     current = job.ask()
     current:next(function(value)
-        table.remove(queue, 1)
-        if job.done then job.done(value) end
-        step()
+        finish(job.done or function() end, value)
     end, function(problem)
-        local tell = drop(job, "failed")
-        job.failed(tostring(problem))
-        tell()
-        step()
+        finish(function()
+            local more, tellOthers = drop "failed"
+            job.failed(tostring(problem) .. more)
+            tellOthers()
+        end)
     end)
 end
 
@@ -45,11 +62,12 @@ function M.endTalk() s.talking = false end
 function M.stop()
     if not s.talking then return end
     local what = s.doing
-    local tell = drop(queue[1], "was stopped")
     current:cancel()
-    step()
-    tell()
-    snackbar(what .. " was stopped")
+    finish(function()
+        local more, tellOthers = drop "was stopped"
+        tellOthers()
+        snackbar(what .. " was stopped" .. more)
+    end)
 end
 
 --- Whether nothing new may start now, which is said then: what a remote brings may still have to be asked about.
@@ -59,8 +77,9 @@ function M.isTaken()
     return true
 end
 
---- job.doing: what it is; job.talks: whether it begins with a remote; job.ask(): its future; job.done(value),
---- job.failed(message); job.dropped(message): it isn't done, as one before it failed, for one that has to know.
+--- job.doing: what it is, "Staging"; job.ask(): its future; job.done(value); job.failed(message); job.talks: whether it
+--- begins with a remote; job.dropped(message): it isn't done, as one before it failed. Without that function the
+--- message about the one that failed names it.
 function M.run(job)
     queue[#queue + 1] = job
     if #queue == 1 then step() end
