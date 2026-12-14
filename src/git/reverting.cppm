@@ -105,7 +105,7 @@ void revert(Git& git, const RevertPlan& plan) {
     }
     std::map<std::string, RevertFile> now;
     for (RevertFile& file : revertWays(git, names, section))
-        now[file.path] = file;
+        now[file.path] = std::move(file);
     RevertSteps steps = revertSteps(files, now);
 
     // While the index can't be written nothing is begun.
@@ -131,9 +131,12 @@ void revert(Git& git, const RevertPlan& plan) {
         said += why;
         // git goes on after a file it can't write.
         Names undone;
-        for (const Section some : {Section::Unstaged, section})
+        const auto look = [&](Section some) {
             for (const RevertFile& file : revertWays(git, steps.restored, some))
                 undone.insert(file.path);
+        };
+        look(Section::Unstaged);
+        if (section == Section::Staged) look(Section::Staged);
         append(failed, undone);
     }
 

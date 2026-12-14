@@ -31,8 +31,8 @@ public:
     /// Throws when there is none, or a merge has to be committed first.
     [[nodiscard]] virtual LastCommit lastCommit(std::stop_token stop) = 0;
 
-    // Those that change the repository: one at a time, the others wait. `stop` ends only one that waits or that talks to
-    // a remote: any other that was begun is finished, also when the app quits.
+    // These change the repository, one at a time: the others wait. `stop` ends one that waits, or that talks to a remote.
+    // Any other one is finished once it has begun, also when the app quits.
 
     /// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
     virtual void stage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
@@ -85,7 +85,7 @@ public:
     /// Goes on with a rebase whose conflicts are resolved and staged, or, with `skip`, without the commit it is at. It
     /// has to be at this `step` still, Info's.
     virtual Pulled continueRebase(bool skip, int step, std::stop_token stop) = 0;
-    /// All is as before the rebase then.
+    /// The branch is as before the rebase then. What was changed in its files since is lost, as with abortMerge().
     virtual void abortRebase(std::stop_token stop) = 0;
     [[nodiscard]] virtual PushPlan pushPlan(std::stop_token stop) = 0;
     /// The branch `plan` names, and nothing else, if it is at the same commit still. Commits on the remote are replaced

@@ -66,7 +66,7 @@ struct CommitDetails {
     bool operator==(const CommitDetails&) const = default;
 };
 
-/// A changed file of the work tree. Both at once when it is changed again after it was staged.
+/// A changed file of the work tree. It has both changes when it was staged and then changed again.
 struct WorkFile {
     std::string path;
     std::string oldPath;
@@ -140,20 +140,20 @@ struct LogQuery {
 
 /// What a revert does with a file.
 enum class RevertWay {
-    Restore, ///< back to the last commit, or to what is staged
-    Delete,  ///< for good: there is no other version of it
-    Unstage, ///< only what is staged of it goes: it is ignored, or isn't on the disk
-    Leave    ///< nothing, as reverting it could lose what isn't its own
+    Restore, ///< the version of the last commit comes back, or the staged one
+    Delete,  ///< the file goes for good: git has no other version of it
+    Unstage, ///< the file itself stays, as it is ignored, or isn't there; only git forgets what is staged
+    Leave    ///< nothing: `why` says what could go wrong
 };
 
 struct RevertFile {
     std::string path;
     RevertWay way = RevertWay::Leave;
-    std::string why; ///< it is left alone: "a submodule"
+    std::string why; ///< of Leave: "a submodule"
     Change change = Change::Modified;
     bool there = false; ///< it is on the disk
-    bool both = false;  ///< it has changes in the other section too
-    std::string stamp;  ///< what git and the disk have of it: another one means that it has changed
+    bool both = false;  ///< it has staged changes and others; only one of the two is reverted
+    std::string stamp;  ///< another one means that the file has changed since
     bool operator==(const RevertFile&) const = default;
 };
 

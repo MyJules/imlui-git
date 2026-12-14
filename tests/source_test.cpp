@@ -728,6 +728,43 @@ void testLeftRunning() {
     waitFor(folder.path / "stays"); // else it goes on
 }
 
+/// Work trees that are laid out in another way, and the longer ids.
+void testOtherKinds() {
+    Repo repo{"kinds"};
+    repo.write("a", "1\n");
+    repo.commit("First");
+    const Folder place{"linked"};
+    repo.git({"worktree", "add", "-q", "-b", "other", (place.path / "tree").string()});
+    git::GitProgram linked{place.path / "tree", testEnvironment};
+    same(linked.info({}).branch, "other", "a linked work tree");
+    std::ofstream{place.path / "tree/a", std::ios::binary} << "2\n";
+    linked.stage({"a"}, {});
+    linked.makeCommit("Second", {});
+    same(subjects(linked.log({}, {})), "Second, First", "a commit in it");
+    same(subjects(repo.source().log({}, {})), "First", "and not in the main one");
+
+    const Folder folder{"sha256"};
+    check(runGit(folder.path, {"init", "-q", "-b", "main", "--object-format=sha256"}).exitCode == 0, "SHA-256");
+    git::GitProgram source{folder.path, testEnvironment};
+    const auto write = [&](std::string_view text) { std::ofstream{folder.path / "a", std::ios::binary} << text; };
+    write("1\n2\n");
+    source.stageAll({});
+    source.makeCommit("First", {});
+    same(source.log({}, {}).at(0).id.size(), 64uz, "its ids");
+    write("one\n2\n");
+    source.stageLines("a", source.workDiff("a", false, {}).stamp, {2, 3}, {});
+    same(draw(source.status({})), "M. a\n", "lines staged");
+    source.stash({}, {});
+    same(draw(source.status({})), "", "a stash");
+    git::LogQuery all;
+    all.stashes = true;
+    const auto stashes = source.log(all, {});
+    check(stashes.size() == 1 && source.unstash(stashes.at(0).id, false, {}).conflicts.empty(), "and back");
+    same(draw(source.status({})), "M. a\n", "staged still");
+    source.revert(source.revertPlan({"a"}, true, {}), {});
+    same(draw(source.status({})), "", "reverted");
+}
+
 void testTogether() {
     Repo repo{"together"};
     for (int i = 0; i < 5; ++i) {
@@ -773,7 +810,7 @@ int main(int, char** arguments) {
     const std::pair<std::string_view, void (*)()> tests[] = {
         {"process", testProcess}, {"left running", testLeftRunning}, {"empty", testEmpty},       {"history", testHistory},     {"upstream", testUpstream},
         {"changes", testChanges}, {"conflict", testConflict}, {"submodule", testSubmodule}, {"text", testText},
-        {"errors", testErrors},   {"hostile", testHostile},   {"together", testTogether},   {"old git", testOldGit},
+        {"errors", testErrors},   {"hostile", testHostile},   {"other kinds", testOtherKinds}, {"together", testTogether},   {"old git", testOldGit},
         {"elsewhere", testFilesElsewhere}};
     return runTests(tests);
 }
