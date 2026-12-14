@@ -30,6 +30,7 @@ return {
         "lib/repo.lua",
         "lib/reverting.lua",
         "lib/staging.lua",
+        "lib/stashing.lua",
         "lib/watching.lua",
         "lib/work.lua",
         "lib/writing.lua",
@@ -48,5 +49,6 @@ return {
         "views/problem_box.lua",
         "views/question_box.lua",
         "views/row.lua",
+        "views/stash_box.lua",
     },
 }

@@ -39,6 +39,9 @@ public:
                       std::stop_token stop) override;
     std::string amend(const std::string& id, const std::string& message, std::stop_token stop) override;
     std::string preparedMessage(std::stop_token stop) override;
+    void stash(const std::string& message, bool untracked, std::stop_token stop) override;
+    git::Unstashed unstash(const std::string& id, bool keep, std::stop_token stop) override;
+    void dropStash(const std::string& id, std::stop_token stop) override;
     void fetch(bool all, const git::Progress& progress, std::stop_token stop) override;
     git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
@@ -51,6 +54,9 @@ private:
     friend class Fake;
     /// Notes the call, then waits while it is held and fails if it is to.
     void answer(const std::string& call, std::stop_token stop);
+    struct Stash;
+    git::Commit stashCommit(const Stash& stash) const;
+    Stash* findStash(const std::string& id);
     /// The commit HEAD is at.
     int head() const { return (m_kind == Kind::Detached ? 9 : 0) - m_newer; }
     /// Whether HEAD is a branch whose first commit was made here, or isn't yet.
@@ -76,6 +82,14 @@ private:
     std::vector<std::string> m_calls;
     std::optional<std::string> m_held, m_failing; ///< the calls that start with it
     std::string m_failure;
+    struct Stash {
+        int number;
+        std::string subject;
+        std::vector<git::WorkFile> files;
+    };
+    std::vector<Stash> m_stashes; ///< the newest first
+    int m_stashed = 0;            ///< ever
+    bool m_clashing = false;      ///< stashes come back with conflicts
     int m_newer = 0;                       ///< commits made since the start
     std::map<int, std::string> m_messages; ///< of those made here
     std::set<int> m_replaced;              ///< by an amended one
@@ -113,6 +127,7 @@ public:
     void setFiles(std::vector<git::WorkFile> files, std::vector<std::string> apart);
     void setDiff(std::string path, std::string patch, bool staged);
     void startMerge();
+    void makeStashesClash();
     void removeMarkers();
     void setPull(git::Pulled pulled);
     void setRemotes(std::vector<std::string> names, bool hasUpstream);
@@ -296,6 +311,10 @@ git::Info Repository::info(std::stop_token stop) {
     info.root = "/work/sample";
     info.name = "sample";
     info.merging = m_merging;
+    {
+        const std::scoped_lock lock{m_mutex};
+        info.stashes = static_cast<int>(m_stashes.size());
+    }
     if (m_kind == Kind::Detached) {
         info.head = idOf(head());
         return info;
@@ -314,6 +333,11 @@ git::Info Repository::info(std::stop_token stop) {
 
 std::vector<git::Commit> Repository::log(const git::LogQuery& query, std::stop_token stop) {
     answer(std::format("log {} '{}' {}+{}", query.ref, query.search, query.skip, query.count), stop);
+    if (query.stashes) {
+        const std::scoped_lock lock{m_mutex};
+        return m_stashes | std::views::transform([&](const Stash& stash) { return stashCommit(stash); }) |
+               std::ranges::to<std::vector>();
+    }
     const int end = fresh() && query.ref.empty() ? 0 : historyLength;
     const std::string search = lower(query.search);
     const int first = query.ref == "" ? head() : query.ref == "feature/search" ? 5 : 9;
@@ -330,6 +354,16 @@ std::vector<git::Commit> Repository::log(const git::LogQuery& query, std::stop_t
 }
 
 git::CommitDetails Repository::commit(const std::string& id, std::stop_token stop) {
+    if (id.starts_with("57a5")) {
+        answer("commit stash", stop);
+        const std::scoped_lock lock{m_mutex};
+        const Stash* stash = findStash(id);
+        if (!stash) throw std::runtime_error{"fatal: bad object " + id};
+        git::CommitDetails d{stashCommit(*stash), "", {}};
+        for (const git::WorkFile& file : stash->files)
+            d.files.push_back({file.path, "", git::Change::Modified, 1, 1, false});
+        return d;
+    }
     const int n = numberOf(id);
     answer(std::format("commit {}", n), stop);
     git::CommitDetails d{commitNow(n), "", filesOf(n)};
@@ -350,6 +384,7 @@ git::CommitDetails Repository::commit(const std::string& id, std::stop_token sto
 }
 
 git::Diff Repository::commitDiff(const std::string& id, const std::string& path, std::stop_token stop) {
+    if (id.starts_with("57a5")) return diffOf("a stash", 3);
     const int n = numberOf(id);
     answer(std::format("diff {} {}", n, path), stop);
     if (path.ends_with(".png")) return {{}, true, false, ""};
@@ -577,7 +612,8 @@ void Repository::commitStaged() {
 }
 
 git::Signs Repository::signsNow() const {
-    git::Signs all{std::format("{} {} {} {} {}", m_newer, ahead(), m_behind, m_branch, m_merging),
+    git::Signs all{std::format("{} {} {} {} {} {} {}", m_newer, ahead(), m_behind, m_branch, m_merging, m_stashed,
+                               m_stashes.size()),
                    std::format("{}", m_edits)};
     const auto number = [](std::optional<git::Change> change) { return change ? static_cast<int>(*change) : -1; };
     for (const git::WorkFile& file : m_files)
@@ -629,6 +665,54 @@ void Repository::unstageLines(const std::string& path, const std::string& stamp,
 std::string Repository::preparedMessage(std::stop_token stop) {
     answer("preparedMessage", stop);
     return m_merging ? "Merge branch 'topic'\n\nIts two commits belong together.\n" : "";
+}
+
+git::Commit Repository::stashCommit(const Stash& stash) const {
+    git::Commit c = commitAt(head());
+    c.id = std::format("57a5{:036x}", stash.number);
+    c.shortId = std::format("57a5{:03x}", stash.number);
+    c.subject = stash.subject;
+    c.time = now;
+    c.parents = {idOf(head()), idOf(head() + 1)};
+    c.labels.clear();
+    return c;
+}
+
+Repository::Stash* Repository::findStash(const std::string& id) {
+    const auto found = std::ranges::find(m_stashes, id, [&](const Stash& stash) { return stashCommit(stash).id; });
+    return found == m_stashes.end() ? nullptr : &*found;
+}
+
+void Repository::stash(const std::string& message, bool untracked, std::stop_token stop) {
+    answer(std::format("stash {}'{}'", untracked ? "untracked " : "", message), stop);
+    const std::scoped_lock lock{m_mutex};
+    Stash stash{++m_stashed, message.empty() ? "WIP on main: 0f99051 Last" : "On main: " + message, {}};
+    std::erase_if(m_files, [&](const git::WorkFile& file) {
+        if (file.unstaged == git::Change::Untracked && !untracked) return false;
+        stash.files.push_back(file);
+        return true;
+    });
+    m_stashes.insert(m_stashes.begin(), std::move(stash));
+}
+
+git::Unstashed Repository::unstash(const std::string& id, bool keep, std::stop_token stop) {
+    answer(std::format("unstash {}{}", id.substr(0, 4), keep ? " keep" : ""), stop);
+    const std::scoped_lock lock{m_mutex};
+    const Stash* stash = findStash(id);
+    if (!stash) throw std::runtime_error{"That stash isn't there any more"};
+    if (m_clashing) {
+        m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
+        return {{"src/merge/both.cppm"}};
+    }
+    m_files.append_range(stash->files);
+    if (!keep) m_stashes.erase(m_stashes.begin() + (stash - m_stashes.data()));
+    return {};
+}
+
+void Repository::dropStash(const std::string& id, std::stop_token stop) {
+    answer("dropStash " + id.substr(0, 4), stop);
+    const std::scoped_lock lock{m_mutex};
+    if (const Stash* stash = findStash(id)) m_stashes.erase(m_stashes.begin() + (stash - m_stashes.data()));
 }
 
 void Repository::fetch(bool all, const git::Progress& progress, std::stop_token stop) {
@@ -722,6 +806,8 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
              "\"-deleted\", \"+added\", \"\\note\" lines.")
         .method("startMerge", &Fake::startMerge)
         .doc("The file in conflict is from a merge, whose message git has prepared.")
+        .method("makeStashesClash", &Fake::makeStashesClash)
+        .doc("Stashes that are brought back have conflicts now.")
         .method("removeMarkers", &Fake::removeMarkers)
         .doc("As an editor does that resolves the conflicts.")
         .method("setPull", &Fake::setPull, {"pulled"})
@@ -794,6 +880,10 @@ void Fake::setDiff(std::string path, std::string patch, bool staged) {
 void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_merging = true;
+}
+void Fake::makeStashesClash() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_clashing = true;
 }
 void Fake::setPull(git::Pulled pulled) {
     const std::scoped_lock lock{m_repository->m_mutex};

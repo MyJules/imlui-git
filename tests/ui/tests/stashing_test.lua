@@ -1,0 +1,167 @@
+-- Putting changes aside, and their list.
+local app = require "lib.app"
+local changes = require "lib.changes"
+local stashing = require "lib.stashing"
+local steps = require "steps"
+local s = app.state
+
+local function open(t, columns, rows)
+    steps.start(t, columns, rows)
+    fake:setFiles({ { path = "a.txt", oldPath = "", unstaged = "modified", staged = "modified" },
+                    { path = "b.txt", oldPath = "", unstaged = "modified" },
+                    { path = "new.txt", oldPath = "", unstaged = "untracked" } }, {})
+    steps.press(t, "F3", "F5")
+    fake:calls()
+end
+
+local function stash(t)
+    steps.press(t, "Z")
+    steps.press(t, "Enter")
+end
+
+-- The calls that changed stashes since the last time.
+local function made()
+    local out = {}
+    for _, call in ipairs(fake:calls()) do
+        if call:find("[sS]tash") and not call:find("^commit") then out[#out + 1] = call end
+    end
+    return table.concat(out, "; ")
+end
+
+test("z stashes what is changed, with a message or without", function(t)
+    open(t, 120, 30)
+    steps.says(t, "z stash")
+    steps.press(t, "Z")
+    steps.says(t, "2 changed files. 1 untracked file stays.")
+    t:type("Half az done") -- no commands
+    steps.press(t, "Enter")
+    expect(made()):eq("stash 'Half az done'")
+    expect(s.box):eq("")
+    steps.says(t, "Stashed: Half az done")
+    steps.says(t, "new.txt")
+    steps.saysNot(t, "a.txt")
+    steps.says(t, "Z stashes (1)")
+    steps.press(t, "Z") -- only an untracked file is left: it is meant
+    steps.says(t, "1 untracked file.")
+    expect(stashing.message):eq("")
+    steps.press(t, "Enter")
+    expect(made()):eq("stash untracked ''")
+    steps.press(t, "Z")
+    steps.says(t, "Nothing to stash")
+    expect(s.box):eq("")
+end)
+
+test("the box at every size, and the untracked files by mouse", function(t)
+    for _, size in ipairs { { 120, 30 }, { 80, 24 }, { 60, 16 } } do
+        open(t, table.unpack(size))
+        steps.press(t, "Z")
+        steps.says(t, "Untracked files too")
+        steps.says(t, "Cancel     Stash")
+        steps.press(t, "Escape")
+    end
+    steps.press(t, "Z")
+    t:click "stashUntracked"
+    steps.settle(t)
+    steps.says(t, "2 changed files and 1 untracked file.")
+    t:click { type = "Button", text = "Stash" }
+    steps.settle(t)
+    expect(made()):eq("stash untracked ''")
+    steps.says(t, "Nothing to commit")
+end)
+
+test("Z lists the stashes, Enter shows what is in one, Space brings it back", function(t)
+    open(t, 120, 30)
+    steps.press(t, "Z")
+    t:type("Older")
+    steps.press(t, "Enter")
+    stash(t)
+    steps.press(t, "Shift+Z")
+    steps.says(t, "Stashes")
+    expect(steps.current(t)):contains("WIP on main")
+    steps.says(t, "Space bring back")
+    steps.saysNot(t, "n new branch")
+    steps.press(t, "Down")
+    expect(steps.current(t)):contains("On main: Older")
+    steps.press(t, "Enter")
+    steps.says(t, "b.txt")
+    steps.saysNot(t, "Merges")
+    steps.press(t, "Enter")
+    expect(s.commits):eq("diff")
+    made()
+    steps.press(t, "Space")
+    expect(made()):eq("unstash 57a5")
+    expect(s.view):eq("changes")
+    expect(s.ref):eq("")
+    steps.says(t, "Brought back: On main: Older")
+    steps.says(t, "a.txt")
+    steps.says(t, "Z stashes (1)")
+    steps.press(t, "Shift+Z")
+    expect(#require("lib.commits").rows()):eq(1)
+    expect(steps.current(t)):contains("WIP on main")
+    steps.press(t, "A")
+    expect(made()):eq("unstash 57a5 keep")
+    steps.says(t, "Brought back, and kept")
+    steps.says(t, "Z stashes (1)")
+end)
+
+test("d deletes a stash after a question, and Esc goes back to the commits", function(t)
+    open(t, 100, 30)
+    stash(t)
+    steps.press(t, "Shift+Z")
+    steps.press(t, "D")
+    steps.says(t, "Delete the stash?")
+    made()
+    steps.press(t, "Enter")
+    expect(made()):eq("")
+    steps.press(t, "D")
+    steps.press(t, "Tab", "Enter")
+    expect(made()):eq("dropStash 57a5")
+    steps.says(t, "No stashes")
+    steps.press(t, "Space", "A", "D")
+    expect(made()):eq("")
+    expect(s.box):eq("")
+    steps.press(t, "Escape")
+    expect(s.ref):eq("")
+    steps.says(t, "Commits")
+end)
+
+test("conflicts are named, and the stash is kept", function(t)
+    open(t, 100, 30)
+    fake:makeStashesClash()
+    stash(t)
+    steps.press(t, "Shift+Z")
+    steps.press(t, "Space")
+    steps.says(t, "The stash came back with conflicts")
+    steps.says(t, "src/merge/both.cppm")
+    steps.press(t, "Escape")
+    steps.says(t, "Conflicts 1")
+    steps.press(t, "Z")
+    steps.says(t, "A conflict is left")
+end)
+
+test("git's message is shown, and what was typed stays", function(t)
+    open(t, 100, 30)
+    fake:fail("stash", "the index is locked")
+    steps.press(t, "Z")
+    t:type("Mine")
+    steps.press(t, "Enter")
+    steps.says(t, "the index is locked")
+    expect(stashing.message):eq("Mine")
+    fake:mend()
+    steps.press(t, "Enter")
+    expect(changes.count("Not staged")):eq(0)
+    fake:fail("unstash", "Your local changes would be overwritten")
+    steps.press(t, "Shift+Z")
+    steps.press(t, "Space")
+    steps.says(t, "Git couldn't bring the stash back")
+    steps.press(t, "Escape")
+    expect(steps.current(t)):contains("On main: Mine")
+end)
+
+test("not in a merge, nor before the first commit", function(t)
+    open(t, 100, 30)
+    fake:startMerge()
+    steps.press(t, "F5", "Z")
+    steps.says(t, "Finish the merge first")
+    expect(s.box):eq("")
+end)

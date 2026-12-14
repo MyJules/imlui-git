@@ -34,7 +34,8 @@ end)
 
 test("a search in a branch ends before the branch does", function(t)
     steps.start(t)
-    steps.press(t, "F4", "DownArrow", "Enter", "Slash")
+    steps.press(t, "F4") -- the list has to be there for the next ones
+    steps.press(t, "DownArrow", "Enter", "Slash")
     t:type("fix")
     steps.settle(t)
     steps.press(t, "Enter")

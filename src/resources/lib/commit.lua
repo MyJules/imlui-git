@@ -20,7 +20,7 @@ local function rowsOf(details, width)
     add { label = "Author", text = ("%s <%s>"):format(commit.author, commit.email), oneLine = true }
     add { label = "Date", text = format.date(commit.time) }
     add { label = "Commit", text = commit.id, oneLine = true }
-    if #commit.parents > 1 then
+    if #commit.parents > 1 and app.state.ref ~= commits.STASHES then -- how git keeps one is of no interest
         local parents = {}
         for i, id in ipairs(commit.parents) do parents[i] = id:sub(1, #commit.shortId) end
         add { label = "Merges", text = table.concat(parents, " ") }

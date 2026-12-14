@@ -56,7 +56,7 @@ local listPane = pane {
     },
     titleShows = function() return not s.searching end,
     title = function()
-        local what = s.ref == "" and "Commits" or "Commits of " .. s.ref
+        local what = s.ref == "" and "Commits" or s.ref == commits.STASHES and "Stashes" or "Commits of " .. s.ref
         return s.search == "" and what or ("%s with \"%s\""):format(what, s.search)
     end,
     note = count,
@@ -65,7 +65,10 @@ local listPane = pane {
         if repo.isEmpty() and s.ref == "" then
             return "No commits yet", ("Nothing was committed to %s so far."):format(repo.head())
         end
-        if s.search == "" then return "No commits", "" end
+        if s.search == "" then
+            if s.ref == commits.STASHES then return "No stashes", "z in Changes puts aside what isn't committed." end
+            return "No commits", ""
+        end
         return "No match", ("No message and no author has \"%s\" in it. Esc ends the search."):format(s.search)
     end,
 }
@@ -109,7 +112,7 @@ return {
     pane {
         view = "commits", part = "commit", cursor = commit.cursor, loader = commit.details,
         model = commit.rows, delegate = detailsLine,
-        title = function() return "Commit" end,
+        title = function() return s.ref == commits.STASHES and "Stash" or "Commit" end,
         note = function() return "" end,
         message = function()
             if not commits.current() and not commits.page.pending then return "No commit selected", "" end

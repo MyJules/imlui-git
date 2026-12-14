@@ -13,6 +13,7 @@ local remote = require "lib.remote"
 local repo = require "lib.repo"
 local reverting = require "lib.reverting"
 local staging = require "lib.staging"
+local stashing = require "lib.stashing"
 local work = require "lib.work"
 local writing = require "lib.writing"
 
@@ -24,10 +25,11 @@ local function inDiff() return actions.diff() ~= nil and notTyping() end
 local function move(by) return function() actions.cursor().move(by) end end
 local function page(by) return function() actions.cursor().page(by) end end
 local function inChanges() return s.view == "changes" and notTyping() end
+local function inStashes() return stashing.isListed() and notTyping() end
 local function inBranches() return s.view == "branches" end
 
 -- The help's parts, in its order.
-local ANYWHERE, MOVING, CHANGES, REMOTE, BRANCHES = "Anywhere", "Moving", "Changes", "Remote", "Branches"
+local ANYWHERE, MOVING, CHANGES, STASHES, REMOTE, BRANCHES = "Anywhere", "Moving", "Changes", "Stashes", "Remote", "Branches"
 
 -- chords for shortcut(); run; when: whether they work now (always without one); help: the part of it, the keys as they
 -- are typed, what they do.
@@ -44,6 +46,11 @@ local KEYS = {
     { { "C" }, writing.open, inChanges, help = { CHANGES, "c", "Commit what is staged" } },
     { { "Shift+A" }, writing.amend, inChanges, help = { CHANGES, "A", "Amend the last commit: its message, or with what is staged" } },
     { { "X" }, remote.abortMerge, inChanges, help = { CHANGES, "x", "Abort a merge" } },
+    { { "Z" }, stashing.open, inChanges, help = { STASHES, "z", "In Changes: put aside what isn't committed" } },
+    { { "Shift+Z" }, stashing.list, notTyping, help = { STASHES, "Z", "The stashes; Enter shows what is in one" } },
+    { { "Space" }, stashing.pop, inStashes, help = { STASHES, "Space", "Bring the stash back into the files" } },
+    { { "A" }, stashing.apply, inStashes, help = { STASHES, "a", "Bring it back and keep it" } },
+    { { "D" }, stashing.drop, inStashes, help = { STASHES, "d", "Delete it. It asks first" } },
     { { "S" }, branches.switch, inBranches, help = { BRANCHES, "s", "Switch to the branch" } },
     { { "N" }, new_branch.open, notTyping, help = { BRANCHES, "n", "New branch, from the selected branch or commit" } },
     { { "F" }, remote.fetch, notTyping, help = { REMOTE, "f", "Fetch" } },
@@ -100,7 +107,7 @@ function M.bind()
 end
 
 -- What the help shows: the parts in their order, each with its keys.
-for _, title in ipairs { ANYWHERE, MOVING, CHANGES, REMOTE, BRANCHES } do
+for _, title in ipairs { ANYWHERE, MOVING, CHANGES, STASHES, REMOTE, BRANCHES } do
     local part = { title = title }
     for _, keys in ipairs { KEYS, ALWAYS } do
         for _, key in ipairs(keys) do
@@ -116,7 +123,7 @@ function M.hints()
     local out = {}
     local function add(key, what, run) if what then out[#out + 1] = { key = key, what = what, run = run } end end
     if s.box ~= "" then
-        add("Enter", ({ commit = writing.amending and "amend (Summary)" or "commit (Summary)", branch = "create" })[s.box])
+        add("Enter", ({ commit = writing.amending and "amend (Summary)" or "commit (Summary)", branch = "create", stash = "stash" })[s.box])
         if s.box == "help" then add("\u{2191}\u{2193}", help.scrolls() and "scroll" or nil) end
         add("Tab", s.box ~= "problem" and s.box ~= "help" and "next" or nil)
         add("Esc", "close")
@@ -139,6 +146,11 @@ function M.hints()
         if inChanges() and free then add("c", not writing.obstacle() and "commit" or nil, writing.open) end
     end
     if not picks then addCommit() end
+    if inStashes() and free and stashing.current() then
+        add("Space", "bring back", stashing.pop)
+        add("a", "and keep", stashing.apply)
+        add("d", "delete", stashing.drop)
+    end
     add("s", free and inBranches() and branches.canSwitch() and "switch" or nil, branches.switch)
     if free and inChanges() and repo.isMerging() then add("x", "abort merge", remote.abortMerge) end
     local ownFirst = s.view ~= "commits" and look.columns() < 64 -- else they wouldn't fit
@@ -151,6 +163,9 @@ function M.hints()
         addCommit()
     end
     add("?", "help", help.show)
+    add("z", free and inChanges() and not stashing.obstacle() and "stash" or nil, stashing.open)
+    local stashes = repo.info.value and repo.info.value.stashes or 0
+    add("Z", stashes > 0 and not stashing.isListed() and ("stashes (%d)"):format(stashes) or nil, stashing.list)
     add("a", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
     add("r", free and inChanges() and reverting.verb() or nil, reverting.file)
     add("R", free and inChanges() and reverting.allVerb() or nil, reverting.all)

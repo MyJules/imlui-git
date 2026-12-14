@@ -24,7 +24,7 @@ local function made()
 end
 
 test("A has the last commit's message, and Enter puts what is staged into it", function(t)
-    open(t, 120, 30)
+    open(t, 140, 30)
     steps.says(t, "A amend")
     steps.press(t, "Shift+A")
     steps.says(t, "Amend the last commit")
@@ -276,7 +276,7 @@ test("it isn't done in a merge, with conflicts or while a remote is awaited", fu
 end)
 
 test("by mouse", function(t)
-    open(t, 120, 30)
+    open(t, 140, 30)
     t:click { textContains = " amend " }
     steps.settle(t)
     t:type("Clicked")

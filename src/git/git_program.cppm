@@ -33,6 +33,9 @@ public:
                       std::stop_token stop) override;
     std::string amend(const std::string& id, const std::string& message, std::stop_token stop) override;
     std::string preparedMessage(std::stop_token stop) override;
+    void stash(const std::string& message, bool untracked, std::stop_token stop) override;
+    Unstashed unstash(const std::string& id, bool keep, std::stop_token stop) override;
+    void dropStash(const std::string& id, std::stop_token stop) override;
     void fetch(bool all, const Progress& progress, std::stop_token stop) override;
     Pulled integrate(PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
@@ -59,6 +62,9 @@ private:
     /// `amended`: the commit to replace.
     std::string writeCommit(const std::string& message, const std::optional<std::string>& amended,
                             const std::stop_token& stop);
+    /// What git calls the stash `id` now: "stash@{2}".
+    std::string stashName(const std::string& id);
+    void drop(const std::string& id);
     /// Puts the version of a file in the index that has only some `lines` of its diff staged, or unstaged.
     void pick(const std::string& path, const std::string& stamp, const std::vector<int>& lines, bool staged);
 
@@ -229,7 +235,7 @@ wrap::Output GitProgram::write(Arguments arguments, std::string_view input, bool
 }
 
 void GitProgram::writeOrThrow(Arguments arguments, std::string_view input) {
-    const std::vector<std::string> names{"add", "reset", "commit", "merge", "rebase", "switch", "update-index"};
+    const std::vector<std::string> names{"add", "reset", "commit", "merge", "rebase", "stash", "switch", "update-index"};
     const auto name = std::ranges::find_first_of(arguments, names);
     const std::string command = "git " + (name == arguments.end() ? arguments.front() : *name);
     const wrap::Output output = write(std::move(arguments), input);
@@ -540,7 +546,7 @@ void GitProgram::pick(const std::string& path, const std::string& stamp, const s
 
 Signs GitProgram::signs(std::stop_token stop) {
     const auto status = [&](std::string_view untracked) {
-        return text({"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames",
+        return text({"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--show-stash", "-z", "--no-renames",
                      "--ignore-submodules=dirty", std::format("--untracked-files={}", untracked)},
                     stop);
     };
@@ -555,7 +561,8 @@ Signs GitProgram::signs(std::stop_token stop) {
         says.erase(0, end);
     }
     history += text(
-        {"for-each-ref", "--format=%(refname) %(objectname) %(upstream)", "refs/heads", "refs/remotes", "refs/tags"},
+        {"for-each-ref", "--format=%(refname) %(objectname) %(upstream)", "refs/heads", "refs/remotes", "refs/tags",
+         "refs/stash"},
         stop);
     const Repository at = repository(stop);
     std::error_code ec;
@@ -585,6 +592,78 @@ std::string GitProgram::preparedMessage(std::stop_token stop) {
         return cleanText(write({"stripspace", "--strip-comments"}, message, true).out);
     }
     return {};
+}
+
+// Stashes
+
+void GitProgram::stash(const std::string& message, bool untracked, std::stop_token stop) {
+    changing(stop, [&] {
+        commitToAmend({}); // nor is it the time for a stash when it isn't for that: git would forget the merge
+        if (const auto files = conflicts(); !files.empty())
+            throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+        const auto newest = [&] { return run({"rev-parse", "--verify", "--quiet", "refs/stash"}, {}).out; };
+        const std::string before = newest();
+        Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "stash", "push", "--quiet",
+                            untracked ? "--include-untracked" : "--no-include-untracked"};
+        if (!message.empty()) arguments.push_back("--message=" + message);
+        writeOrThrow(std::move(arguments));
+        if (newest() == before) throw std::runtime_error{"There is nothing to stash"}; // no error for git
+    });
+}
+
+std::string GitProgram::stashName(const std::string& id) {
+    const std::vector<std::string> all =
+        exists("refs/stash")
+            ? parseNames(text({"log", "-z", "--walk-reflogs", "--no-color", "--no-decorate", "--format=%H", "refs/stash", "--"}, {}))
+            : std::vector<std::string>{};
+    const auto found = std::ranges::find(all, id);
+    if (found == all.end()) throw std::runtime_error{"That stash isn't there any more"};
+    return std::format("stash@{{{}}}", found - all.begin());
+}
+
+void GitProgram::drop(const std::string& id) { writeOrThrow({"stash", "drop", "--quiet", stashName(id)}); }
+
+void GitProgram::dropStash(const std::string& id, std::stop_token stop) {
+    changing(stop, [&] { drop(id); });
+}
+
+Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token stop) {
+    return changing(stop, [&] {
+        stashName(id); // it is there
+        if (const auto files = conflicts(); !files.empty())
+            throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+        // git would find these in the way only after it has brought others back.
+        std::vector<std::string> untracked;
+        if (exists(id + "^3")) {
+            untracked = parseNames(text({"ls-tree", "-r", "-z", "--name-only", id + "^3"}, {}));
+            const Disk disk{repository({}).root};
+            std::vector<std::string> there;
+            for (const std::string& path : untracked)
+                if (disk.type(path) != fs::file_type::not_found) there.push_back(shown(path));
+            if (!there.empty())
+                throw std::runtime_error{listed("The stash has untracked files that are there again:", there)};
+        }
+        const auto apply = [&](bool staged) {
+            Arguments arguments{"stash", "apply", "--quiet"};
+            if (staged) arguments.emplace_back("--index");
+            arguments.push_back(id);
+            return write(std::move(arguments));
+        };
+        // Only when nothing is staged: git empties the index first, and leaves it so if the files can't be brought back.
+        const bool staged = run({"diff", "--cached", "--quiet", "--ignore-submodules=none"}, {}).exitCode == 0;
+        wrap::Output output = apply(staged);
+        if (staged && output.exitCode != 0 && output.out.contains("without --index")) output = apply(false);
+        if (output.exitCode != 0) {
+            Unstashed left{shownConflicts()};
+            if (!left.conflicts.empty()) return left;
+            // These are there although the others couldn't be. They weren't before, and the stash has them.
+            std::string said;
+            clean(untracked, said);
+            throw std::runtime_error{failureText(output.out + said, "git stash apply")};
+        }
+        if (!keep) drop(id);
+        return Unstashed{};
+    });
 }
 
 // Remotes

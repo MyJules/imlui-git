@@ -61,6 +61,7 @@ return ApplicationWindow {
     },
     require "views.commit_box",
     require "views.branch_box",
+    require "views.stash_box",
     require "views.question_box",
     require "views.problem_box",
     require "views.help_box",

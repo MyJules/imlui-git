@@ -314,6 +314,8 @@ Status parseStatus(std::string_view text) {
         } else if (takePrefix(entry, "# branch.ab ")) { // `+1 -2`
             status.info.ahead = numberAfter(entry, "+");
             status.info.behind = numberAfter(entry, "-");
+        } else if (takePrefix(entry, "# stash ")) {
+            status.info.stashes = numberAfter(entry, "");
         } else if (takePrefix(entry, "? ")) {
             WorkFile& file = status.files.emplace_back();
             file.path = entry;

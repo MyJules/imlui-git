@@ -20,6 +20,7 @@ struct Info {
     std::string upstream; ///< "origin/main"; "" without one
     int ahead = 0, behind = 0;
     bool merging = false; ///< a merge waits for its commit
+    int stashes = 0;      ///< 0 too where git is older than 2.35
     std::vector<std::string> remotes;
     bool operator==(const Info&) const = default;
 };
@@ -117,6 +118,7 @@ struct LogQuery {
     std::string ref;    ///< a branch, a tag or an id; "": HEAD
     std::string search; ///< in the message or the author, any case; "": all
     std::string path;   ///< only commits that changed it; "": all
+    bool stashes = false; ///< the stashes instead of a ref's commits: each is one
     int skip = 0;
     int count = 200;
     bool operator==(const LogQuery&) const = default;
@@ -146,6 +148,12 @@ struct RevertPlan {
     bool staged = false; ///< back to the last commit, else to what is staged
     std::vector<RevertFile> files;
     bool operator==(const RevertPlan&) const = default;
+};
+
+/// What came of bringing a stash back.
+struct Unstashed {
+    std::vector<std::string> conflicts; ///< the files in conflict; with any the stash is still there
+    bool operator==(const Unstashed&) const = default;
 };
 
 /// How a pull brings the upstream's commits in, once both sides have some.
@@ -240,7 +248,11 @@ export template <> struct imlui::LuaFields<git::Info> {
         imlui::field("branch", &git::Info::branch),     imlui::field("head", &git::Info::head),
         imlui::field("upstream", &git::Info::upstream), imlui::field("ahead", &git::Info::ahead),
         imlui::field("behind", &git::Info::behind),     imlui::field("merging", &git::Info::merging),
-        imlui::field("remotes", &git::Info::remotes)};
+        imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes)};
+};
+export template <> struct imlui::LuaFields<git::Unstashed> {
+    static constexpr std::string_view name = "GitUnstashed";
+    static constexpr std::tuple fields{imlui::field("conflicts", &git::Unstashed::conflicts)};
 };
 export template <> struct imlui::LuaFields<git::Pulled> {
     static constexpr std::string_view name = "GitPulled";
@@ -338,5 +350,5 @@ export template <> struct imlui::LuaFields<git::LogQuery> {
     static constexpr std::tuple fields{
         imlui::field("ref", &git::LogQuery::ref), imlui::field("search", &git::LogQuery::search),
         imlui::field("path", &git::LogQuery::path), imlui::field("skip", &git::LogQuery::skip),
-        imlui::field("count", &git::LogQuery::count)};
+        imlui::field("count", &git::LogQuery::count), imlui::field("stashes", &git::LogQuery::stashes)};
 };

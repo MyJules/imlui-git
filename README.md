@@ -2,8 +2,8 @@
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
 committed yet. It stages files or parts of them, reverts, commits and amends, fetches, pulls and pushes, and switches
-and makes branches. It never forces a push, stashes or deletes a branch. Only reverting files and aborting a merge lose
-work, and both ask first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no
+and makes branches, and it stashes. It never forces a push or deletes a branch. Only reverting files, aborting a merge
+and deleting a stash lose work, and all of them ask first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no
 window, SDL or GPU code (`BACKENDS tui`).
 
 ```sh
@@ -31,6 +31,9 @@ imlui_git ~/code/app  # the one around this folder
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one couldn't be pushed |
 | x | In Changes, during a merge: abort it |
+| z | In Changes: stash what isn't committed, with a message or without; untracked files too, if that is ticked |
+| Z (Shift+z) | The stashes, in the place of the commits: Enter shows the files of one and their diffs, Esc goes back |
+| Space, a, d | In the stashes: bring it back into the files; bring it back and keep it; delete it, which asks first |
 | f | Fetch from all remotes |
 | p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
 | P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where |
@@ -55,6 +58,10 @@ is at work or a question is open.
 What was reverted can't be got back. Left alone are files in conflict, submodules, other repositories inside this one,
 files git is told not to look at (`skip-worktree`, `assume-unchanged`) and what changed while the question was open; the
 app says so. Ignored files are never deleted or overwritten.
+
+A stash comes back with what was staged of it staged again, if nothing is staged then. When one of its files would
+overwrite a change or an untracked file, nothing happens and the app says which. When it comes back with conflicts it
+isn't deleted: do that with d once they are resolved. In a merge nothing can be stashed, as git would forget the merge.
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. A rebase with conflicts is undone at once, and everything is as it was.

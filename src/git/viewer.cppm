@@ -42,6 +42,9 @@ public:
     imlui::Future<std::string> makeCommit(std::string message);
     imlui::Future<std::string> amend(std::string id, std::string message);
     imlui::Future<std::string> preparedMessage();
+    imlui::Future<void> stash(std::string message, bool untracked);
+    imlui::Future<Unstashed> unstash(std::string id, bool keep);
+    imlui::Future<void> dropStash(std::string id);
     imlui::Future<void> fetch(bool all);
     imlui::Future<Pulled> integrate(PullWay way);
     imlui::Future<void> abortMerge();
@@ -72,7 +75,7 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("info", &Viewer::info)
         .doc("The repository and where its HEAD is.")
         .method("log", &Viewer::log, {"query"})
-        .doc("Commits, the newest first: `git:log { search = \"fix\", skip = 200 }`.")
+        .doc("Commits, the newest first: `git:log { search = \"fix\", skip = 200 }`; with `stashes = true` the stashes.")
         .method("commit", &Viewer::commit, {"id"})
         .doc("A commit's message and files.")
         .method("commitDiff", &Viewer::commitDiff, {"id", "path"})
@@ -113,6 +116,13 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
              "staged; answers with its short id.")
         .method("preparedMessage", &Viewer::preparedMessage)
         .doc("The message git has ready for the next commit, as for a merge; an empty one without.")
+        .method("stash", &Viewer::stash, {"message", "untracked"})
+        .doc("Puts all that isn't committed aside as a stash, with `untracked` the untracked files too. The message may "
+             "be empty.")
+        .method("unstash", &Viewer::unstash, {"id", "keep"})
+        .doc("Brings a stash back into the files and, unless `keep`, removes it. After conflicts it is still there.")
+        .method("dropStash", &Viewer::dropStash, {"id"})
+        .doc("Deletes a stash.")
         .method("fetch", &Viewer::fetch, {"all"})
         .doc("Fetches from all remotes, or only from the branch's upstream. Cancelling it stops git.")
         .method("integrate", &Viewer::integrate, {"way"})
@@ -207,6 +217,20 @@ imlui::Future<std::string> Viewer::amend(std::string id, std::string message) {
 }
 imlui::Future<std::string> Viewer::preparedMessage() {
     return runAsync([source = m_source](std::stop_token stop) { return source->preparedMessage(stop); });
+}
+
+imlui::Future<void> Viewer::stash(std::string message, bool untracked) {
+    return runAsync([source = m_source, message = std::move(message), untracked](std::stop_token stop) {
+        source->stash(message, untracked, stop);
+    });
+}
+imlui::Future<Unstashed> Viewer::unstash(std::string id, bool keep) {
+    return runAsync([source = m_source, id = std::move(id), keep](std::stop_token stop) {
+        return source->unstash(id, keep, stop);
+    });
+}
+imlui::Future<void> Viewer::dropStash(std::string id) {
+    return runAsync([source = m_source, id = std::move(id)](std::stop_token stop) { source->dropStash(id, stop); });
 }
 
 void Viewer::setProgress(std::string text) {

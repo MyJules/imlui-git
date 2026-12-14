@@ -59,6 +59,8 @@ protected:
     std::vector<WorkFile> workFiles(std::string_view untracked, const std::stop_token& stop);
     /// Whether there are so many untracked files that they are shown by folder.
     static bool manyUntracked(const std::vector<WorkFile>& files);
+    /// The commit that has a stash's untracked files, "" when there is none or `id` isn't a stash.
+    std::string untrackedOf(const std::string& id, std::size_t parents, const std::stop_token& stop);
     /// The names of the remotes.
     std::vector<std::string> remotes(const std::stop_token& stop);
 
@@ -66,8 +68,8 @@ protected:
     std::string shown(std::string path);
     std::string bytes(const std::string& path);
 
-    template <class Texts>
-    static void append(Arguments& to, const Texts& texts) {
+    template <class To, class Texts>
+    static void append(To& to, const Texts& texts) {
         for (const auto& text : texts)
             to.emplace_back(text);
     }
@@ -299,7 +301,7 @@ std::string GitReader::bytes(const std::string& path) {
 }
 
 Info GitReader::info(std::stop_token stop) {
-    Info info = parseStatus(text({"status", "--porcelain=v2", "--branch", "--ahead-behind", "-z",
+    Info info = parseStatus(text({"status", "--porcelain=v2", "--branch", "--ahead-behind", "--show-stash", "-z",
                                   "--untracked-files=no", "--ignore-submodules=all"},
                                  stop))
                     .info;
@@ -335,7 +337,7 @@ std::vector<std::string> GitReader::remotes(const std::stop_token& stop) {
 
 std::vector<Commit> GitReader::log(const LogQuery& query, std::stop_token stop) {
     const int skip = std::max(0, query.skip), count = std::max(0, query.count);
-    if (count == 0) return {};
+    if (count == 0 || (query.stashes && !exists("refs/stash", stop))) return {};
     const bool searches = !query.search.empty();
     Arguments arguments{"log", "-z", "--no-color", std::format("--format={}", searches ? searchFormat : commitFormat)};
     append(arguments, labelOptions);
@@ -343,7 +345,13 @@ std::vector<Commit> GitReader::log(const LogQuery& query, std::stop_token stop) 
         arguments.push_back(std::format("--skip={}", skip));
         arguments.push_back(std::format("--max-count={}", count));
     }
-    append(arguments, Arguments{"--end-of-options", query.ref.empty() ? "HEAD" : query.ref, "--"});
+    // git keeps them as one ref's earlier values.
+    if (query.stashes) arguments.emplace_back("--walk-reflogs");
+    append(arguments, Arguments{"--end-of-options",
+                                query.stashes ? "refs/stash"
+                                : query.ref.empty() ? "HEAD"
+                                                    : query.ref,
+                                "--"});
     if (!query.path.empty()) arguments.push_back(bytes(query.path));
 
     CommitSearch search{query.search, skip, count};
@@ -365,11 +373,25 @@ CommitDetails GitReader::commit(const std::string& id, std::stop_token stop) {
     append(arguments, diffOptions);
     append(arguments, Arguments{"--end-of-options", commitName(id), "--"});
     CommitDetails details = parseCommit(text(std::move(arguments), stop));
+    if (const std::string untracked = untrackedOf(id, details.commit.parents.size(), stop); !untracked.empty()) {
+        Arguments more{"show", "-z", "--raw", "--numstat", "--format="};
+        append(more, diffOptions);
+        append(more, Arguments{"--end-of-options", untracked, "--"});
+        append(details.files, parseFiles(text(std::move(more), stop)));
+    }
     for (CommitFile& file : details.files) {
         file.path = shown(std::move(file.path));
         file.oldPath = shown(std::move(file.oldPath));
     }
     return details;
+}
+
+std::string GitReader::untrackedOf(const std::string& id, std::size_t parents, const std::stop_token& stop) {
+    if (parents != 3) return {};
+    const std::string third = text({"log", "-1", "--no-color", "--no-decorate", "--format=%H %s", "--end-of-options",
+                                    id + "^3", "--"}, stop);
+    const std::size_t end = third.find(' ');
+    return third.substr(std::min(end, third.size())).starts_with(" untracked files on ") ? third.substr(0, end) : "";
 }
 
 GitReader::Patch GitReader::patch(Arguments arguments, const std::stop_token& stop) {
@@ -404,8 +426,11 @@ GitReader::Patch GitReader::filePatch(const Arguments& command, const Arguments&
 }
 
 Diff GitReader::commitDiff(const std::string& id, const std::string& path, std::stop_token stop) {
-    const Patch patch = filePatch({"show", "-m", "--first-parent", "--format="}, {"--end-of-options", commitName(id)},
-                                  bytes(path), stop);
+    Patch patch = filePatch({"show", "-m", "--first-parent", "--format="}, {"--end-of-options", commitName(id)},
+                            bytes(path), stop);
+    if (patch.text.empty() && exists(id + "^3", stop))
+        if (const std::string untracked = untrackedOf(id, 3, stop); !untracked.empty())
+            patch = filePatch({"show", "--format="}, {"--end-of-options", untracked}, bytes(path), stop);
     return parseDiff(patch.text, patch.cut);
 }
 

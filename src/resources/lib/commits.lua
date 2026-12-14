@@ -10,7 +10,14 @@ local AHEAD = 60   -- rows before the end at which the next ones are asked for
 local FARTHEST = 10000 -- commits asked for to find one again
 local TYPING = 200 -- ms without a key before a search starts
 
-local M = {}
+local M = { STASHES = "stash@{}" } -- the `ref` for the stashes: no branch or tag can have this name
+
+-- What to ask git:log() for.
+local function query(q)
+    if s.ref == M.STASHES then q.stashes = true else q.ref = s.ref end
+    q.search = s.search
+    return q
+end
 
 function M.rows() return M.page.value or {} end
 M.cursor = cursor.row(M.rows)
@@ -49,7 +56,7 @@ M.page = loader.new {
         local wanted = returnTo or again and currentId()
         local function ask(count)
             asked = count
-            return git:log({ ref = s.ref, search = s.search, count = count }):next(function(commits)
+            return git:log(query { count = count }):next(function(commits)
                 if not wanted or #commits < count or count >= FARTHEST or has(commits, wanted)
                     or again and isReplaced(commits) then return commits end
                 return ask(FARTHEST)
@@ -77,7 +84,7 @@ M.nextPage = loader.new {
     end,
     ask = function()
         growing = M.rows()
-        return git:log { ref = s.ref, search = s.search, skip = #growing, count = PAGE }
+        return git:log(query { skip = #growing, count = PAGE })
     end,
     done = function(commits)
         if growing ~= M.rows() then return end -- the first page came again meanwhile
