@@ -40,7 +40,7 @@ for _, key in ipairs { "Ctrl+Q", "Ctrl+C" } do
         fake:release()
         steps.settle(t)
         expect(quits):eq(1)
-        expect(table.concat(fake:calls(), "; ")):contains("makeCommit Wanted")
+        expect(steps.calls()):contains("makeCommit Wanted")
     end)
 end
 
@@ -90,5 +90,5 @@ test("a fetch isn't waited for, whether it has begun or not", function(t)
     fake:release()
     steps.settle(t)
     expect(quits):eq(1)
-    expect(table.concat(fake:calls(), "; "):find("fetch", 1, true)):eq(nil)
+    expect(steps.calls():find("fetch", 1, true)):eq(nil)
 end)

@@ -5,13 +5,7 @@ local steps = require "steps"
 local s = app.state
 
 -- The calls that changed something since the last time.
-local function made()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("^mergeIn") or call:find("[rR]ebase") or call:find("^makeCommit") then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
+local function made() return steps.calls("mergeIn", "rebaseOnto", "continueRebase", "abortRebase", "makeCommit") end
 
 -- On feature/search in the branches, with no changes.
 local function open(t, columns, rows)
@@ -170,7 +164,7 @@ test("while the branch is switched nothing that is about it starts", function(t)
         t:frames(10)
         expect(s.box, key):eq("")
         steps.says(t, "Switching: wait for it")
-        expect(table.concat(fake:calls(), "; "), key):eq(key == "M" and "switchTo branch feature/search" or "")
+        expect(steps.calls(), key):eq(key == "M" and "switchTo branch feature/search" or "")
     end
     fake:release()
     steps.settle(t)

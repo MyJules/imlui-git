@@ -21,13 +21,7 @@ local function stash(t)
 end
 
 -- The calls that changed stashes since the last time.
-local function made()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("[sS]tash") and not call:find("^commit") then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
+local function made() return steps.calls("stash", "unstash", "dropStash") end
 
 test("z stashes what is changed, with a message or without", function(t)
     open(t, 120, 30)

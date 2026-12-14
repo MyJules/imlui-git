@@ -3,13 +3,7 @@ local app = require "lib.app"
 local new_branch = require "lib.new_branch"
 local steps = require "steps"
 
-local function asked()
-    local last
-    for _, call in ipairs(fake:calls()) do
-        if call:find("^switchTo") or call:find("^createBranch") then last = call end
-    end
-    return last
-end
+local function asked() return steps.calls("switchTo", "createBranch") end
 
 test("S switches to the selected branch", function(t)
     steps.start(t, 100, 30)
@@ -17,7 +11,7 @@ test("S switches to the selected branch", function(t)
     expect(steps.current(t)):contains("* main")
     steps.saysNot(t, "s switch")
     steps.press(t, "S")
-    expect(asked()):eq(nil)
+    expect(asked()):eq("")
     steps.press(t, "Down")
     steps.says(t, "s switch")
     steps.press(t, "S")
@@ -37,7 +31,7 @@ test("a remote's branch is switched to as a local one, a tag isn't", function(t)
     steps.press(t, "End")
     steps.saysNot(t, "s switch")
     steps.press(t, "S")
-    expect(asked()):eq(nil)
+    expect(asked()):eq("")
 end)
 
 test("changes in the way are named", function(t)
@@ -69,14 +63,14 @@ test("N makes a branch from the selected commit, and a name git refuses can be m
         steps.says(t, "d880cd6 Faster start")
         steps.press(t, "Enter")
         steps.says(t, "The name is missing.")
-        expect(asked()):eq(nil)
+        expect(asked()):eq("")
         t:type("two words")
         steps.press(t, "Enter")
         steps.says(t, [["two words" can't be a branch's name]])
         expect(new_branch.name):eq("two words")
         t:type("fine") -- it is selected
         steps.press(t, "Enter")
-        expect(asked()):eq("createBranch fine 1")
+        expect(asked()):eq("createBranch two words 1; createBranch fine 1")
         expect(app.state.box):eq("")
     end
 end)

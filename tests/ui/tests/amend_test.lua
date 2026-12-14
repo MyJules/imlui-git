@@ -15,13 +15,7 @@ local function open(t, columns, rows)
 end
 
 -- What was committed or amended since the last time.
-local function made()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("^makeCommit ") or call:find("^amend ") then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
+local function made() return steps.calls("makeCommit", "amend") end
 
 test("A has the last commit's message, and Enter puts what is staged into it", function(t)
     open(t, 140, 30)

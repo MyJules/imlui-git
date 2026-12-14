@@ -3,15 +3,7 @@ local app = require "lib.app"
 local steps = require "steps"
 
 -- What was asked of git that isn't only reading.
-local function asked()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        for _, name in ipairs { "fetch", "integrate", "push ", "abort", "stage", "makeCommit", "switch", "create" } do
-            if call:sub(1, #name) == name then out[#out + 1] = call end
-        end
-    end
-    return table.concat(out, "; ")
-end
+local function asked() return steps.calls("fetch", "integrate", "push ", "abort", "stage", "makeCommit", "switch", "create") end
 
 local function begin(t, columns, rows)
     steps.start(t, columns, rows)
@@ -28,8 +20,6 @@ test("F fetches, says how far it is, and leaves the rest usable", function(t)
     t:press("F3")
     t:frames(10)
     steps.says(t, "Staged 3")
-    steps.saysNot(t, "Space stage")
-    steps.saysNot(t, "n new")
     steps.saysNot(t, "Space stage")
     steps.saysNot(t, "n new")
     t:press("Space", "P", "C")
