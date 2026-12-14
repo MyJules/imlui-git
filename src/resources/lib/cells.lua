@@ -1,4 +1,6 @@
 -- Text in a terminal's columns: some characters take two.
+local look = require "lib.look"
+
 local M = {}
 
 local CHARACTER = "[\0-\x7F\xC2-\xFD][\x80-\xBF]*"
@@ -8,7 +10,7 @@ local widths = {}
 local function widthOf(character)
     local width = widths[character]
     if not width then
-        width = #character == 1 and 1 or textSize(character) // 8
+        width = #character == 1 and 1 or textSize(character) // look.COLUMN
         widths[character] = width
     end
     return width

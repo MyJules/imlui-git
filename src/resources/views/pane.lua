@@ -48,13 +48,13 @@ return function(p)
     return Column {
         spacing = 0, height = "fill",
         visible = function() return (look.shows(p.view, p.part)) end,
-        width = function() return look.width(p.view, p.part) * 8 end,
+        width = function() return look.width(p.view, p.part) * look.COLUMN end,
         onPressedChanged = function(_, pressed)
             if pressed and not hasKeys() then app.toPart(p.view, p.part) end
         end,
         p.header or false,
         Row {
-            spacing = 16, visible = p.titleShows,
+            spacing = 2 * look.COLUMN, visible = p.titleShows,
             Text { text = function() return " " .. p.title() end, width = "fill", style = "titleSmall",
                    color = function() return hasKeys() and "primary" or "onSurfaceVariant" end },
             Text { text = p.note, color = "onSurfaceVariant" },

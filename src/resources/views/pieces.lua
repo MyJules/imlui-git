@@ -14,7 +14,7 @@ local CHANGES = {
 --- The letter of a change, in its color.
 function M.change(change)
     local letter, color = table.unpack(CHANGES[change])
-    return Text { letter, width = 8, color = color, style = "titleSmall" }
+    return Text { letter, width = look.COLUMN, color = color, style = "titleSmall" }
 end
 
 --- A file's path in what the line leaves, `taken` columns less than `width()`: the name bright, the start cut first.
@@ -32,14 +32,14 @@ M.COUNTS = 13 -- columns
 
 local function count(sign, n, color)
     local text = n == 0 and "" or n < 100000 and sign .. n or ("%s%dk"):format(sign, n // 1000)
-    return Text { text, width = 48, align = "end", color = color }
+    return Text { text, width = 6 * look.COLUMN, align = "end", color = color }
 end
 
 --- "+12 -3" in two columns.
 function M.counts(file)
-    if file.binary then return Text { "binary", width = M.COUNTS * 8, align = "end", color = "onSurfaceVariant" } end
+    if file.binary then return Text { "binary", width = M.COUNTS * look.COLUMN, align = "end", color = "onSurfaceVariant" } end
     return Row {
-        spacing = 8, width = M.COUNTS * 8,
+        spacing = look.COLUMN, width = M.COUNTS * look.COLUMN,
         count("+", file.added, look.added), count("-", file.deleted, look.deleted),
     }
 end
@@ -48,7 +48,7 @@ end
 function M.heading(header)
     local count = header.count > 0 and tostring(header.count) or ""
     return Row {
-        spacing = 8,
+        spacing = look.COLUMN,
         Spacer { width = 0 },
         Text { header.header, style = "titleSmall", color = header.alarming and "error" or "onSurfaceVariant" },
         Text { count, color = "outline" },

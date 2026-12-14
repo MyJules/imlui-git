@@ -46,7 +46,7 @@ return function(d)
     end
 
     return pane {
-        view = d.view, part = "diff", cursor = d.diff.cursor, loader = d.diff, source = d.source, itemHeight = 16,
+        view = d.view, part = "diff", cursor = d.diff.cursor, loader = d.diff, source = d.source, itemHeight = look.ROW,
         model = d.diff.lines, delegate = diffLine,
         title = function()
             local file = d.file()

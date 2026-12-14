@@ -1,9 +1,13 @@
 -- What the arrows move in a list: its current row, or, in text that is only read, the view.
+local look = require "lib.look"
+
+local UNSEEN = 10 -- rows: a guess for a list that isn't on the screen yet
+
 local M = {}
 
 local function rowsIn(list)
     local rect = list and rectOf(list)
-    return rect and rect.height // 16 or 10
+    return rect and rect.height // look.ROW or UNSEEN
 end
 
 --- A list's current row. `items()` gives the rows; `.header` ones are passed over.

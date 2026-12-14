@@ -12,7 +12,7 @@ local TABS = 38 -- columns
 local function tab(key, title, view, open)
     local function on() return s.view == view end
     return Row {
-        spacing = 8, onPressedChanged = function(_, pressed) if pressed then open() end end,
+        spacing = look.COLUMN, onPressedChanged = function(_, pressed) if pressed then open() end end,
         Text { key, color = "onSurfaceVariant" },
         Text { title, color = function() return on() and "primary" or "onSurface" end,
                style = function() return on() and "titleSmall" or "bodyMedium" end },
@@ -20,7 +20,7 @@ local function tab(key, title, view, open)
 end
 
 return Row {
-    spacing = 16,
+    spacing = 2 * look.COLUMN,
     Text { width = "fill", spans = function()
         local info = repo.info.value
         if not info then return { { repo.info.error and " No repository" or "", bold = true } } end

@@ -13,7 +13,7 @@ local files = { view = "changes", part = "files", cursor = changes.cursor }
 
 return {
     pane {
-        view = "changes", part = "files", cursor = changes.cursor, loader = changes.status, itemHeight = 16,
+        view = "changes", part = "files", cursor = changes.cursor, loader = changes.status, itemHeight = look.ROW,
         model = changes.rows,
         delegate = function(item, index)
             if item.header then return pieces.heading(item) end

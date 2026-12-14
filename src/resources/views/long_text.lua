@@ -3,6 +3,7 @@ local app = require "lib.app"
 local box = require "lib.box"
 local cells = require "lib.cells"
 local cursor = require "lib.cursor"
+local look = require "lib.look"
 
 -- o.box: the box it is in; o.state, o.key: where the text is, "" for nothing; o.columns(), o.rows(): the room for it;
 -- o.color: a color role.
@@ -21,8 +22,8 @@ return function(o)
     end
     local view = cursor.view(function() return #all() end)
     view.list = ListView {
-        spacing = 0, itemHeight = 16, model = all,
-        height = function() return math.max(1, math.min(#all(), o.rows())) * 16 end,
+        spacing = 0, itemHeight = look.ROW, model = all,
+        height = function() return math.max(1, math.min(#all(), o.rows())) * look.ROW end,
         delegate = function(line) return Text { line, color = o.color } end,
     }
     box.scrolls(o.box, view)

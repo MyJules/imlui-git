@@ -23,9 +23,9 @@ local function commitLine(item, index)
         Text { spans = function() return pieces.labels(item.labels, listWidth() // 3) end, visible = #item.labels > 0 },
         Text { item.subject, width = "fill" },
         Text { item.author, color = "onSurfaceVariant",
-               width = function() return listWidth() >= 90 and 144 or 96 end,
+               width = function() return (listWidth() >= 90 and 18 or 12) * look.COLUMN end,
                visible = function() return listWidth() >= 76 end },
-        Text { text = function() return format.ago(item.time) end, width = 64, align = "end", color = "onSurfaceVariant" },
+        Text { text = function() return format.ago(item.time) end, width = 8 * look.COLUMN, align = "end", color = "onSurfaceVariant" },
     })
 end
 
@@ -37,10 +37,10 @@ local function count()
 end
 
 local listPane = pane {
-    view = "commits", part = "list", cursor = commits.cursor, loader = commits.page, itemHeight = 16,
+    view = "commits", part = "list", cursor = commits.cursor, loader = commits.page, itemHeight = look.ROW,
     model = commits.rows, delegate = commitLine,
     header = Row {
-        spacing = 8, visible = function() return s.searching end,
+        spacing = look.COLUMN, visible = function() return s.searching end,
         Text { " Search", style = "titleSmall", color = "primary" },
         TextField {
             id = "searchField", width = "fill", placeholderText = "Words in the message, or an author", text = bind(s, "search"),
@@ -101,8 +101,8 @@ local function detailsLine(item, index)
             app.toPart("commits", "commit")
             commit.cursor.to(index)
         end,
-        Text { text = function() return commit.cursor.index == index and "\u{258C}" or "" end, width = 8, color = "primary" },
-        Text { item.label or "", width = 64, color = "onSurfaceVariant", visible = item.label ~= nil },
+        Text { text = function() return commit.cursor.index == index and "\u{258C}" or "" end, width = look.COLUMN, color = "primary" },
+        Text { item.label or "", width = 8 * look.COLUMN, color = "onSurfaceVariant", visible = item.label ~= nil },
         content,
     }
 end

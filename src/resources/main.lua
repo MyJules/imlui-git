@@ -49,7 +49,7 @@ local function view(name, parts)
         end
         children[#children + 1] = part
     end
-    return Row { spacing = 8, height = "fill", align = "top", table.unpack(children) }
+    return Row { spacing = look.COLUMN, height = "fill", align = "top", table.unpack(children) }
 end
 local views = {
     commits = view("commits", commits_view),
@@ -57,7 +57,7 @@ local views = {
     branches = view("branches", branches_view),
 }
 
-local function gap() return Spacer { height = 16, visible = look.roomy } end
+local function gap() return Spacer { height = look.ROW, visible = look.roomy } end
 
 return ApplicationWindow {
     title = function()

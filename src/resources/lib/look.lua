@@ -1,7 +1,7 @@
--- How the screen is shared, in characters of 8 x 16 dp, and the colors the theme has no role for.
+-- How the screen is shared, in columns and rows of characters, and the colors the theme has no role for.
 local app = require "lib.app"
 
-local M = {}
+local M = { COLUMN = 8, ROW = 16 } -- dp: the size of a character, for the places where the UI wants dp
 
 local FILE = "look.lua"
 local theme = themeState { dark = ui.storage.read(FILE) ~= "light" }
@@ -17,9 +17,9 @@ M.deleted = pair("#F7768E", "#B32046")
 M.tag = pair("#E0AF68", "#8A5300")
 M.remote = pair("#7DCFFF", "#00677D")
 
-function M.columns() return windowSize() // 8 end
+function M.columns() return windowSize() // M.COLUMN end
 
-function M.rows() return select(2, windowSize()) // 16 end
+function M.rows() return select(2, windowSize()) // M.ROW end
 
 --- Whether there is room for empty lines between the parts.
 function M.roomy() return M.rows() >= 20 end

@@ -25,7 +25,7 @@ local function fitting()
     return out
 end
 
-return Row { spacing = 0, height = 16, Text { text = function()
+return Row { spacing = 0, height = look.ROW, Text { text = function()
     local news = news()
     return news ~= "" and " " .. news .. " " or ""
 end, color = look.tag }, Repeater { model = fitting, delegate = function(hint)

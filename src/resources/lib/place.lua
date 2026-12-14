@@ -1,5 +1,5 @@
 -- The place in a list whose rows were read again.
-local ROW = 16 -- dp
+local look = require "lib.look"
 
 local M = {}
 
@@ -11,7 +11,7 @@ function M.keep(cursor, is, otherwise)
     cursor.find(is, otherwise)
     if not rect then return end
     local first = math.max(1, list.firstVisibleIndex)
-    local inSight = was >= first and was < first + rect.height // ROW
+    local inSight = was >= first and was < first + rect.height // look.ROW
     if first == 1 and inSight then return end
     list:positionViewAtIndex(first == 1 and 1 or math.max(1, first + cursor.index - was), "beginning")
 end
