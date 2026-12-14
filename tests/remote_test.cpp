@@ -2,6 +2,7 @@
 import std;
 
 import git.git_program;
+import git.git_reader;
 import git.source;
 import git.types;
 import git_testing;
@@ -110,6 +111,23 @@ void testFetch() {
     check(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }).contains("no upstream"), "nor anything to merge");
     r.here.git({"switch", "-q", "--detach"});
     same(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }), "HEAD is on no branch", "no branch");
+}
+
+/// What went wrong is told also after more progress, and more new branches, than anyone keeps.
+void testLongTalk() {
+    Remote r;
+    auto source = r.here.source();
+    const std::string upload = git::textOf(r.here.folder.path / ".git/upload.sh");
+    r.here.git({"config", "remote.origin.uploadpack", "sh '" + upload + "'"});
+    const auto says = [&](std::string_view script) { std::ofstream{upload, std::ios::binary} << script << "\n"; };
+    for (const std::string_view line : {R"(Receiving objects:  50%% (%d/99)\r)", R"( * [new branch] %d -> origin/b\n)"}) {
+        says(std::format("i=0; while [ $i -lt 5000 ]; do i=$((i + 1)); printf '{}' $i$i$i$i; done >&2\n"
+                         "echo 'fatal: the disk is full' >&2; exit 1",
+                         line));
+        const std::string error = errorOf([&] { source.fetch(true, quiet, {}); });
+        check(error.contains("the disk is full"), "the reason: " + error.substr(error.size() - std::min(error.size(), 200uz)));
+        check(!error.contains("Receiving"), "without the progress");
+    }
 }
 
 void testPull() {
@@ -599,7 +617,7 @@ void testDelete() {
 int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {
-        {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged},
+        {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged}, {"long talk", testLongTalk},
         {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
         {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate},
         {"delete", testDelete},        {"force push", testForcePush}};

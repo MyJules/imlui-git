@@ -72,6 +72,24 @@ void testMerge() {
     same(errorOf([&] { (void)source.mergeIn(Branch, "main", {}); }), "HEAD is on no branch", "no branch");
 }
 
+/// A repository may have branches whose names look like options.
+void testOptionNames() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.git({"branch", "-q", "upstream"});
+    repo.git({"branch", "-q", "--set-upstream-to=upstream"});
+    for (const std::string name : {"--allow-unrelated-histories", "--squash", "--abort"}) {
+        repo.git({"update-ref", "refs/heads/" + name, "topic"});
+        const std::string before = repo.git({"rev-parse", "HEAD"});
+        same(draw(source.mergeIn(Branch, name, {})), "merged", "a merge of " + name);
+        same(repo.git({"rev-parse", "HEAD^2"}), repo.git({"rev-parse", "topic"}), "is of that branch");
+        repo.git({"reset", "-q", "--hard", before});
+        same(draw(source.rebaseOnto(Branch, name, {})), "rebased", "a rebase onto " + name);
+        same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "is onto that branch");
+        repo.git({"reset", "-q", "--hard", before});
+    }
+}
+
 void testMergeConflicts() {
     Forked repo{true};
     auto source = repo.source();
@@ -160,6 +178,7 @@ void testOthersRebase() {
 int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {{"merge", testMerge},
+                                                             {"option names", testOptionNames},
                                                              {"merge conflicts", testMergeConflicts},
                                                              {"rebase", testRebase},
                                                              {"rebase conflicts", testRebaseConflicts},

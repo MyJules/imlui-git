@@ -134,7 +134,7 @@ private:
     std::vector<std::string> conflicts();
 
 
-    /// Runs git for a command that talks to a remote: killed by `stop`.
+    /// Runs git for a command that talks to a remote: killed by `stop`. Its errors come without its progress.
     wrap::Output talk(Arguments arguments, const Progress& progress, const std::stop_token& stop);
     /// The value of a setting in lower case; "" without one.
     std::string setting(const std::string& name, const std::stop_token& stop = {});
@@ -315,6 +315,7 @@ std::string commitsOfSteps(const std::string& steps) {
 }
 
 constexpr std::string_view heads = "refs/heads/";
+constexpr std::size_t maxErrors = 64 * 1024; ///< what is kept of what a fetch or a push says
 
 std::string_view prefixOf(RefKind kind) {
     return kind == RefKind::Remote ? "refs/remotes/" : kind == RefKind::Tag ? "refs/tags/" : heads;
@@ -1103,19 +1104,24 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
 wrap::Output GitProgram::talk(Arguments arguments, const Progress& progress, const std::stop_token& stop) {
     const Repository at = repository(stop);
     arguments.insert_range(arguments.begin(), at.named);
-    std::string line, last;
-    const auto read = [&](std::string_view bytes) {
-        for (const char c : bytes) {
-            if (c != '\r' && c != '\n') {
-                line += c;
-                continue;
-            }
-            if (std::string news = progressText(line); !news.empty() && news != last) {
-                last = std::move(news);
-                progress(last);
-            }
-            line.clear();
+    std::string line, last, errors;
+    const auto endLine = [&] {
+        if (std::string news = progressText(line); news.empty()) {
+            (errors += line) += '\n';
+            // The last ones: they say how it ended.
+            if (errors.size() > 2 * maxErrors) errors.erase(0, errors.size() - maxErrors);
+        } else if (news != last) {
+            last = std::move(news);
+            progress(last);
         }
+        line.clear();
+    };
+    const auto read = [&](std::string_view bytes) {
+        for (const char c : bytes)
+            if (c == '\r' || c == '\n')
+                endLine();
+            else
+                line += c;
     };
     wrap::Output output = wrap::run({.file = at.git,
                                      .arguments = std::move(arguments),
@@ -1125,6 +1131,8 @@ wrap::Output GitProgram::talk(Arguments arguments, const Progress& progress, con
                                      .readError = read},
                                     stop);
     if (output.stopped) throw std::runtime_error{"Stopped"};
+    endLine();
+    output.err = std::move(errors);
     return output;
 }
 
@@ -1349,7 +1357,8 @@ void GitProgram::keepOthersFiles(Arrivals arrivals) {
 Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForward, std::string_view command) {
     if (!fastForward) {
         Arrivals all;
-        for (const auto line : std::views::split(run({"merge-base", "--all", "HEAD", other}, {}).out, '\n')) {
+        for (const auto line :
+             std::views::split(run({"merge-base", "--all", "--end-of-options", "HEAD", other}, {}).out, '\n')) {
             const std::string base{std::string_view{line}};
             if (base.empty()) continue;
             for (const char* side : {"HEAD", other.c_str()}) {
@@ -1362,7 +1371,7 @@ Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForwa
     }
     // What isn't committed isn't stashed. The last option is heeded only when the branch just moves forward.
     const wrap::Output output = write({"merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "--no-autostash",
-                                       "--no-overwrite-ignore", other});
+                                       "--no-overwrite-ignore", "--end-of-options", other});
     if (output.exitCode != 0) {
         if (merging({})) pulled.files = shownPaths(conflicts());
         if (pulled.files.empty()) throw std::runtime_error{failureText(output.out, command)};
@@ -1379,7 +1388,7 @@ Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerg
     keepOthersFiles(std::move(all));
     Arguments arguments{"rebase", "--no-autostash"};
     if (keepMerges) arguments.emplace_back("--rebase-merges");
-    arguments.push_back(other);
+    append(arguments, Arguments{"--end-of-options", other});
     const wrap::Output output = write(std::move(arguments));
     pulled.result = PullResult::Rebased;
     if (output.exitCode == 0) return pulled;
