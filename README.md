@@ -1,5 +1,7 @@
 # imlui git, in a terminal
 
+![The changes not committed yet: the staged and the other files, and the diff of one with the block of lines that Space stages](docs/changes.png)
+
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
 committed yet. It stages files or parts of them, reverts, commits, amends and stashes, fetches, pulls and pushes, and
 switches, makes, merges, rebases and deletes branches. What loses work asks first: reverting files, deleting a stash or a
@@ -11,6 +13,8 @@ branch, replacing commits on a remote, and aborting a merge or a rebase or leavi
 imlui_git             # the repository around the current folder
 imlui_git ~/code/app  # the one around this folder
 ```
+
+![The commits, with the branches and tags they are on, and what is in the selected one](docs/commits.png)
 
 ## Keys
 
