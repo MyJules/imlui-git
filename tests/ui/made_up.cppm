@@ -118,6 +118,7 @@ private:
     std::string m_branch; ///< HEAD's, once it was switched to
     git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
     int m_ahead = 2, m_behind = 1;
+    int m_onlyThere = 0, m_foreign = 0; ///< commits a push would replace, and those of them that were never here
     std::vector<std::string> m_remotes{"origin"};
     bool m_hasUpstream = true;
 };
@@ -146,6 +147,7 @@ public:
     void setPull(git::Pulled pulled);
     void setDistance(git::Distance distance);
     void setUnmerged(int commits);
+    void setReplaced(int commits, int foreign);
     void setRemotes(std::vector<std::string> names, bool hasUpstream);
 
 private:
@@ -831,13 +833,21 @@ git::PushPlan Repository::pushPlan(std::stop_token stop) {
             .target = "main",
             .publish = !m_hasUpstream,
             .commits = ahead(),
-            .remotes = m_remotes};
+            .remotes = m_remotes,
+            .id = idOf(head()),
+            .replaced = m_onlyThere,
+            .foreign = m_foreign,
+            .there = m_onlyThere > 0 ? idOf(2) : ""};
 }
 
 void Repository::push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) {
     progress("Writing objects: 7%");
-    answer(std::format("push {} {}/{}{}", plan.branch, plan.remote, plan.target, plan.publish ? " publish" : ""), stop);
+    answer(std::format("push {} {}/{}{}{}", plan.branch, plan.remote, plan.target, plan.publish ? " publish" : "",
+                       plan.replaced > 0 ? std::format(" over {}", numberOf(plan.there)) : ""),
+           stop);
     const std::scoped_lock lock{m_mutex};
+    if (plan.replaced > 0) m_behind = 0;
+    m_onlyThere = m_foreign = 0;
     m_ahead -= ahead();
     m_hasUpstream = true;
 }
@@ -907,6 +917,8 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("How far each other branch is from the checked out one.")
         .method("setUnmerged", &Fake::setUnmerged, {"commits"})
         .doc("How many commits of each branch are in no other one.")
+        .method("setReplaced", &Fake::setReplaced, {"commits", "foreign"})
+        .doc("How many commits a push would replace on the remote, and how many of those were never in the branch.")
         .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"});
 }
 
@@ -987,6 +999,11 @@ void Fake::setDistance(git::Distance distance) {
 void Fake::setUnmerged(int commits) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_unmerged = commits;
+}
+void Fake::setReplaced(int commits, int foreign) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_onlyThere = commits;
+    m_repository->m_foreign = foreign;
 }
 void Fake::setPull(git::Pulled pulled) {
     const std::scoped_lock lock{m_repository->m_mutex};

@@ -88,7 +88,8 @@ public:
     /// All is as before the rebase then.
     virtual void abortRebase(std::stop_token stop) = 0;
     [[nodiscard]] virtual PushPlan pushPlan(std::stop_token stop) = 0;
-    /// The branch `plan` names, and nothing else.
+    /// The branch `plan` names, and nothing else, if it is at the same commit still. Commits on the remote are replaced
+    /// only if the plan says so, and only the ones it was made for.
     virtual void push(const PushPlan& plan, const Progress& progress, std::stop_token stop) = 0;
 
     /// To a branch, or to the local one of a remote's, which is made if there is none. Returns its name.

@@ -108,6 +108,28 @@ local function push(plan)
     }
 end
 
+-- What a push would do to a remote's branch that has commits this one lacks.
+local function replacing(plan, target)
+    local one, none = plan.replaced == 1, plan.commits == 0
+    local up = none and "No new commits go"
+        or format.count(plan.commits, "commit") .. (plan.commits == 1 and " goes" or " go")
+    local text = ("%s up, and %d on the remote %s %s."):format(up, plan.replaced, one and "is" or "are",
+        none and "deleted" or "replaced")
+    if plan.foreign == 0 then
+        return text .. "\n\n" .. (none and (one and "It was in this branch before." or "They were in this branch before.")
+            or one and "That is the old version, from before an amend or a rebase."
+            or "Those are the old versions, from before an amend or a rebase.")
+    end
+    local who = plan.foreign < plan.replaced
+        and ("%d of them %s"):format(plan.foreign, plan.foreign == 1 and "was" or "were")
+        or one and "It was" or "They were"
+    local them = plan.foreign == 1 and "it" or "them"
+    text = text .. ("\n\n%s never in this branch, so somebody else may have made %s. A force push deletes %s there")
+        :format(who, them, them)
+    -- A pull is from the upstream, which may be another branch than the one a push goes to.
+    return text .. (repo.info.value.upstream == target and ("; p pulls %s instead."):format(them) or ".")
+end
+
 --- Says what would go where, and pushes it once that is confirmed.
 function M.push()
     if work.isTaken() or noRemote() then return end
@@ -115,6 +137,16 @@ function M.push()
         if app.state.box ~= "" then return end
         local count, target = format.count(plan.commits, "commit"), plan.remote .. "/" .. plan.target
         if not plan.publish then
+            if plan.commits == 0 and plan.foreign > 0 then -- just behind: there is nothing to push
+                return say(("%s has everything already, and %s more"):format(target,
+                    format.count(plan.replaced, "commit")))
+            end
+            if plan.replaced > 0 then
+                return question.ask { -- Enter alone is Cancel
+                    title = ("Replace %s?"):format(target), text = replacing(plan, target),
+                    answers = { { text = "Force push", run = function() push(plan) end } },
+                }
+            end
             if plan.commits == 0 then return say(target .. " has everything already") end
             return question.ask {
                 title = "Push", text = ("%s to %s"):format(count, target),

@@ -2,8 +2,8 @@
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
 committed yet. It stages files or parts of them, reverts, commits, amends and stashes, fetches, pulls and pushes, and
-switches, makes, merges, rebases and deletes branches. It never forces a push. What loses work asks first: reverting
-files, deleting a stash or a branch, and aborting a merge or a rebase or leaving out one of its commits. An
+switches, makes, merges, rebases and deletes branches. What loses work asks first: reverting files, deleting a stash or a
+branch, replacing commits on a remote, and aborting a merge or a rebase or leaving out one of its commits. An
 [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
 (`BACKENDS tui`).
 
@@ -30,7 +30,7 @@ imlui_git ~/code/app  # the one around this folder
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
-| A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one couldn't be pushed |
+| A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one needs a force push then |
 | x | In Changes, during a merge or a rebase: abort it. It asks first |
 | c, X (Shift+x) | In Changes, during a rebase: continue it; go on without the commit it is at, which asks first |
 | z | In Changes: stash what isn't committed, with a message or without; untracked files too, if that is ticked |
@@ -38,10 +38,10 @@ imlui_git ~/code/app  # the one around this folder
 | Space, a, d | In the stashes: bring it back into the files; bring it back and keep it; delete it, which asks first |
 | f | Fetch from all remotes |
 | p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
-| P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where |
+| P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where. When the remote has commits that the branch lacks, as after an amend or a rebase, it asks whether to replace them: a force push |
 | s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
 | m | In Branches: merge the branch into the one you are on. It says first what comes in |
-| b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones couldn't be |
+| b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones need a force push then |
 | d | In Branches: delete the branch here, or a remote's one on the remote, for everybody. It asks first, and says how many commits no other branch or tag has. The last line names the commit it was at, to make it again with `git branch name commit` |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
 | ? or F1 | Help: all the keys |
@@ -71,6 +71,11 @@ isn't deleted: do that with d once they are resolved. In a merge nothing can be 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
 the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too.
+
+A force push replaces only what the question was about. It says how many commits on the remote are replaced, and whether
+they are old versions of this branch's own or were never in it, so that somebody else may have made them; git's record
+of where the branch was, the reflog, tells. When the remote has changed since it was last fetched, or the branch here
+since the question, nothing is pushed. Publishing a branch never replaces anything.
 
 ## Clone, build and run
 

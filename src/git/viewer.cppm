@@ -150,7 +150,8 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("pushPlan", &Viewer::pushPlan)
         .doc("What a push would do, for `push`.")
         .method("push", &Viewer::push, {"plan"})
-        .doc("Pushes the plan's branch and nothing else. Cancelling it stops git.")
+        .doc("Pushes the plan's branch and nothing else. It is a forced push when the plan has `replaced` commits. "
+             "Cancelling it stops git.")
         .method("switchTo", &Viewer::switchTo, {"kind", "name"})
         .doc("Switches to a branch, or to the local one of a remote's; answers with its name.")
         .method("createBranch", &Viewer::createBranch, {"name", "from"})

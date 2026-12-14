@@ -194,6 +194,12 @@ struct PushPlan {
     bool publish = false;             ///< the branch has no upstream yet: the push makes it one
     int commits = 0;                  ///< that the remote doesn't have, as far as is known
     std::vector<std::string> remotes; ///< to publish it to
+    std::string id;                   ///< the branch's commit
+    /// Commits only the remote's branch has, as far as is known: with some the push is a forced one, that replaces them.
+    /// None of a branch that is published.
+    int replaced = 0;
+    int foreign = 0;   ///< of those the ones that were never in this branch, as far as its reflog says
+    std::string there; ///< the commit the remote's branch is at then
     bool operator==(const PushPlan&) const = default;
 };
 
@@ -297,7 +303,9 @@ export template <> struct imlui::LuaFields<git::PushPlan> {
     static constexpr std::tuple fields{
         imlui::field("branch", &git::PushPlan::branch),   imlui::field("remote", &git::PushPlan::remote),
         imlui::field("target", &git::PushPlan::target),   imlui::field("publish", &git::PushPlan::publish),
-        imlui::field("commits", &git::PushPlan::commits), imlui::field("remotes", &git::PushPlan::remotes)};
+        imlui::field("commits", &git::PushPlan::commits), imlui::field("remotes", &git::PushPlan::remotes),
+        imlui::field("id", &git::PushPlan::id),           imlui::field("replaced", &git::PushPlan::replaced),
+        imlui::field("foreign", &git::PushPlan::foreign), imlui::field("there", &git::PushPlan::there)};
 };
 export template <> struct imlui::LuaFields<git::Label> {
     static constexpr std::string_view name = "GitLabel";

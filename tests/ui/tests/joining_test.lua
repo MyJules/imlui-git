@@ -151,7 +151,7 @@ test("git's words show when it didn't work, and small screens have room for all 
     fake:fail("rebaseOnto", "A rebase needs these to be committed or stashed first:\n  a.txt")
     fake:setDistance { ours = 2, theirs = 3, pushed = 2 }
     steps.press(t, "B")
-    steps.says(t, "never forces a push.")
+    steps.says(t, "P offers.")
     steps.says(t, "Cancel     Rebase")
     steps.press(t, "Tab", "Enter")
     steps.says(t, "Git couldn't rebase main")

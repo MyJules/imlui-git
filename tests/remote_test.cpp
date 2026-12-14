@@ -265,6 +265,108 @@ void testPush() {
     check(r.refs().ends_with("Ours"), "pushed");
 }
 
+/// What the remote has is replaced only by a push that was asked about, and only what that was about.
+void testForcePush() {
+    Remote r;
+    auto source = r.here.source();
+    const auto push = [&](const git::PushPlan& plan) { return errorOf([&] { source.push(plan, quiet, {}); }); };
+    const auto there = [&] { return runGit(r.up.path, {"log", "--format=%s", "main"}).out; };
+    r.commit("a", "2\n", "Two");
+    r.commit("a", "3\n", "Three");
+    auto plan = source.pushPlan({});
+    check(plan.commits == 2 && plan.replaced == 0 && plan.foreign == 0 && plan.there.empty(), "an ordinary push");
+    same(push(plan), "", "is done");
+
+    r.here.git({"commit", "-q", "--amend", "-m", "Three again"});
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 1 && plan.foreign == 0, "amended");
+    same(plan.there, r.here.git({"rev-parse", "origin/main"}), "what is replaced");
+    auto ordinary = plan;
+    ordinary.replaced = 0;
+    same(push(ordinary), "origin/main has commits that aren't here. Pull first.", "an ordinary push doesn't force");
+    auto publishes = plan;
+    publishes.publish = true;
+    same(push(publishes), "origin/main has commits that aren't here. Pull first.", "nor does one that publishes");
+    same(there(), "Three\nTwo\nOne\n", "all is as before there");
+    same(push(plan), "", "a forced one");
+    same(there(), "Three again\nTwo\nOne\n", "replaces it");
+    check(source.info({}).ahead == 0 && source.info({}).behind == 0, "nothing is left");
+
+    // Not pushed at its newest: what is there was in the branch, but the branch never was just there.
+    r.commit("c", "1\n", "Four");
+    r.commit("c", "2\n", "Five");
+    r.here.git({"push", "-q", "origin", "main~1:main"});
+    r.here.git({"reset", "-q", "--soft", "main~2"});
+    r.commit("c", "2\n", "Four and five");
+    r.here.git({"reflog", "delete", "main@{2}"});
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 1 && plan.foreign == 0, "commits put together");
+    // Commits that weren't there when the user was asked stay here, whether they come on top or not.
+    r.commit("c", "3\n", "Later");
+    check(push(plan).starts_with("main has other commits by now, so nothing was pushed."), "another commit by now");
+    same(there(), "Four\nThree again\nTwo\nOne\n", "isn't pushed");
+    same(push(source.pushPlan({})), "", "until it is asked about");
+
+    // Rebased, with commits of somebody else on the remote: known here, then not.
+    r.there.git({"fetch", "-q"});
+    r.there.git({"reset", "-q", "--hard", "origin/main"});
+    r.here.write("c", "2\n");
+    r.here.write("d", "1\n");
+    r.here.git({"add", "-A"});
+    r.here.git({"commit", "-q", "--amend", "-m", "Last"});
+    r.push("b", "2\n", "Theirs");
+    plan = source.pushPlan({});
+    check(plan.replaced == 1 && plan.foreign == 0, "what isn't fetched isn't known");
+    const std::string refused = push(plan);
+    check(refused.starts_with("origin/main has changed on the remote since it was last fetched, so nothing was pushed."),
+          "what nobody was asked about: " + refused);
+    check(there().starts_with("Theirs\nLater\n"), "stays");
+    source.fetch(true, quiet, {});
+    check(push(plan).contains("nothing was pushed"), "also when it is fetched since the question");
+    check(there().starts_with("Theirs\n"), "and stays again");
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 2 && plan.foreign == 1, "one of them was never here");
+    r.here.git({"fetch", "-q", "origin", "main"});
+    r.here.git({"rebase", "-q", "--onto", "origin/main", "main~1"});
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 0, "on top of them");
+    same(push(plan), "", "an ordinary push again");
+    r.here.git({"rebase", "-q", "--onto", "main~3", "main~1"});
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 3 && plan.foreign == 0, "rebased: all of it was here");
+    check(plan.there == r.here.git({"rev-parse", "origin/main"}) && push(plan).empty(), "pushed");
+    check(there().starts_with("Last\nFour and five\n"), "replaced: " + there());
+
+    // The last commit is taken back.
+    r.here.git({"reset", "-q", "--hard", "main~1"});
+    plan = source.pushPlan({});
+    check(plan.commits == 0 && plan.replaced == 1 && plan.foreign == 0, "nothing new");
+    // Without a reflog, or with one that has only what came later, nobody knows what was here.
+    r.here.git({"reflog", "expire", "--expire=all", "refs/heads/main"});
+    plan = source.pushPlan({});
+    check(plan.replaced == 1 && plan.foreign == 1, "an expired reflog");
+    fs::remove(r.here.folder.path / ".git/logs/refs/heads/main");
+    r.here.git({"config", "core.logAllRefUpdates", "false"});
+    r.commit("a", "5\n", "Other");
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 1 && plan.foreign == 1, "no reflog");
+    same(push(plan), "", "pushed, as the user was asked");
+    check(there().starts_with("Other\nFour and five\n"), "replaced again: " + there());
+
+    // To a branch of another name.
+    r.here.git({"switch", "-q", "-c", "fix", "--track", "origin/main"});
+    r.here.git({"config", "push.default", "upstream"});
+    r.here.git({"commit", "-q", "--amend", "-m", "Other name"});
+    plan = source.pushPlan({});
+    check(plan.target == "main" && plan.replaced == 1, "the upstream's commits");
+    same(push(plan), "", "pushed there");
+    check(there().starts_with("Other name\n") && !r.refs().contains("heads/fix"), "to it alone: " + r.refs());
+    r.here.git({"commit", "-q", "--amend", "-m", "Again"});
+    r.here.git({"config", "push.default", "simple"});
+    plan = source.pushPlan({});
+    check(plan.publish && plan.replaced == 0 && plan.there.empty(), "published under its own name: nothing is replaced");
+}
+
 void testPublish() {
     Remote r, fork;
     auto source = r.here.source();
@@ -494,6 +596,6 @@ int main() {
         {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged},
         {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
         {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate},
-        {"delete", testDelete}};
+        {"delete", testDelete},        {"force push", testForcePush}};
     return runTests(tests);
 }

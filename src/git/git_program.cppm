@@ -97,6 +97,12 @@ private:
     /// The value of a setting in lower case; "" without one.
     std::string setting(const std::string& name, const std::stop_token& stop = {});
     int count(Arguments revisions, const std::stop_token& stop = {});
+    /// The commit `revision` names, "" when there is none.
+    std::string commitAt(const std::string& revision, const std::stop_token& stop = {});
+    /// How many commits of `there` aren't in `branch`, which is at the commit `id`, and never were by its reflog.
+    /// Nothing when git can't tell.
+    std::optional<int> neverIn(const std::string& branch, const std::string& id, const std::string& there,
+                               const std::stop_token& stop);
     /// The branch that is checked out; throws without one.
     std::string branch(const std::stop_token& stop = {});
     /// What for-each-ref prints of a branch; "" for one without commits.
@@ -746,6 +752,29 @@ int GitProgram::count(Arguments revisions, const std::stop_token& stop) {
     return number;
 }
 
+std::string GitProgram::commitAt(const std::string& revision, const std::stop_token& stop) {
+    return firstLine(run({"rev-parse", "--verify", "--quiet", "--end-of-options", revision + "^{commit}"}, stop).out);
+}
+
+std::optional<int> GitProgram::neverIn(const std::string& branch, const std::string& id, const std::string& there,
+                                       const std::stop_token& stop) {
+    // All the commits the branch was at: one that can be reached from any of them was in it. Git prints none without a
+    // reflog. Of a very long one the newest entries do: what is older counts as never here, which only warns more.
+    const wrap::Output past = run({"log", "--walk-reflogs", "--max-count=10000", "--format=%H",
+                                   std::format("{}{}", heads, branch), "--"},
+                                  stop);
+    std::string revisions = std::format("{}\n^{}\n", there, id);
+    for (const auto line : past.out | std::views::split('\n'))
+        if (!line.empty()) revisions += std::format("^{}\n", std::string_view{line});
+    // In one walk, and not as arguments: they may be too many for a command line. Nothing is to be fetched for it.
+    const wrap::Output output = write({"rev-list", "--count", "--ignore-missing", "--stdin"}, revisions, true,
+                                      {{"GIT_NO_LAZY_FETCH", "1"}});
+    int number = 0;
+    const auto read = std::from_chars(output.out.data(), output.out.data() + output.out.size(), number);
+    if (output.exitCode != 0 || read.ec != std::errc{}) return {};
+    return number;
+}
+
 std::string GitProgram::branch(const std::stop_token& stop) {
     const wrap::Output output = run({"symbolic-ref", "--quiet", "HEAD"}, stop);
     const std::string name = firstLine(output.out);
@@ -928,8 +957,10 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
     plan.remotes = remotes(stop);
     if (plan.remotes.empty()) throw std::runtime_error{"There is no remote to push to: `git remote add` names one"};
     const auto fields = parseNames(fieldsOf(
-        plan.branch, "%(push:remotename)%00%(push)%00%(upstream:remotename)%00%(upstream:remoteref)%00", stop));
-    if (fields.size() < 4) throw std::runtime_error{"There is no commit to push yet"};
+        plan.branch, "%(push:remotename)%00%(push)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)%00",
+        stop));
+    if (fields.size() < 5) throw std::runtime_error{"There is no commit to push yet"};
+    plan.id = fields[4];
     const std::string &pushRemote = fields[0], &push = fields[1], &remote = fields[2], &ref = fields[3];
 
     const std::string tracked = std::format("refs/remotes/{}/", pushRemote);
@@ -949,24 +980,43 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
         if (!std::ranges::contains(plan.remotes, usual)) usual = follows ? remote : "origin";
         plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
     }
-    const std::string there = std::format("refs/remotes/{}/{}", plan.remote, plan.target);
-    plan.commits = exists(there, stop) ? count({"HEAD", "^" + there}, stop)
-                                       : count({"HEAD", "--not", "--remotes=" + plan.remote}, stop);
+    const std::string there = commitAt(std::format("refs/remotes/{}/{}", plan.remote, plan.target), stop);
+    plan.commits = !there.empty() ? count({plan.id, "^" + there}, stop)
+                                  : count({plan.id, "--not", "--remotes=" + plan.remote}, stop);
+    if (plan.publish || there.empty()) return plan;
+    plan.replaced = count({there, "^" + plan.id}, stop);
+    if (plan.replaced == 0) return plan;
+    plan.there = there;
+    plan.foreign = neverIn(plan.branch, plan.id, there, stop).value_or(plan.replaced);
     return plan;
 }
 
 void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_token stop) {
     changing(stop, [&] {
+        const std::string local = std::format("{}{}", heads, plan.branch);
+        if (commitAt(local, stop) != plan.id)
+            throw std::runtime_error{plan.branch +
+                                     " has other commits by now, so nothing was pushed. Look at it again."};
+        const std::string target = std::format("{}{}", heads, plan.target);
+        const bool forced = plan.replaced > 0 && !plan.publish && !plan.there.empty();
         // A submodule's commits aren't pushed along; the user who wants that is told when they are missing there.
         std::string submodules = setting("push.recurseSubmodules", stop);
         if (submodules.empty() && setting("submodule.recurse", stop) != "true") submodules = "no";
         Arguments arguments{"push", "--progress", "--no-follow-tags",
                             std::format("--recurse-submodules={}", isOff(submodules) ? "no" : "check")};
         if (plan.publish) arguments.emplace_back("--set-upstream");
+        // The remote replaces only the commits the user was asked about, and only by the ones asked about: of a name git
+        // would take the commit it is at once the remote has answered.
+        if (forced) arguments.push_back(std::format("--force-with-lease={}:{}", target, plan.there));
         append(arguments, Arguments{"--end-of-options", plan.remote,
-                                    std::format("{}{}:{}{}", heads, plan.branch, heads, plan.target)});
+                                    std::format("{}:{}", forced ? plan.id : local, target)});
         const wrap::Output output = talk(std::move(arguments), progress, stop);
         if (output.exitCode == 0) return;
+        if (output.err.contains("(stale info)"))
+            throw std::runtime_error{std::format("{0}/{1} has changed on the remote since it was last fetched, so "
+                                                 "nothing was pushed. Fetch, and look at it again. If it is gone "
+                                                 "there, `git remote prune {0}` takes it from the list.",
+                                                 plan.remote, plan.target)};
         if (output.err.contains("! [rejected]"))
             throw std::runtime_error{
                 std::format("{}/{} has commits that aren't here. Pull first.", plan.remote, plan.target)};

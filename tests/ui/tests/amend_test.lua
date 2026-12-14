@@ -76,7 +76,8 @@ test("a commit that was pushed is said to be, at every size", function(t)
         if size[1] == 100 then steps.press(t, "Shift+P", "Enter") end
         steps.press(t, "Shift+A")
         steps.says(t, "origin/main already has it.")
-        steps.says(t, "forces a push.")
+        steps.says(t, "a force push, which")
+        steps.says(t, "offers.") -- maybe on the next line
         steps.says(t, "Cancel     Amend")
         steps.press(t, "Escape")
     end

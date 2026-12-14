@@ -65,7 +65,7 @@ local KEYS = {
     { { "N" }, new_branch.open, notTyping, help = { BRANCHES, "n", "New branch, from the selected branch or commit" } },
     { { "F" }, remote.fetch, notTyping, help = { REMOTE, "f", "Fetch" } },
     { { "P" }, remote.pull, notTyping, help = { REMOTE, "p", "Pull" } },
-    { { "Shift+P" }, remote.push, notTyping, help = { REMOTE, "P", "Push, or publish a new branch" } },
+    { { "Shift+P" }, remote.push, notTyping, help = { REMOTE, "P", "Push, or publish a new branch. It asks before it replaces commits on the remote" } },
     { { "Home" }, function() actions.cursor().first() end, notTyping, help = { MOVING, "Home End", "First and last" } },
     { { "End" }, function() actions.cursor().last() end, notTyping },
     { { "LeftArrow", "H" }, function() actions.sideways(-SIDEWAYS) end, inDiff, help = { MOVING, "\u{2190} \u{2192}, h l", "Sideways in a diff" } },

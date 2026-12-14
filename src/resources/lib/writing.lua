@@ -81,7 +81,7 @@ function M.warning()
             last.message:match("^[^\n]*"))
     end
     if last.pushed ~= "" then
-        out[#out + 1] = ("%s already has it. The amended one can't be pushed: this app never forces a push."):format(last.pushed)
+        out[#out + 1] = ("%s already has it. The amended one needs a force push, which P offers."):format(last.pushed)
     end
     return table.concat(out, " ")
 end

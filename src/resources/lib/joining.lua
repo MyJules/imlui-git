@@ -105,7 +105,7 @@ function M.rebase()
                 distance.ours == 1 and "is" or "are", name)
         end
         if distance.pushed > 0 then
-            text = text .. ("\n\n%s pushed already. What is made again couldn't be pushed: this app never forces a push.")
+            text = text .. ("\n\n%s pushed already. What is made again needs a force push, which P offers.")
                 :format(whichPushed(distance))
         end
         question.ask {
