@@ -1,12 +1,19 @@
--- The line at the bottom: how far a remote is, and the keys that work now, as many as fit. A press on one does what the
--- key does.
+-- The line at the bottom: how far a remote is, or what is waited for before the app quits; then the keys that work now,
+-- as many as fit. A press on one does what the key does.
 local cells = require "lib.cells"
 local keys = require "lib.keys"
 local look = require "lib.look"
+local quitting = require "lib.quitting"
 local remote = require "lib.remote"
+local work = require "lib.work"
+
+local function news()
+    if quitting.isWaiting() then return ("Quitting after this: %s..."):format(work.doing()) end
+    return remote.news()
+end
 
 local function fitting()
-    local news = remote.news()
+    local news = news()
     local out, used = {}, 1 + (news ~= "" and cells.width(news) + 2 or 0)
     for _, hint in ipairs(keys.hints()) do
         local width = cells.width(hint.key) + cells.width(hint.what) + 3
@@ -19,7 +26,7 @@ local function fitting()
 end
 
 return Row { spacing = 0, height = 16, Text { text = function()
-    local news = remote.news()
+    local news = news()
     return news ~= "" and " " .. news .. " " or ""
 end, color = look.tag }, Repeater { model = fitting, delegate = function(hint)
     return Text {

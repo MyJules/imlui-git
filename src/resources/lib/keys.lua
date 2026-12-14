@@ -11,6 +11,7 @@ local long_text = require "views.long_text"
 local look = require "lib.look"
 local new_branch = require "lib.new_branch"
 local picking = require "lib.picking"
+local quitting = require "lib.quitting"
 local remote = require "lib.remote"
 local repo = require "lib.repo"
 local reverting = require "lib.reverting"
@@ -85,7 +86,7 @@ local KEYS = {
 -- These work in a box too.
 local ALWAYS = {
     { { "F6" }, look.switchTheme, help = { ANYWHERE, "F6", "Light or dark" } },
-    { { "Ctrl+Q" }, quit, help = { ANYWHERE, "Ctrl+Q", "Quit" } },
+    { { "Ctrl+Q", "Ctrl+C" }, quitting.start, help = { ANYWHERE, "Ctrl+Q", "Quit" } },
     { { "PageUp" }, function() long_text.page(-1) end },
     { { "PageDown" }, function() long_text.page(1) end },
 }
@@ -132,19 +133,22 @@ end
 function M.hints()
     local out = {}
     local function add(key, what, run) if what then out[#out + 1] = { key = key, what = what, run = run } end end
+    local isWaiting = quitting.isWaiting()
+    if isWaiting then add("Ctrl+Q", "quit now", quitting.start) end
+    local function addQuit() add("Ctrl+Q", not isWaiting and "quit" or nil, quitting.start) end
     if s.box ~= "" then
         add("Enter", ({ commit = writing.amending and "amend (Summary)" or "commit (Summary)", branch = "create", stash = "stash" })[s.box])
         if s.box == "help" then add("\u{2191}\u{2193}", help.scrolls() and "scroll" or nil) end
         add("Tab", s.box ~= "problem" and s.box ~= "help" and "next" or nil)
         add("Esc", "close")
-        add("Ctrl+Q", "quit", quit)
+        addQuit()
         return out
     end
     if s.searching then
         add("Enter", "to the list", actions.open)
         add("Esc", "end search", actions.back)
         add("\u{2191}\u{2193}", "move")
-        add("Ctrl+Q", "quit", quit)
+        addQuit()
         return out
     end
     local free = not work.isTalking() -- for a change
@@ -177,10 +181,10 @@ function M.hints()
         add("X", repo.isRebasing() and "skip commit" or nil, joining.skip)
     end
     local ownFirst = s.view ~= "commits" and look.columns() < 64 -- else they wouldn't fit
-    if ownFirst then add("Ctrl+Q", "quit", quit) end
+    if ownFirst then addQuit() end
     add("Enter", actions.enterHint(), actions.open)
     if free then add("Esc", actions.backTo(), actions.back) end
-    if not ownFirst then add("Ctrl+Q", "quit", quit) end
+    if not ownFirst then addQuit() end
     if picks then
         add("v", free and not picking.isMarking() and picking.canMark() and "mark lines" or nil, picking.toggleMarking)
         addCommit()

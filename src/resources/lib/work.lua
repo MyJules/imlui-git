@@ -5,6 +5,7 @@ local s = state { doing = "", talking = false } -- what is being done, "" for no
 local queue = {} -- the jobs; the first one is at work
 local current -- its future
 local moved -- what moved HEAD, "Switching", until HEAD is read again; nil for nothing
+local done, failed -- whenDone()'s
 local M = { state = s }
 
 local step
@@ -40,7 +41,12 @@ end
 function step()
     local job = queue[1]
     s.doing, s.talking = job and job.doing or "", job and job.talks or false
-    if not job then return loader.reloadAll() end
+    if not job then
+        loader.reloadAll()
+        local tell = done
+        done, failed = nil, nil
+        return tell and tell()
+    end
     current = job.ask()
     current:next(function(value)
         finish(job.done or function() end, value)
@@ -49,8 +55,21 @@ function step()
             local more, tellOthers = drop "failed"
             job.failed(tostring(problem) .. more)
             tellOthers()
+            local tell = failed
+            done, failed = nil, nil
+            if tell then tell() end
         end)
     end)
+end
+
+--- Calls whenDone() once every change is made, or whenFailed() as soon as one fails.
+function M.whenDone(whenDone, whenFailed) done, failed = whenDone, whenFailed end
+
+--- Leaves out the fetches and pushes that haven't begun.
+function M.forgetRemotes()
+    for i = #queue, 2, -1 do
+        if queue[i].talks then table.remove(queue, i) end
+    end
 end
 
 --- What is being done: "Staging", "" for nothing.

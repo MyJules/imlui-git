@@ -28,6 +28,7 @@ return {
         "lib/place.lua",
         "lib/problem.lua",
         "lib/question.lua",
+        "lib/quitting.lua",
         "lib/remote.lua",
         "lib/repo.lua",
         "lib/reverting.lua",
