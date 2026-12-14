@@ -8,7 +8,7 @@ import git.messages;
 import git.parse;
 import git.path_text;
 import git.queries;
-import git.revert;
+import git.revert_ways;
 import git.runner;
 import git.staging;
 import git.types;
@@ -84,7 +84,7 @@ std::vector<RevertFile> revertWays(Git& git, const std::vector<std::string>& nam
                                                                "--diff-filter=A", "--no-renames", "--name-only", "-z"},
                                                               stop));
                            }};
-    return revertFiles(says, names, section, git.repository(stop).root);
+    return decideRevert(says, names, section, git.repository(stop).root);
 }
 
 RevertPlan revertPlan(Git& git, const std::vector<std::string>& paths, Section section, const std::stop_token& stop) {

@@ -3,11 +3,11 @@ export module git.queries;
 
 import std;
 
+import git.changed;
 import git.messages;
 import git.parse;
 import git.path_text;
 import git.runner;
-import git.stash_part;
 import git.text_pieces;
 import git.types;
 import wrap.process;

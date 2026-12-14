@@ -4,10 +4,10 @@ export module git.rewriting;
 
 import std;
 
+import git.changed;
 import git.disk;
 import git.runner;
 import git.scratch;
-import git.stash_part;
 import wrap.process;
 
 export namespace git {

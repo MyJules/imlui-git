@@ -3,6 +3,7 @@ export module git.stashing;
 
 import std;
 
+import git.changed;
 import git.disk;
 import git.in_the_way;
 import git.messages;
@@ -17,7 +18,6 @@ import git.rewriting;
 import git.runner;
 import git.staging;
 import git.stash_list;
-import git.stash_part;
 import git.types;
 import wrap.process;
 

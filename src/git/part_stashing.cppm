@@ -4,6 +4,7 @@ export module git.part_stashing;
 
 import std;
 
+import git.changed;
 import git.disk;
 import git.messages;
 import git.own_index;
@@ -14,7 +15,6 @@ import git.reverting;
 import git.rewriting;
 import git.runner;
 import git.stash_list;
-import git.stash_part;
 import git.text_pieces;
 import git.types;
 

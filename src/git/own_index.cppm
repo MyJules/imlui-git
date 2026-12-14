@@ -3,11 +3,12 @@ export module git.own_index;
 
 import std;
 
+import git.changed;
 import git.disk;
 import git.path_text;
 import git.runner;
 import git.scratch;
-import git.stash_part;
+import git.status_entries;
 import git.text_pieces;
 import wrap.process;
 

@@ -5,6 +5,7 @@ export module git.parse;
 import std;
 
 import git.messages;
+import git.status_entries;
 import git.text_pieces;
 import git.types;
 import imlui.platform.utf8;
@@ -235,7 +236,8 @@ std::pair<int, int> parseVersion(std::string_view text) {
 
 Status parseStatus(std::string_view text) {
     Status status;
-    for (TextReader reader{text}; !reader.done();) {
+    TextReader reader{text};
+    while (reader.rest().starts_with('#')) {
         std::string_view entry = reader.until();
         if (takePrefix(entry, "# branch.oid ")) {
             if (entry != "(initial)") status.info.head = entry;
@@ -248,25 +250,18 @@ Status parseStatus(std::string_view text) {
             status.info.behind = numberAfter(entry, "-");
         } else if (takePrefix(entry, "# stash ")) {
             status.info.stashes = numberAfter(entry, "");
-        } else if (takePrefix(entry, "? ")) {
-            WorkFile& file = status.files.emplace_back();
-            file.path = entry;
-            file.unstaged = Change::Untracked;
-        } else if (entry.size() > 5 && (entry[0] == '1' || entry[0] == '2' || entry[0] == 'u')) {
-            // `1 XY` and 6 more fields, `2 XY` and 7, `u XY` and 8; then the path, and after a zero 2's old one.
-            TextReader fields{entry.substr(5)};
-            for (int left = entry[0] == '1' ? 6 : entry[0] == '2' ? 7 : 8; left > 0; --left)
-                fields.until(' ');
-            WorkFile& file = status.files.emplace_back();
-            file.path = fields.rest();
-            if (entry[0] == '2') file.oldPath = reader.until();
-            if (entry[0] == 'u') {
-                file.unstaged = Change::Conflicted;
-            } else {
-                if (entry[2] != '.') file.staged = change(entry[2]);
-                if (entry[3] != '.') file.unstaged = change(entry[3]);
-            }
         }
+    }
+    for (StatusEntry& entry : parseStatusEntries(reader.rest())) {
+        WorkFile& file = status.files.emplace_back();
+        file.path = std::move(entry.path);
+        file.oldPath = std::move(entry.oldPath);
+        if (entry.kind == EntryKind::Untracked || entry.kind == EntryKind::Conflicted) {
+            file.unstaged = entry.kind == EntryKind::Untracked ? Change::Untracked : Change::Conflicted;
+            continue;
+        }
+        if (entry.staged != '.') file.staged = change(entry.staged);
+        if (entry.unstaged != '.') file.unstaged = change(entry.unstaged);
     }
     return status;
 }
