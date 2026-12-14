@@ -1,5 +1,6 @@
 -- A question in a box.
 local app = require "lib.app"
+local tell = require "lib.tell"
 
 local M = state { title = "", text = "", choices = {}, chosen = 1, answers = {} }
 
@@ -25,7 +26,7 @@ function M.after(future, about, ask)
     local was = place(about)
     future:next(function(value)
         if place(about) == was then ask(value) end
-    end, function(problem) snackbar(tostring(problem), { duration = 6000 }) end)
+    end, function(problem) tell.why(tostring(problem)) end)
 end
 
 --- Whether a question may show now, as it would take the keys from what is typed.

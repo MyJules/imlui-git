@@ -2,6 +2,7 @@
 local app = require "lib.app"
 local changes = require "lib.changes"
 local problem = require "lib.problem"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
@@ -14,7 +15,7 @@ function changes.arrived() moving = {} end
 function M.failed(title)
     return function(text)
         moving = {}
-        if text:find("\n") then problem.show(title, text) else snackbar(text, { duration = 8000 }) end
+        if text:find("\n") then problem.show(title, text) else tell.why(text) end
     end
 end
 

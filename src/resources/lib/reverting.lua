@@ -7,11 +7,10 @@ local look = require "lib.look"
 local question = require "lib.question"
 local repo = require "lib.repo"
 local staging = require "lib.staging"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
-
-local function say(text) snackbar(text, { duration = 8000 }) end
 
 --- What r does with the selected file: a word for it, nil for nothing.
 function M.verb()
@@ -104,7 +103,7 @@ local function askAbout(row, plan)
     local by, n = sorted(plan)
     if n == 0 then
         changes.status.stale = true
-        return say(#by.leave > 0 and leftText(by.leave):sub(2) or "There is nothing to revert in " .. row.path .. " any more")
+        return tell.why(#by.leave > 0 and leftText(by.leave):sub(2) or "There is nothing to revert in " .. row.path .. " any more")
     end
     -- Cut, so that what the question warns of has room.
     local function short(path) return cells.lastPart(cells.clean(path), look.boxRoom() - 2) end
@@ -133,7 +132,7 @@ function M.file()
     local row = changes.cursor.item()
     if not row or not row.path or staging.isMoving(row) or work.isTaken() then return end
     if row.change == "conflicted" then
-        return say(("%s is in conflict: resolve it%s"):format(row.path,
+        return tell.why(("%s is in conflict: resolve it%s"):format(row.path,
             repo.unfinished() and (", or abort the %s with x"):format(repo.isMerging() and "merge" or "rebase") or " in an editor, then mark it with Space"))
     end
     local function selectedKey() return (changes.cursor.item() or {}).key or "" end
@@ -175,7 +174,7 @@ end
 --- Puts back all that isn't staged or, when there is no such thing, all that is; if that is meant.
 M.all = async(function()
     if work.isTaken() then return end
-    if work.doing() ~= "" then return say(work.doing() .. ": wait for it") end
+    if work.doing() ~= "" then return tell.why(work.doing() .. ": wait for it") end
     if changes.status.stale or changes.status.pending then return end -- the rows aren't what is there now
     local left = {}
     for _, staged in ipairs { false, true } do
@@ -189,13 +188,13 @@ M.all = async(function()
         if #paths > 0 then
             local ok, plan = pcall(await, git:revertPlan(paths, staged))
             if isOver() then return end
-            if not ok then return say(tostring(plan)) end
+            if not ok then return tell.why(tostring(plan)) end
             local by, n = sorted(plan)
             table.move(by.leave, 1, #by.leave, #left + 1, left)
             if n > 0 then return askAboutAll(plan, left, renamed) end
         end
     end
-    if #left > 0 then say("Nothing to revert." .. leftText(left)) end
+    if #left > 0 then tell.why("Nothing to revert." .. leftText(left)) end
 end)
 
 return M

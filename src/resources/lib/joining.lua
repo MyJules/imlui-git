@@ -5,17 +5,12 @@ local branches = require "lib.branches"
 local cells = require "lib.cells"
 local changes = require "lib.changes"
 local format = require "lib.format"
-local problem = require "lib.problem"
 local question = require "lib.question"
 local repo = require "lib.repo"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
-
-local LONG = 12000 -- ms, for what has to be read while it is done
-
-local function say(text) snackbar(text, { duration = 6000 }) end
-local function failed(title) return function(text) problem.show(title, text) end end
 
 --- Shows the conflicts a merge or a rebase came to, and says what to do with them. `result`: a GitPulled.
 function M.showConflicts(result)
@@ -23,12 +18,11 @@ function M.showConflicts(result)
     app.state.changes = "files"
     changes.toFirst() -- where the conflicts are
     if #result.files == 0 then
-        return snackbar("The rebase has stopped: c continues it, x aborts it", { duration = LONG })
+        return tell.long("The rebase has stopped: c continues it, x aborts it")
     end
     local rebase = result.result == "rebaseConflicts"
-    snackbar(("The %s has conflicts in %s. Resolve them in an editor, mark each with Space, then c %s.")
-        :format(rebase and "rebase" or "merge", format.count(#result.files, "file"), rebase and "continues" or "commits"),
-        { duration = LONG })
+    tell.long(("The %s has conflicts in %s. Resolve them in an editor, mark each with Space, then c %s.")
+        :format(rebase and "rebase" or "merge", format.count(#result.files, "file"), rebase and "continues" or "commits"))
 end
 
 -- The selected branch or tag, if it is another one.
@@ -54,11 +48,11 @@ local function start(ask)
     local ref, info = selected(), repo.info.value
     if not ref or not info or repo.isTaken() then return end
     local unfinished = repo.unfinished()
-    if unfinished then return say(unfinished) end
-    if info.branch == "" then return say "HEAD is on no branch: switch to one first" end
+    if unfinished then return tell.why(unfinished) end
+    if info.branch == "" then return tell.why "HEAD is on no branch: switch to one first" end
     local name, mine = cells.clean(ref.name), cells.clean(info.branch)
     question.after(git:distance(ref.kind, ref.name), selectedName, function(distance)
-        if distance.theirs == 0 then return say(("%s has all of %s already"):format(mine, name)) end
+        if distance.theirs == 0 then return tell.why(("%s has all of %s already"):format(mine, name)) end
         ask(ref, name, mine, distance, info)
     end)
 end
@@ -83,7 +77,7 @@ function M.merge()
                 work.run {
                     doing = "Merging", movesHead = true,
                     ask = function() return git:mergeIn(ref.kind, ref.name) end,
-                    done = done(("Merged %s into %s"):format(name, mine)), failed = failed("Git couldn't merge " .. name),
+                    done = done(("Merged %s into %s"):format(name, mine)), failed = tell.failure("Git couldn't merge " .. name),
                 }
             end } },
             first = 1,
@@ -119,7 +113,7 @@ function M.rebase()
                 work.run {
                     doing = "Rebasing", movesHead = true,
                     ask = function() return git:rebaseOnto(ref.kind, ref.name) end,
-                    done = done(("Rebased %s onto %s"):format(mine, name)), failed = failed("Git couldn't rebase " .. mine),
+                    done = done(("Rebased %s onto %s"):format(mine, name)), failed = tell.failure("Git couldn't rebase " .. mine),
                 }
             end } },
             first = distance.pushed == 0 and 1 or nil,
@@ -132,7 +126,7 @@ local function goOn(skip, step)
     work.run {
         doing = "Rebasing", movesHead = true,
         ask = function() return git:continueRebase(skip) end,
-        done = done "The rebase is done", failed = failed "The rebase couldn't go on",
+        done = done "The rebase is done", failed = tell.failure "The rebase couldn't go on",
     }
 end
 
@@ -140,7 +134,7 @@ end
 function M.continue()
     if not repo.isRebasing() or repo.isTaken() then return end
     if changes.count("Conflicts") > 0 then
-        return say "A conflict is left: resolve it in an editor, then mark it with Space. X leaves this commit out."
+        return tell.why "A conflict is left: resolve it in an editor, then mark it with Space. X leaves this commit out."
     end
     goOn(false, repo.info.value.step)
 end
@@ -184,7 +178,7 @@ function M.abort()
             work.run {
                 doing = "Aborting the " .. what, movesHead = true, ask = ask,
                 done = function() snackbar(("The %s was aborted"):format(what)) end,
-                failed = failed("Git couldn't abort the " .. what),
+                failed = tell.failure("Git couldn't abort the " .. what),
             }
         end } },
     }

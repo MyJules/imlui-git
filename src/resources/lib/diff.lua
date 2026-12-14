@@ -3,6 +3,7 @@ local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 local line_match = require "lib.line_match"
 local loader = require "lib.loader"
+local tell = require "lib.tell"
 
 local M = { MOVING = 100 } -- ms: what is passed over quickly isn't asked for
 
@@ -56,7 +57,7 @@ function M.new(o)
         local marked, cursorAt
         if d.markedFrom then
             marked, cursorAt = markedIn(before, to)
-            if not marked then snackbar("The marked lines have changed: mark them again", { duration = 6000 }) end
+            if not marked then tell.why("The marked lines have changed: mark them again") end
         end
         -- Space would take the block at the cursor then, which isn't what was marked: not before the cursor moves.
         local unmarked = d.unmarkedAt == c.index or d.markedFrom and not marked

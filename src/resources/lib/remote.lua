@@ -1,16 +1,12 @@
 -- Fetching, pulling and pushing.
 local format = require "lib.format"
 local joining = require "lib.joining"
-local problem = require "lib.problem"
 local question = require "lib.question"
 local repo = require "lib.repo"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
-
-local function say(text) snackbar(text, { duration = 6000 }) end
-
-local function failed(title) return function(text) problem.show(title, text) end end
 
 --- What is awaited and how far it is, "" for nothing.
 function M.news()
@@ -31,7 +27,7 @@ end
 
 local function noRemote()
     if not repo.info.value or M.canFetch() then return false end
-    say "There is no remote: `git remote add` names one"
+    tell.why "There is no remote: `git remote add` names one"
     return true
 end
 
@@ -39,7 +35,7 @@ function M.fetch()
     if work.isTaken() or noRemote() then return end
     work.run {
         doing = "Fetching", talks = true, ask = function() return git:fetch(true) end,
-        done = function() snackbar "Fetched" end, failed = failed "Git couldn't fetch",
+        done = function() snackbar "Fetched" end, failed = tell.failure "Git couldn't fetch",
     }
 end
 
@@ -60,7 +56,7 @@ local function integrated(result)
         joining.showConflicts(result)
     else
         if not question.canAsk() then
-            return say(("%s and %s went apart: p asks how to join them"):format(repo.head(), upstream))
+            return tell.why(("%s and %s went apart: p asks how to join them"):format(repo.head(), upstream))
         end
         local function by(way) return function() integrate(way) end end
         question.ask {
@@ -79,7 +75,7 @@ function integrate(way)
     work.run {
         doing = way == "rebase" and "Rebasing" or "Merging", movesHead = true,
         ask = function() return git:integrate(way) end,
-        done = integrated, failed = failed(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
+        done = integrated, failed = tell.failure(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
     }
 end
 
@@ -88,9 +84,9 @@ function M.pull()
     local info = repo.info.value
     if not info then return end
     local unfinished = repo.unfinished()
-    if unfinished then return say(unfinished) end
-    if info.branch == "" then return say "HEAD is on no branch, so there is nothing to pull into" end
-    if info.upstream == "" then return say(info.branch .. " has no upstream to pull from: P publishes it") end
+    if unfinished then return tell.why(unfinished) end
+    if info.branch == "" then return tell.why "HEAD is on no branch, so there is nothing to pull into" end
+    if info.upstream == "" then return tell.why(info.branch .. " has no upstream to pull from: P publishes it") end
     work.run {
         doing = "Pulling", talks = true, movesHead = true,
         ask = async(function()
@@ -98,7 +94,7 @@ function M.pull()
             work.endTalk()
             return await(git:integrate("ask"))
         end),
-        done = integrated, failed = failed "Git couldn't pull",
+        done = integrated, failed = tell.failure "Git couldn't pull",
     }
 end
 
@@ -107,7 +103,7 @@ local function push(plan)
     local target = plan.remote .. "/" .. plan.target
     work.run {
         doing = "Pushing", talks = true, ask = function() return git:push(plan) end,
-        done = function() snackbar("Pushed to " .. target) end, failed = failed "Git couldn't push",
+        done = function() snackbar("Pushed to " .. target) end, failed = tell.failure "Git couldn't push",
     }
 end
 
@@ -140,7 +136,7 @@ function M.push()
         local count, target = format.count(plan.commits, "commit"), plan.remote .. "/" .. plan.target
         if not plan.publish then
             if plan.commits == 0 and plan.foreign > 0 then -- just behind: there is nothing to push
-                return say(("%s has everything already, and %s more"):format(target,
+                return tell.why(("%s has everything already, and %s more"):format(target,
                     format.count(plan.replaced, "commit")))
             end
             if plan.replaced > 0 then
@@ -149,7 +145,7 @@ function M.push()
                     answers = { { text = "Force push", run = function() push(plan) end } },
                 }
             end
-            if plan.commits == 0 then return say(target .. " has everything already") end
+            if plan.commits == 0 then return tell.why(target .. " has everything already") end
             return question.ask {
                 title = "Push", text = ("%s to %s"):format(count, target),
                 answers = { { text = "Push", run = function() push(plan) end } }, first = 1,

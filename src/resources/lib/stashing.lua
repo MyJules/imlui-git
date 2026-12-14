@@ -7,14 +7,13 @@ local format = require "lib.format"
 local problem = require "lib.problem"
 local question = require "lib.question"
 local repo = require "lib.repo"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 -- part: "everything", "staged" or "file", as in git:stash(); parts: those there are to choose from; file: the one that
 -- was selected when the box was opened, whatever the cursor is on by now.
 local M = state { message = "", untracked = false, problem = "", making = false, part = "everything", parts = {},
                   file = { path = "", untracked = false } }
-
-local function say(text) snackbar(text, { duration = 6000 }) end
 
 -- How many files are changed, and how many are only untracked. One that is in two groups is one file.
 local function counts()
@@ -95,7 +94,7 @@ function M.open()
     end
     if work.isTaken() then return end
     local obstacle = M.obstacle()
-    if obstacle then return say(obstacle) end
+    if obstacle then return tell.why(obstacle) end
     M.problem, M.part = "", "everything"
     findParts()
     M.untracked = counts() == 0 -- with nothing else there, they are what is meant
@@ -159,7 +158,7 @@ local function bring(keep)
                     :format(#result.conflicts == 1 and "the file" or "these files", #result.conflicts == 1 and "it" or "each",
                         table.concat(result.conflicts, "\n  ")))
         end,
-        failed = function(text) problem.show("Git couldn't bring the stash back", text) end,
+        failed = tell.failure("Git couldn't bring the stash back"),
     }
 end
 
@@ -180,7 +179,7 @@ function M.drop()
             work.run {
                 doing = "Deleting the stash", ask = function() return git:dropStash(stash.id) end,
                 done = function() snackbar("Deleted: " .. cells.clean(stash.subject)) end,
-                failed = function(text) problem.show("Git couldn't delete the stash", text) end,
+                failed = tell.failure("Git couldn't delete the stash"),
             }
         end } },
     }

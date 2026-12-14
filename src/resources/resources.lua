@@ -34,6 +34,7 @@ return {
         "lib/reverting.lua",
         "lib/staging.lua",
         "lib/stashing.lua",
+        "lib/tell.lua",
         "lib/watching.lua",
         "lib/work.lua",
         "lib/writing.lua",

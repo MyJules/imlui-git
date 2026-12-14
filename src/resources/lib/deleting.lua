@@ -3,15 +3,13 @@ local app = require "lib.app"
 local branches = require "lib.branches"
 local cells = require "lib.cells"
 local format = require "lib.format"
-local problem = require "lib.problem"
 local question = require "lib.question"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
 
 local SHORT = 8 -- characters of a commit's id
-
-local function say(text) snackbar(text, { duration = 6000 }) end
 
 local function selected()
     local row = branches.cursor.item()
@@ -37,9 +35,9 @@ local function delete(ref, name)
         done = function()
             if app.state.ref == ref.name then app.state.ref = "" end -- what Commits would show
             -- With the commit a deleted branch can be made again.
-            snackbar(("Deleted %s. It was at %s"):format(name, ref.id:sub(1, SHORT)), { duration = 12000 })
+            tell.long(("Deleted %s. It was at %s"):format(name, ref.id:sub(1, SHORT)))
         end,
-        failed = function(text) problem.show("Git couldn't delete " .. name, text) end,
+        failed = tell.failure("Git couldn't delete " .. name),
     }
 end
 
@@ -47,8 +45,8 @@ end
 function M.start()
     local ref = selected()
     if not ref or work.isTaken() then return end
-    if ref.kind == "tag" then return say "Only branches can be deleted here, not tags" end
-    if ref.current then return say "You are on this branch: switch to another one first" end
+    if ref.kind == "tag" then return tell.why "Only branches can be deleted here, not tags" end
+    if ref.current then return tell.why "You are on this branch: switch to another one first" end
     local name, remote = cells.clean(ref.name), ref.kind == "remote"
     question.after(git:onlyIn(ref.kind, ref.name), selectedName, function(lost)
         local where = remote and "It is deleted on the remote, for everybody who uses it. Your own branches stay."

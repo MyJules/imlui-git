@@ -5,8 +5,8 @@ local cursor = require "lib.cursor"
 local grouped = require "lib.grouped"
 local loader = require "lib.loader"
 local place = require "lib.place"
-local problem = require "lib.problem"
 local repo = require "lib.repo"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
@@ -49,7 +49,7 @@ function M.switch()
     work.run {
         doing = "Switching", movesHead = true, ask = function() return git:switchTo(ref.kind, ref.name) end,
         done = function(name) snackbar("On " .. name) end,
-        failed = function(text) problem.show("Git couldn't switch to " .. ref.name, text) end,
+        failed = tell.failure("Git couldn't switch to " .. ref.name),
     }
 end
 

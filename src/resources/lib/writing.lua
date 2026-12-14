@@ -5,6 +5,7 @@ local changes = require "lib.changes"
 local format = require "lib.format"
 local repo = require "lib.repo"
 local staging = require "lib.staging"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = state { summary = "", description = "", amending = false, committing = false, problem = "",
@@ -86,12 +87,10 @@ function M.warning()
     return table.concat(out, " ")
 end
 
-local function say(text) snackbar(text, { duration = 6000 }) end
-
 -- Whether something is at work that has to end first, which is said then. For a commit of the same kind its box shows.
 local function isTaken(amending)
     if not M.committing then return repo.isTaken() end
-    if M.amending == amending then app.state.box = "commit" else say(work.doing() .. ": wait for it") end
+    if M.amending == amending then app.state.box = "commit" else tell.why(work.doing() .. ": wait for it") end
     return true
 end
 
@@ -106,7 +105,7 @@ end
 function M.open()
     if isTaken(false) then return end
     local obstacle = not staging.isBusy() and M.obstacle()
-    if obstacle then return say(obstacle) end
+    if obstacle then return tell.why(obstacle) end
     turnTo(false)
     if isUntouched() then
         fill ""
@@ -121,7 +120,7 @@ end
 function M.amend()
     if isTaken(true) then return end
     local obstacle = M.amendObstacle()
-    if obstacle then return say(obstacle) end
+    if obstacle then return tell.why(obstacle) end
     turnTo(true)
     M.reading = true -- what is typed until it is there is no command
     show()
@@ -140,7 +139,7 @@ function M.amend()
     end, function(text)
         M.reading = false
         if M.amending and app.state.box == "commit" then app.state.box = "" end
-        say(tostring(text))
+        tell.why(tostring(text))
     end)
 end
 
