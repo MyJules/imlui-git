@@ -492,6 +492,7 @@ void testSigningIn() {
         same(errorOf([&] { source.fetch(true, quiet, stop.get_token()); }), "Stopped", "one that never answers");
     }
     check(std::chrono::steady_clock::now() - start < 10s, "isn't waited for");
+    same(source.finish([] {}), "", "nor told when the app is quit later");
 
     r.here.git({"config", "--unset", "core.sshCommand"});
     r.here.git({"config", "remote.origin.url", "http://someone:s3cret@127.0.0.1:1/x.git?token=s3cret"});

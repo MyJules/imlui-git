@@ -5,6 +5,7 @@ export module git.git_program;
 
 import std;
 
+import git.change_lock;
 import git.git_reader;
 import git.in_the_way;
 import git.parse;
@@ -55,15 +56,10 @@ public:
     void deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
                       std::stop_token stop) override;
 
-    /// Waits for the change that is being made, after the app has ended. `waits` is called if there is one. Returns
-    /// what nobody could be told anymore: why it failed.
-    std::string finish(const std::function<void()>& waits);
+    /// ChangeLock::finish().
+    std::string finish(const std::function<void()>& waits) { return m_changes.finish(waits); }
 
 private:
-    /// Does `change` once no other is being made. It is finished although `stop` is requested; the error it gives
-    /// then is for finish().
-    template <class Change>
-    auto changing(const std::stop_token& stop, Change change);
     /// Runs git to its end, whatever happens to the app.
     /// `apart`: wrap::runToEnd()'s, for an output that is read by this program.
     /// `extra`: variables it gets too.
@@ -162,8 +158,7 @@ private:
     Pulled rebase(Pulled pulled, const std::string& other, bool keepMerges, std::string_view command);
 
     const wrap::Environment m_environment;
-    std::mutex m_changing;
-    std::string m_lost; ///< guarded by m_changing
+    ChangeLock m_changes;
 };
 
 } // namespace git
@@ -335,26 +330,6 @@ bool isOff(std::string_view setting) {
 GitProgram::GitProgram(fs::path folder, wrap::Environment environment)
     : GitReader{std::move(folder), environment}, m_environment{writeEnvironment(std::move(environment))} {}
 
-template <class Change>
-auto GitProgram::changing(const std::stop_token& stop, Change change) {
-    const std::scoped_lock lock{m_changing};
-    if (stop.stop_requested()) throw std::runtime_error{"Stopped"};
-    try {
-        return change();
-    } catch (const std::exception& error) {
-        if (stop.stop_requested()) m_lost = error.what();
-        throw;
-    }
-}
-
-std::string GitProgram::finish(const std::function<void()>& waits) {
-    std::unique_lock lock{m_changing, std::try_to_lock};
-    if (!lock) {
-        waits();
-        lock.lock();
-    }
-    return std::exchange(m_lost, {});
-}
 
 wrap::Output GitProgram::write(Arguments arguments, std::string_view input, bool apart,
                                const wrap::Environment& extra) {
@@ -393,7 +368,7 @@ std::vector<std::string> GitProgram::conflicts() {
 
 
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "staging", [&] {
         const std::vector<std::string> conflicted = conflicts();
         std::vector<std::string> names;
         for (const std::string& path : paths) {
@@ -407,7 +382,7 @@ void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token st
 }
 
 void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "unstaging", [&] {
         const std::vector<std::string> conflicted = conflicts();
         std::vector<std::string> names;
         for (const std::string& path : paths) {
@@ -420,7 +395,7 @@ void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token 
 }
 
 void GitProgram::stageAll(std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "staging", [&] {
         if (conflicts().empty()) return writeOrThrow({"add", "--all"});
         std::vector<std::string> names;
         for (const WorkFile& file : workFiles("normal", {})) {
@@ -433,7 +408,7 @@ void GitProgram::stageAll(std::stop_token stop) {
 }
 
 void GitProgram::unstageAll(std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "unstaging", [&] {
         std::vector<std::string> names;
         for (const WorkFile& file : workFiles("no", {})) {
             if (!file.staged || file.unstaged == Change::Conflicted) continue;
@@ -499,7 +474,7 @@ RevertPlan GitProgram::revertPlan(const std::vector<std::string>& paths, bool st
 }
 
 void GitProgram::revert(const RevertPlan& plan, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "reverting", [&] {
         std::vector<RevertFile> files = plan.files;
         std::erase_if(files, [](const RevertFile& file) { return file.way == RevertWay::Leave; });
         std::vector<std::string> names;
@@ -599,38 +574,34 @@ std::string GitProgram::amend(const std::string& id, const std::string& message,
 
 std::string GitProgram::writeCommit(const std::string& message, const std::optional<std::string>& amended,
                                     const std::stop_token& stop) {
-    return changing(stop, [&] {
-        try {
-            if (amended && commitToAmend({}) != *amended)
-                throw std::runtime_error{"The last commit is another one by now: look at it again"};
-            if (const auto files = conflicts(); !files.empty())
-                throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
-            // The message is UTF-8, whatever the user's config says of those typed elsewhere.
-            Arguments arguments{"-c",       "i18n.commitEncoding=UTF-8", "commit", "--quiet",
-                                "--file=-", "--cleanup=whitespace"};
-            if (amended) {
-                arguments.emplace_back("--amend");
-                // git wouldn't change just the message of a commit that is empty already.
-                if (run({"diff", "--cached", "--quiet", "--ignore-submodules=none"}, {}).exitCode == 0)
-                    arguments.emplace_back("--allow-empty");
-            }
-            writeOrThrow(std::move(arguments), message);
-            return firstLine(text({"rev-parse", "--short", "HEAD"}, {}));
-        } catch (const std::exception& error) {
-            if (!stop.stop_requested()) throw;
-            throw std::runtime_error{std::format("{}\n\nThe message was:\n\n{}", error.what(), message)};
+    const auto commit = [&] {
+        if (amended && commitToAmend({}) != *amended)
+            throw std::runtime_error{"The last commit is another one by now: look at it again"};
+        if (const auto files = conflicts(); !files.empty())
+            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
+        // The message is UTF-8, whatever the user's config says of those typed elsewhere.
+        Arguments arguments{"-c",       "i18n.commitEncoding=UTF-8", "commit", "--quiet",
+                            "--file=-", "--cleanup=whitespace"};
+        if (amended) {
+            arguments.emplace_back("--amend");
+            // git wouldn't change just the message of a commit that is empty already.
+            if (run({"diff", "--cached", "--quiet", "--ignore-submodules=none"}, {}).exitCode == 0)
+                arguments.emplace_back("--allow-empty");
         }
-    });
+        writeOrThrow(std::move(arguments), message);
+        return firstLine(text({"rev-parse", "--short", "HEAD"}, {}));
+    };
+    return m_changes.run(stop, "the commit", commit, message);
 }
 
 void GitProgram::stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
                             std::stop_token stop) {
-    changing(stop, [&] { pick(path, stamp, lines, false); });
+    m_changes.run(stop, "staging", [&] { pick(path, stamp, lines, false); });
 }
 
 void GitProgram::unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
                               std::stop_token stop) {
-    changing(stop, [&] { pick(path, stamp, lines, true); });
+    m_changes.run(stop, "unstaging", [&] { pick(path, stamp, lines, true); });
 }
 
 void GitProgram::pick(const std::string& path, const std::string& stamp, const std::vector<int>& lines, bool staged) {
@@ -735,7 +706,7 @@ std::string GitProgram::newestStash() {
 }
 
 void GitProgram::stash(const StashRequest& request, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "the stash", [&] {
         // Nor is it the time for a stash when it isn't for an amend: git would forget the merge.
         const std::string head = commitToAmend({});
         if (const auto files = conflicts(); !files.empty())
@@ -1012,11 +983,11 @@ std::string GitProgram::stashName(const std::string& id) {
 void GitProgram::drop(const std::string& id) { writeOrThrow({"stash", "drop", "--quiet", stashName(id)}); }
 
 void GitProgram::dropStash(const std::string& id, std::stop_token stop) {
-    changing(stop, [&] { drop(id); });
+    m_changes.run(stop, "deleting a stash", [&] { drop(id); });
 }
 
 Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token stop) {
-    return changing(stop, [&] {
+    return m_changes.run(stop, "bringing a stash back", [&] {
         stashName(id); // it is there
         if (const auto files = conflicts(); !files.empty())
             throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
@@ -1190,7 +1161,7 @@ std::string GitProgram::fieldsOf(const std::string& branch, std::string_view for
 }
 
 void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.runStoppable(stop, [&] {
         Arguments arguments{"fetch", "--progress"};
         if (all) {
             arguments.emplace_back("--all");
@@ -1209,7 +1180,7 @@ void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop)
 }
 
 Pulled GitProgram::integrate(PullWay way, std::stop_token stop) {
-    return changing(stop, [&] {
+    return m_changes.run(stop, "the pull", [&] {
         const std::string name = branchToChange();
         const std::string upstream = "@{upstream}";
         if (!exists(upstream)) throw std::runtime_error{name + " has no upstream, or it is gone"};
@@ -1256,7 +1227,7 @@ Distance GitProgram::distance(RefKind kind, const std::string& name, std::stop_t
 }
 
 Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, std::stop_token stop) {
-    return changing(stop, [&] {
+    return m_changes.run(stop, "the merge", [&] {
         branchToChange();
         const std::string other = fullName(kind, name);
         const Distance apart = distance(kind, name, {});
@@ -1271,7 +1242,7 @@ Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, std::stop_toke
 }
 
 Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) {
-    return changing(stop, [&] {
+    return m_changes.run(stop, "the rebase", [&] {
         branchToChange();
         const std::string other = fullName(kind, name);
         const Distance apart = distance(kind, name, {});
@@ -1409,7 +1380,7 @@ Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerg
 }
 
 Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
-    return changing(stop, [&] {
+    return m_changes.run(stop, "the rebase", [&] {
         if (!rebasing()) throw std::runtime_error{"There is no rebase to go on with"};
         if (const auto files = conflicts(); !skip && !files.empty())
             throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
@@ -1431,7 +1402,7 @@ Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
 }
 
 void GitProgram::abortRebase(std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "aborting the rebase", [&] {
         if (!rebasing()) throw std::runtime_error{"There is no rebase to abort"};
         const fs::path own = repository({}).own;
         std::string head; // where the branch was
@@ -1445,7 +1416,7 @@ void GitProgram::abortRebase(std::stop_token stop) {
 }
 
 void GitProgram::abortMerge(std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "aborting the merge", [&] {
         if (!merging({})) throw std::runtime_error{"There is no merge to abort"};
         keepOthersFiles({.paths = takenOut(), .renames = {}});
         writeOrThrow({"merge", "--abort"});
@@ -1493,7 +1464,7 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
 }
 
 void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.runStoppable(stop, [&] {
         const std::string local = std::format("{}{}", heads, plan.branch);
         if (commitAt(local, stop) != plan.id)
             throw std::runtime_error{plan.branch +
@@ -1543,7 +1514,7 @@ std::pair<std::string, std::string> GitProgram::splitRemote(const std::string& n
 }
 
 std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::stop_token stop) {
-    return changing(stop, [&] {
+    return m_changes.run(stop, "switching the branch", [&] {
         const std::string full = fullName(kind, name);
         std::string local = full.substr(prefixOf(kind).size());
         Arguments arguments{"switch", "--no-guess", "--no-overwrite-ignore"};
@@ -1559,7 +1530,7 @@ std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::sto
 }
 
 void GitProgram::createBranch(const std::string& name, const std::string& from, std::stop_token stop) {
-    changing(stop, [&] {
+    m_changes.run(stop, "making a branch", [&] {
         // It takes `@{-1}` and the like too, and answers with another name.
         const wrap::Output checked = run({"check-ref-format", "--branch", name}, {});
         if (checked.exitCode != 0 || firstLine(checked.out) != name)
@@ -1588,15 +1559,20 @@ int GitProgram::onlyIn(RefKind kind, const std::string& name, std::stop_token st
 
 void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
                               std::stop_token stop) {
-    changing(stop, [&] {
-        if (kind == RefKind::Tag) throw std::runtime_error{"A tag is no branch"};
+    if (kind == RefKind::Tag) throw std::runtime_error{"A tag is no branch"};
+    /// Its name without "refs/heads/" or the like.
+    const auto checked = [&] {
         const std::string full = fullName(kind, name);
         if (firstLine(text({"rev-parse", "--verify", full}, {})) != id)
             throw std::runtime_error{name + " has other commits by now. Look at it again."};
-        const std::string called = full.substr(prefixOf(kind).size());
-        if (kind == RefKind::Branch) return writeOrThrow({"branch", "-D", "--end-of-options", called});
-
-        const auto [remote, there] = splitRemote(called);
+        return full.substr(prefixOf(kind).size());
+    };
+    if (kind == RefKind::Branch)
+        return m_changes.run(stop, "deleting a branch", [&] {
+            writeOrThrow({"branch", "-D", "--end-of-options", checked()});
+        });
+    m_changes.runStoppable(stop, [&] {
+        const auto [remote, there] = splitRemote(checked());
         const std::string target = std::format("{}{}", heads, there);
         // The remote deletes it only if nobody has pushed to it since it was fetched.
         const wrap::Output output = talk({"push", "--progress", "--no-follow-tags", "--recurse-submodules=no",

@@ -28,6 +28,6 @@ int main(int argc, char** argv) {
 
     // The terminal is the shell's again.
     const std::string lost = source->finish([] { std::cerr << "Waiting for git to finish...\n"; });
-    if (!lost.empty()) std::cerr << lost << '\n';
+    if (!lost.empty()) std::println(std::cerr, "{}", lost); // on Windows `<<` would garble all but ASCII
     return exitCode;
 }

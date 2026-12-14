@@ -129,7 +129,9 @@ void testStage() {
     std::stop_source stop;
     stop.request_stop();
     same(errorOf([&] { source.stageAll(stop.get_token()); }), "Stopped", "not begun once it is to stop");
-    check(source.finish([] { check(false, "nothing is waited for"); }).empty(), "and nothing is lost");
+    same(source.finish([] { check(false, "nothing is waited for"); }), "Not done before the app was quit: staging",
+         "which is told");
+    same(source.finish([] {}), "", "once");
 }
 
 void testStageNames() {
@@ -354,6 +356,29 @@ void testFinishing() {
     bool waited = false;
     same(source.finish([&] { waited = true; }), "no\n\nThe message was:\n\nKept", "what failed, with the message");
     check(waited, "it was waited for");
+
+    // Two wait behind one that is being made: they aren't begun, nor wait for it any longer.
+    hook(repo, "pre-commit", "sleep 5");
+    stop = std::stop_source{};
+    const auto start = std::chrono::steady_clock::now();
+    const std::jthread made{[&] { source.makeCommit("Made", stop.get_token()); }};
+    std::this_thread::sleep_for(500ms);
+    {
+        const std::jthread stages{[&] {
+            same(errorOf([&] { source.stageAll(stop.get_token()); }), "Stopped", "what waits ends");
+        }};
+        const std::jthread commits{[&] {
+            same(errorOf([&] { source.makeCommit("Żółć", stop.get_token()); }), "Stopped", "a commit too");
+        }};
+        std::this_thread::sleep_for(500ms);
+        stop.request_stop();
+    }
+    check(std::chrono::steady_clock::now() - start < 4s, "at once");
+    const std::string left = source.finish([] {});
+    check(left.contains("Not done before the app was quit: staging") &&
+              left.contains("Not done before the app was quit: the commit\n\nThe message was:\n\nŻółć"),
+          "both are told: " + left);
+    same(repo.git({"log", "-1", "--format=%s"}), "Made", "and the one that was begun is made");
 }
 
 } // namespace
