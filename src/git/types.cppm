@@ -194,6 +194,13 @@ struct Pulled {
     bool operator==(const Pulled&) const = default;
 };
 
+/// What was checked out when the user was asked about a change of it: nothing is to be done with anything else.
+struct Checkout {
+    std::string branch; ///< Info::branch
+    std::string id;     ///< Info::head
+    bool operator==(const Checkout&) const = default;
+};
+
 /// How far the checked out branch and another one are apart.
 struct Distance {
     int ours = 0, theirs = 0; ///< commits only it has, and only the other one
@@ -290,6 +297,11 @@ export template <> struct imlui::LuaFields<git::Info> {
         imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes),
         imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
         imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps)};
+};
+export template <> struct imlui::LuaFields<git::Checkout> {
+    static constexpr std::string_view name = "GitCheckout";
+    static constexpr std::tuple fields{imlui::field("branch", &git::Checkout::branch),
+                                       imlui::field("id", &git::Checkout::id)};
 };
 export template <> struct imlui::LuaFields<git::Distance> {
     static constexpr std::string_view name = "GitDistance";

@@ -167,6 +167,19 @@ export {
         check(runGit(repo.folder.path, {"merge", "-q", "topic"}).exitCode != 0, "a conflict");
     }
 
+    /// The calls for what is checked out, or waits, now: as when the user was asked just before.
+    git::Pulled mergeIn(git::GitProgram& source, git::RefKind kind, const std::string& name) {
+        const git::Info info = source.info({});
+        return source.mergeIn(kind, name, {info.branch, info.head}, {});
+    }
+    git::Pulled rebaseOnto(git::GitProgram& source, git::RefKind kind, const std::string& name) {
+        const git::Info info = source.info({});
+        return source.rebaseOnto(kind, name, {info.branch, info.head}, {});
+    }
+    git::Pulled continueRebase(git::GitProgram& source, bool skip) {
+        return source.continueRebase(skip, source.info({}).step, {});
+    }
+
     /// What `call` throws, or "".
     std::string errorOf(const std::function<void()>& call) {
         try {

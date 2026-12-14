@@ -125,7 +125,7 @@ void testMergeKeeps() {
             Sides repo{c, isIgnored};
             auto source = repo.source();
             repo.expect(c.stopsMerge, isIgnored ? "ignored, a merge" : "untracked, a merge",
-                        [&] { (void)source.mergeIn(Branch, "topic", {}); });
+                        [&] { (void)mergeIn(source, Branch, "topic"); });
         }
 }
 
@@ -133,7 +133,7 @@ void testRebaseKeeps() {
     for (const Case& c : cases()) {
         Sides repo{c};
         auto source = repo.source();
-        repo.expect(c.stopsRebase, "a rebase", [&] { (void)source.rebaseOnto(Branch, "topic", {}); });
+        repo.expect(c.stopsRebase, "a rebase", [&] { (void)rebaseOnto(source, Branch, "topic"); });
     }
 }
 
@@ -191,7 +191,7 @@ void testContinueKeeps() {
         repo.write(".git/info/exclude", "*.log\n");
 
         const auto start = [&] {
-            check(source.rebaseOnto(Branch, "topic", {}).result == git::PullResult::RebaseConflicts, "it waits" + by);
+            check(rebaseOnto(source, Branch, "topic").result == git::PullResult::RebaseConflicts, "it waits" + by);
             repo.write("x.log", "mine\n");
         };
         const auto refuses = [&](const std::function<void()>& call, std::string_view file, std::string_view what) {
@@ -201,13 +201,13 @@ void testContinueKeeps() {
             check(source.info({}).rebasing, "it waits still");
         };
         start();
-        refuses([&] { (void)source.continueRebase(true, {}); }, "x.log", "leaving a commit out");
+        refuses([&] { (void)continueRebase(source, true); }, "x.log", "leaving a commit out");
         refuses([&] { source.abortRebase({}); }, "x.log", "aborting");
         repo.write("a", "both\n");
         source.stage({"a"}, {});
-        refuses([&] { (void)source.continueRebase(false, {}); }, "x.log", "going on");
+        refuses([&] { (void)continueRebase(source, false); }, "x.log", "going on");
         fs::remove(repo.folder.path / "x.log");
-        check(source.continueRebase(false, {}).result == git::PullResult::Rebased, "once it is gone" + by);
+        check(continueRebase(source, false).result == git::PullResult::Rebased, "once it is gone" + by);
         same(read(repo, "x.log"), "ours\n", "the commit's" + by);
 
         // One that was taken out of the index while the rebase waits.

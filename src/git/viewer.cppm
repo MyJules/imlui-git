@@ -49,9 +49,9 @@ public:
     imlui::Future<Pulled> integrate(PullWay way);
     imlui::Future<void> abortMerge();
     imlui::Future<Distance> distance(RefKind kind, std::string name);
-    imlui::Future<Pulled> mergeIn(RefKind kind, std::string name);
-    imlui::Future<Pulled> rebaseOnto(RefKind kind, std::string name);
-    imlui::Future<Pulled> continueRebase(bool skip);
+    imlui::Future<Pulled> mergeIn(RefKind kind, std::string name, Checkout into);
+    imlui::Future<Pulled> rebaseOnto(RefKind kind, std::string name, Checkout rebased);
+    imlui::Future<Pulled> continueRebase(bool skip, int step);
     imlui::Future<void> abortRebase();
     imlui::Future<PushPlan> pushPlan();
     imlui::Future<void> push(PushPlan plan);
@@ -140,12 +140,15 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("Ends a merge that isn't committed yet: all is as before it.")
         .method("distance", &Viewer::distance, {"kind", "name"})
         .doc("How many commits only the checked out branch has, and how many only another branch or a tag.")
-        .method("mergeIn", &Viewer::mergeIn, {"kind", "name"})
-        .doc("Merges a branch into the checked out one.")
-        .method("rebaseOnto", &Viewer::rebaseOnto, {"kind", "name"})
-        .doc("Makes the checked out branch's commits again on top of another branch.")
-        .method("continueRebase", &Viewer::continueRebase, {"skip"})
-        .doc("Goes on with a rebase once its conflicts are resolved, or with `skip` without the commit it is at.")
+        .method("mergeIn", &Viewer::mergeIn, {"kind", "name", "into"})
+        .doc("Merges a branch into the checked out one: `git:mergeIn(\"branch\", \"topic\", { branch = \"main\", id = id "
+             "})`. Fails when another branch or commit than `into` is checked out by now.")
+        .method("rebaseOnto", &Viewer::rebaseOnto, {"kind", "name", "rebased"})
+        .doc("Makes the checked out branch's commits again on top of another branch. Fails when another branch or "
+             "commit than `rebased` is checked out by now.")
+        .method("continueRebase", &Viewer::continueRebase, {"skip", "step"})
+        .doc("Goes on with a rebase once its conflicts are resolved, or with `skip` without the commit it is at. Fails "
+             "when it is at another `step` by now than the one `info` told.")
         .method("abortRebase", &Viewer::abortRebase)
         .doc("Ends a rebase: all is as before it.")
         .method("pushPlan", &Viewer::pushPlan)
@@ -283,18 +286,18 @@ imlui::Future<Distance> Viewer::distance(RefKind kind, std::string name) {
         return source->distance(kind, name, stop);
     });
 }
-imlui::Future<Pulled> Viewer::mergeIn(RefKind kind, std::string name) {
-    return runAsync([source = m_source, kind, name = std::move(name)](std::stop_token stop) {
-        return source->mergeIn(kind, name, stop);
+imlui::Future<Pulled> Viewer::mergeIn(RefKind kind, std::string name, Checkout into) {
+    return runAsync([source = m_source, kind, name = std::move(name), into = std::move(into)](std::stop_token stop) {
+        return source->mergeIn(kind, name, into, stop);
     });
 }
-imlui::Future<Pulled> Viewer::rebaseOnto(RefKind kind, std::string name) {
-    return runAsync([source = m_source, kind, name = std::move(name)](std::stop_token stop) {
-        return source->rebaseOnto(kind, name, stop);
-    });
+imlui::Future<Pulled> Viewer::rebaseOnto(RefKind kind, std::string name, Checkout rebased) {
+    return runAsync([source = m_source, kind, name = std::move(name), rebased = std::move(rebased)](
+                        std::stop_token stop) { return source->rebaseOnto(kind, name, rebased, stop); });
 }
-imlui::Future<Pulled> Viewer::continueRebase(bool skip) {
-    return runAsync([source = m_source, skip](std::stop_token stop) { return source->continueRebase(skip, stop); });
+imlui::Future<Pulled> Viewer::continueRebase(bool skip, int step) {
+    return runAsync(
+        [source = m_source, skip, step](std::stop_token stop) { return source->continueRebase(skip, step, stop); });
 }
 imlui::Future<void> Viewer::abortRebase() {
     return runAsync([source = m_source](std::stop_token stop) { source->abortRebase(stop); });

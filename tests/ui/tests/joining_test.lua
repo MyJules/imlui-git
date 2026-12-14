@@ -98,6 +98,17 @@ test("a merge's conflicts are shown in Changes", function(t)
     steps.says(t, "Finish the merge first")
 end)
 
+test("git is told what was checked out when the question was asked", function(t)
+    for _, key in ipairs { "M", "B" } do
+        open(t)
+        steps.press(t, key)
+        fake:addCommits(1) -- elsewhere, while it is open
+        steps.press(t, "Enter")
+        steps.says(t, "asked about main at ")
+        steps.press(t, "Escape")
+    end
+end)
+
 test("a rebase stops at conflicts, and c goes on once they are resolved", function(t)
     rebaseWithConflicts(t)
     steps.says(t, "Changes, in a rebase: commit 1 of 2")

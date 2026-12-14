@@ -46,9 +46,11 @@ public:
     git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
     git::Distance distance(git::RefKind kind, const std::string& name, std::stop_token stop) override;
-    git::Pulled mergeIn(git::RefKind kind, const std::string& name, std::stop_token stop) override;
-    git::Pulled rebaseOnto(git::RefKind kind, const std::string& name, std::stop_token stop) override;
-    git::Pulled continueRebase(bool skip, std::stop_token stop) override;
+    git::Pulled mergeIn(git::RefKind kind, const std::string& name, const git::Checkout& into,
+                        std::stop_token stop) override;
+    git::Pulled rebaseOnto(git::RefKind kind, const std::string& name, const git::Checkout& rebased,
+                           std::stop_token stop) override;
+    git::Pulled continueRebase(bool skip, int step, std::stop_token stop) override;
     void abortRebase(std::stop_token stop) override;
     git::PushPlan pushPlan(std::stop_token stop) override;
     void push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) override;
@@ -109,6 +111,9 @@ private:
     std::set<std::string> m_marked; ///< those with conflict markers
     std::set<std::string> m_apart;  ///< submodules and other repositories
     bool m_merging = false;
+    /// As git::GitProgram refuses when something else is checked out than the user was asked about.
+    void requireCheckout(const git::Checkout& asked) const;
+
     int m_step = 0; ///< of a rebase that waits, of two
     git::Distance m_distance{.ours = 2, .theirs = 3, .pushed = 0};
     /// What `pulled` with conflicts leaves.
@@ -798,8 +803,15 @@ git::Distance Repository::distance(git::RefKind, const std::string& name, std::s
     return m_distance;
 }
 
-git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, std::stop_token stop) {
+void Repository::requireCheckout(const git::Checkout& asked) const {
+    if (asked != git::Checkout{m_branch.empty() ? "main" : m_branch, idOf(head())})
+        throw std::runtime_error{"asked about " + asked.branch + " at " + asked.id};
+}
+
+git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, const git::Checkout& into,
+                                std::stop_token stop) {
     answer("mergeIn " + name, stop);
+    requireCheckout(into);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
     pulled.result = pulled.files.empty() ? git::PullResult::Merged : git::PullResult::Conflicts;
@@ -807,8 +819,10 @@ git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, std::stop
     return pulled;
 }
 
-git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, std::stop_token stop) {
+git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, const git::Checkout& rebased,
+                                   std::stop_token stop) {
     answer("rebaseOnto " + name, stop);
+    requireCheckout(rebased);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
     pulled.result = pulled.files.empty() ? git::PullResult::Rebased : git::PullResult::RebaseConflicts;
@@ -816,9 +830,10 @@ git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, std::s
     return pulled;
 }
 
-git::Pulled Repository::continueRebase(bool skip, std::stop_token stop) {
+git::Pulled Repository::continueRebase(bool skip, int step, std::stop_token stop) {
     answer(skip ? "continueRebase skip" : "continueRebase", stop);
     const std::scoped_lock lock{m_mutex};
+    if (step != m_step) throw std::runtime_error{std::format("asked about step {}, not {}", step, m_step)};
     git::Pulled pulled = m_pull;
     if (m_step == 1) { // the second one has conflicts too
         pulled.result = git::PullResult::RebaseConflicts;

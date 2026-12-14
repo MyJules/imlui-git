@@ -47,6 +47,12 @@ protected:
     /// Whether git waits for a merge's commit.
     bool merging(const std::stop_token& stop);
     bool rebasing(const std::stop_token& stop = {});
+    struct RebaseState {
+        std::string branch; ///< the ref's whole name
+        int step = 0, steps = 0;
+    };
+    /// Of the rebase that waits.
+    RebaseState rebaseState(const std::stop_token& stop);
     /// Whether `revision` names a commit.
     bool exists(const std::string& revision, const std::stop_token& stop = {});
     /// The commit an amend would replace; throws when one isn't to be made now.
@@ -335,17 +341,11 @@ Info GitReader::info(std::stop_token stop) {
     info.merging = merging(stop);
     info.rebasing = rebasing(stop);
     if (info.rebasing) {
-        const fs::path own = repository(stop).own;
-        std::string name = wordIn(own / "rebase-merge" / "head-name");
-        info.step = numberIn(own / "rebase-merge" / "msgnum");
-        info.steps = numberIn(own / "rebase-merge" / "end");
-        if (name.empty()) { // by the older way, --apply
-            name = wordIn(own / "rebase-apply" / "head-name");
-            info.step = numberIn(own / "rebase-apply" / "next");
-            info.steps = numberIn(own / "rebase-apply" / "last");
-        }
-        if (constexpr std::string_view heads = "refs/heads/"; name.starts_with(heads))
-            info.rebased = cleanText(name.substr(heads.size()));
+        const RebaseState state = rebaseState(stop);
+        info.step = state.step;
+        info.steps = state.steps;
+        if (constexpr std::string_view heads = "refs/heads/"; state.branch.starts_with(heads))
+            info.rebased = cleanText(state.branch.substr(heads.size()));
     }
     info.remotes = remotes(stop);
     return info;
@@ -362,6 +362,13 @@ bool GitReader::rebasing(const std::stop_token& stop) {
     // `git am` uses the second one too.
     return fs::exists(own / "rebase-merge", ec) ||
            (fs::exists(own / "rebase-apply", ec) && !fs::exists(own / "rebase-apply" / "applying", ec));
+}
+
+GitReader::RebaseState GitReader::rebaseState(const std::stop_token& stop) {
+    const fs::path own = repository(stop).own, folder = own / "rebase-merge", older = own / "rebase-apply";
+    if (std::string branch = wordIn(folder / "head-name"); !branch.empty())
+        return {std::move(branch), numberIn(folder / "msgnum"), numberIn(folder / "end")};
+    return {wordIn(older / "head-name"), numberIn(older / "next"), numberIn(older / "last")}; // with --apply
 }
 
 bool GitReader::exists(const std::string& revision, const std::stop_token& stop) {

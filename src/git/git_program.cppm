@@ -44,9 +44,9 @@ public:
     Pulled integrate(PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
     Distance distance(RefKind kind, const std::string& name, std::stop_token stop) override;
-    Pulled mergeIn(RefKind kind, const std::string& name, std::stop_token stop) override;
-    Pulled rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) override;
-    Pulled continueRebase(bool skip, std::stop_token stop) override;
+    Pulled mergeIn(RefKind kind, const std::string& name, const Checkout& into, std::stop_token stop) override;
+    Pulled rebaseOnto(RefKind kind, const std::string& name, const Checkout& rebased, std::stop_token stop) override;
+    Pulled continueRebase(bool skip, int step, std::stop_token stop) override;
     void abortRebase(std::stop_token stop) override;
     PushPlan pushPlan(std::stop_token stop) override;
     void push(const PushPlan& plan, const Progress& progress, std::stop_token stop) override;
@@ -151,6 +151,8 @@ private:
     std::pair<std::string, std::string> splitRemote(const std::string& name);
     /// Throws when another commit can't be brought into the checked out branch now. Returns that one's name.
     std::string branchToChange();
+    /// The same when it isn't the branch the user was asked about, at the same commit.
+    void requireCheckout(const Checkout& asked);
     /// Whether a branch without commits of its own may just move forward, by the user's config.
     bool movesForward(std::string forward = {});
     /// `command`: for messages, what one types for it.
@@ -1213,6 +1215,13 @@ std::string GitProgram::branchToChange() {
     return branch();
 }
 
+void GitProgram::requireCheckout(const Checkout& asked) {
+    if (cleanText(branchToChange()) != asked.branch)
+        throw std::runtime_error{"Another branch is checked out by now, so nothing was done. Look at it again."};
+    if (commitAt("HEAD") != asked.id)
+        throw std::runtime_error{asked.branch + " has other commits by now, so nothing was done. Look at it again."};
+}
+
 bool GitProgram::movesForward(std::string forward) {
     if (forward.empty()) forward = setting("merge.ff");
     return !isOff(forward);
@@ -1226,9 +1235,9 @@ Distance GitProgram::distance(RefKind kind, const std::string& name, std::stop_t
             .pushed = count({other + "..HEAD"}, stop) - count({"HEAD", "--not", other, "--remotes"}, stop)};
 }
 
-Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, std::stop_token stop) {
+Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, const Checkout& into, std::stop_token stop) {
     return m_changes.run(stop, "the merge", [&] {
-        branchToChange();
+        requireCheckout(into);
         const std::string other = fullName(kind, name);
         const Distance apart = distance(kind, name, {});
         Pulled pulled;
@@ -1241,9 +1250,9 @@ Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, std::stop_toke
     });
 }
 
-Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) {
+Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, const Checkout& rebased, std::stop_token stop) {
     return m_changes.run(stop, "the rebase", [&] {
-        branchToChange();
+        requireCheckout(rebased);
         const std::string other = fullName(kind, name);
         const Distance apart = distance(kind, name, {});
         Pulled pulled;
@@ -1379,9 +1388,11 @@ Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerg
     throw std::runtime_error{reason + "\n\nThe rebase was undone: all is as before."};
 }
 
-Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
+Pulled GitProgram::continueRebase(bool skip, int step, std::stop_token stop) {
     return m_changes.run(stop, "the rebase", [&] {
         if (!rebasing()) throw std::runtime_error{"There is no rebase to go on with"};
+        if (rebaseState({}).step != step)
+            throw std::runtime_error{"The rebase is at another commit by now, so nothing was done. Look at it again."};
         if (const auto files = conflicts(); !skip && !files.empty())
             throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
         Arrivals left = arrivalsLeft();
