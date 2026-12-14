@@ -5,7 +5,6 @@ import std;
 
 import git.disk;
 import git.file_diffs;
-import git.messages;
 import git.parse;
 import git.path_text;
 import git.pick_lines;
