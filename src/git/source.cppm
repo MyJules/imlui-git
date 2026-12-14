@@ -64,11 +64,12 @@ public:
     /// The message git has ready, as for a merge; "" without one.
     [[nodiscard]] virtual std::string preparedMessage(std::stop_token stop) = 0;
 
-    /// Puts all that isn't committed aside, as a new stash: the files are as in the last commit then. `untracked`: the
-    /// untracked files too.
-    virtual void stash(const std::string& message, bool untracked, std::stop_token stop) = 0;
-    /// Brings what the stash `id` has back into the files, and what was staged of it when nothing is now. The stash goes
-    /// then, unless it is to be kept or there are conflicts.
+    /// Puts what isn't committed aside, all of it or a part, as a new stash: that is as in the last commit then, and
+    /// all else as it was. Throws before anything is changed when the part can't be taken apart from the rest.
+    virtual void stash(const StashRequest& request, std::stop_token stop) = 0;
+    /// Brings what the stash `id` has back into the files, beside changes in other lines of them, and stages what was
+    /// staged of it, but not where something else is now. The stash goes then, unless it is to be kept or there are
+    /// conflicts.
     virtual Unstashed unstash(const std::string& id, bool keep, std::stop_token stop) = 0;
     virtual void dropStash(const std::string& id, std::stop_token stop) = 0;
 

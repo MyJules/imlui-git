@@ -9,7 +9,10 @@ local question = require "lib.question"
 local repo = require "lib.repo"
 local work = require "lib.work"
 
-local M = state { message = "", untracked = false, problem = "", making = false }
+-- part: "everything", "staged" or "file", as in git:stash(); parts: those there are to choose from; file: the one that
+-- was selected when the box was opened, whatever the cursor is on by now.
+local M = state { message = "", untracked = false, problem = "", making = false, part = "everything", parts = {},
+                  file = { path = "", untracked = false } }
 
 local function say(text) snackbar(text, { duration = 6000 }) end
 
@@ -34,8 +37,49 @@ end
 
 function M.hasUntracked() return changes.count("Untracked") > 0 end
 
+-- What can be put aside without the rest. With nothing to choose there are no parts.
+local function findParts()
+    local selected, isStaged, isOther, others = changes.cursor.item(), false, false, false
+    for _, row in ipairs(changes.rows()) do
+        if row.path then
+            if row.staged then isStaged = true else isOther = true end
+            others = others or selected ~= nil and row.path ~= selected.path
+        end
+    end
+    local parts = { "everything" }
+    if isStaged and isOther then parts[#parts + 1] = "staged" end
+    if selected and selected.path and others then
+        parts[#parts + 1] = "file"
+        M.file = { path = selected.path, untracked = selected.change == "untracked" }
+    end
+    M.parts = #parts > 1 and parts or {}
+end
+
+--- Takes `part`. The keys go on to what is left to do, so that Enter stashes.
+function M.choose(part)
+    M.part, M.problem = part, ""
+    local next = M.message == "" and stashMessage or stashButton
+    next:focus()
+end
+
+--- A part as it is called in the box, in at most `columns`.
+function M.nameOf(part, columns)
+    if part == "everything" then return "Everything" end
+    if part == "staged" then return "Only what is staged" end
+    return "Only " .. cells.lastPart(cells.clean(M.file.path), columns - #"Only ")
+end
+
+--- Whether the untracked files are a question: the parts have their own answer to it.
+function M.asksForUntracked() return M.part == "everything" and M.hasUntracked() end
+
 --- What will be put aside: "3 changed files. 1 untracked file stays."
 function M.what()
+    if M.part == "staged" then
+        return format.count(changes.count("Staged"), "staged file") .. ". What isn't staged stays."
+    elseif M.part == "file" then
+        if M.file.path:sub(-1) == "/" then return "The untracked files in this folder. All else stays." end
+        return M.file.untracked and "1 untracked file. All else stays." or "1 file, all its changes. All else stays."
+    end
     local changed, untracked = counts()
     local files, new = format.count(changed, "changed file"), format.count(untracked, "untracked file")
     if untracked == 0 then return files .. "." end
@@ -52,7 +96,8 @@ function M.open()
     if work.isTaken() then return end
     local obstacle = M.obstacle()
     if obstacle then return say(obstacle) end
-    M.problem = ""
+    M.problem, M.part = "", "everything"
+    findParts()
     if counts() == 0 then M.untracked = true end
     app.state.box = "stash"
     stashMessage:focus()
@@ -60,7 +105,7 @@ end
 
 function M.make()
     if M.making or work.isTaken() then return end
-    if not M.untracked and counts() == 0 then
+    if M.part == "everything" and not M.untracked and counts() == 0 then
         M.problem = "Only untracked files are there: tick them."
         return
     end
@@ -72,7 +117,11 @@ function M.make()
         stashMessage:focus()
     end
     work.run {
-        doing = "Stashing", ask = function() return git:stash(message, M.untracked) end,
+        doing = "Stashing",
+        ask = function()
+            return git:stash { part = M.part, path = M.part == "file" and M.file.path or "", message = message,
+                               untracked = M.part == "everything" and M.untracked }
+        end,
         done = function()
             M.making, M.message = false, ""
             if app.state.box == "stash" then app.state.box = "" end

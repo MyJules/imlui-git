@@ -39,7 +39,7 @@ public:
                       std::stop_token stop) override;
     std::string amend(const std::string& id, const std::string& message, std::stop_token stop) override;
     std::string preparedMessage(std::stop_token stop) override;
-    void stash(const std::string& message, bool untracked, std::stop_token stop) override;
+    void stash(const git::StashRequest& request, std::stop_token stop) override;
     git::Unstashed unstash(const std::string& id, bool keep, std::stop_token stop) override;
     void dropStash(const std::string& id, std::stop_token stop) override;
     void fetch(bool all, const git::Progress& progress, std::stop_token stop) override;
@@ -710,12 +710,27 @@ Repository::Stash* Repository::findStash(const std::string& id) {
     return found == m_stashes.end() ? nullptr : &*found;
 }
 
-void Repository::stash(const std::string& message, bool untracked, std::stop_token stop) {
-    answer(std::format("stash {}'{}'", untracked ? "untracked " : "", message), stop);
+void Repository::stash(const git::StashRequest& request, std::stop_token stop) {
+    using enum git::StashPart;
+    const std::string& message = request.message;
+    answer(std::format("stash {}'{}'",
+                       request.part == Staged ? "staged "
+                       : request.part == File ? "file " + request.path + " "
+                       : request.untracked    ? "untracked "
+                                              : "",
+                       message),
+           stop);
     const std::scoped_lock lock{m_mutex};
     Stash stash{++m_stashed, message.empty() ? "WIP on main: 0f99051 Last" : "On main: " + message, {}};
-    std::erase_if(m_files, [&](const git::WorkFile& file) {
-        if (file.unstaged == git::Change::Untracked && !untracked) return false;
+    std::erase_if(m_files, [&](git::WorkFile& file) {
+        if (request.part == File && file.path != request.path) return false;
+        if (request.part == Staged) {
+            if (!file.staged) return false;
+            stash.files.push_back({file.path, file.oldPath, file.staged, {}});
+            file.staged.reset();
+            return !file.unstaged;
+        }
+        if (request.part == Everything && file.unstaged == git::Change::Untracked && !request.untracked) return false;
         stash.files.push_back(file);
         return true;
     });
@@ -731,7 +746,13 @@ git::Unstashed Repository::unstash(const std::string& id, bool keep, std::stop_t
         m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
         return {{"src/merge/both.cppm"}};
     }
-    m_files.append_range(stash->files);
+    for (const git::WorkFile& file : stash->files) {
+        const auto rest = std::ranges::find(m_files, file.path, &git::WorkFile::path);
+        if (rest == m_files.end())
+            m_files.push_back(file);
+        else
+            rest->staged = file.staged;
+    }
     if (!keep) m_stashes.erase(m_stashes.begin() + (stash - m_stashes.data()));
     return {};
 }

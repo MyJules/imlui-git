@@ -33,7 +33,7 @@ imlui_git ~/code/app  # the one around this folder
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one needs a force push then |
 | x | In Changes, during a merge or a rebase: abort it. It asks first |
 | c, X (Shift+x) | In Changes, during a rebase: continue it; go on without the commit it is at, which asks first |
-| z | In Changes: stash what isn't committed, with a message or without; untracked files too, if that is ticked |
+| z | In Changes: stash what isn't committed, with a message or without: everything, and untracked files too if that is ticked; only what is staged; or only the selected file |
 | Z (Shift+z) | The stashes, in the place of the commits: Enter shows the files of one and their diffs, Esc goes back |
 | Space, a, d | In the stashes: bring it back into the files; bring it back and keep it; delete it, which asks first |
 | f | Fetch from all remotes |
@@ -64,9 +64,15 @@ What was reverted can't be got back. Left alone are files in conflict, submodule
 files git is told not to look at (`skip-worktree`, `assume-unchanged`) and what changed while the question was open; the
 app says so. Ignored files are never deleted or overwritten.
 
-A stash comes back with what was staged of it staged again, if nothing is staged then. When one of its files would
-overwrite a change or an untracked file, nothing happens and the app says which. When it comes back with conflicts it
-isn't deleted: do that with d once they are resolved. In a merge nothing can be stashed, as git would forget the merge.
+A stash of one file has what is staged of it and what isn't, and both names of a renamed one; all else stays as it is,
+staged or not. A stash of what is staged leaves what isn't in the files. Where the two can't be told apart, nothing is
+stashed and the app says why: a file changed again in the same lines, a binary one, one that was staged as new and
+changed since. Nor can a submodule be stashed alone, or a file that is staged as deleted but still there.
+
+A stash comes back with what was staged of it staged again, but not where a file has something staged then. Changes you
+have made in other lines of its files stay beside it. When one of its files would overwrite a change or an untracked
+file, nothing happens and the app says which. When it comes back with conflicts it isn't deleted: do that with d once
+they are resolved. In a merge nothing can be stashed, as git would forget the merge.
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
@@ -97,7 +103,8 @@ one standalone executable; the other presets are in `CMakePresets.json`.
   `lib/watching.lua` asks git now and then whether something changed, and has only that read again.
 - `src/git/`: the C++ behind the Lua global `git`. `types.cppm` has what scripts get, `source.cppm` the calls, `parse.cppm`
   reads what git prints. `git_reader.cppm` asks the `git` program and `git_program.cppm` has it change the repository,
-  on worker threads; `revert.cppm` decides what a revert does with each file.
+  on worker threads; `revert.cppm` decides what a revert does with each file, and `stash_part.cppm` reads what a
+  stash of a part is made from.
 - `src/wrap/`: running a program and taking its output.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
