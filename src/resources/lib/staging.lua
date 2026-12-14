@@ -1,4 +1,5 @@
 -- Staging and unstaging in the list of changes.
+local app = require "lib.app"
 local changes = require "lib.changes"
 local problem = require "lib.problem"
 local work = require "lib.work"
@@ -41,12 +42,14 @@ end
 --- Whether something is being done with a row's file.
 function M.isMoving(row) return moving[row.key] ~= nil end
 
---- Marks a row's file as on its way and goes on to the next one, if it is the selected one.
+--- Marks a row's file as on its way and goes on to the next one, if it is the selected one; when there is none, back
+--- from the diff to the list.
 function M.goOn(row)
     moving[row.key] = true
     local current = changes.cursor.item()
-    local to = current and current.key == row.key and nextRow(changes.cursor.index)
-    if to then changes.cursor.to(to) end
+    if not current or current.key ~= row.key then return end
+    local to = nextRow(changes.cursor.index)
+    if to then changes.cursor.to(to) else app.state.changes = "files" end
 end
 
 --- What Space does with the selected file: a word for it, nil for nothing.

@@ -1,10 +1,10 @@
 # imlui git, in a terminal
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
-committed yet. It stages, reverts and commits, fetches, pulls and pushes, and switches and makes branches. It never
-forces a push, amends, stashes or deletes a branch. Only reverting files and aborting a merge lose work, and both ask
-first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
-(`BACKENDS tui`).
+committed yet. It stages files or parts of them, reverts and commits, fetches, pulls and pushes, and switches and makes
+branches. It never forces a push, amends, stashes or deletes a branch. Only reverting files and aborting a merge lose
+work, and both ask first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no
+window, SDL or GPU code (`BACKENDS tui`).
 
 ```sh
 imlui_git             # the repository around the current folder
@@ -23,6 +23,8 @@ imlui_git ~/code/app  # the one around this folder
 | Left, Right (h, l) | Scroll a diff sideways |
 | / | Search the commits |
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved |
+| Space in the diff | In Changes: stage or unstage a part of the file, the lines with a bar at their left: the block of changed lines at the cursor, on another line the whole hunk, or the marked lines |
+| v | In the diff of Changes: mark lines from the cursor to where it moves, for Space; v again or Esc ends it. One line: v, Space |
 | a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything |
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
@@ -37,6 +39,10 @@ imlui_git ~/code/app  # the one around this folder
 | F5 | Reload, keeping the place |
 | F6 | Light or dark |
 | Ctrl+Q | Quit |
+
+The cursor goes on to the next change after each part, and to the next file after the last one. When the diff is read
+again, it stays on its line. Of a binary file, one in conflict or one whose changes can't be told apart by lines, Space
+takes the whole file, and the last line says so.
 
 With the mouse, a click selects, a second click opens and the wheel scrolls. A click on a key in the last line does what
 the key does.

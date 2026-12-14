@@ -136,7 +136,7 @@ test("the mouse does it on the line of keys, beside the diff too", function(t)
     steps.press(t, "Enter")
     t:click { textContains = "Space" }
     steps.settle(t)
-    expect(section "Staged"):contains("docs/notes.md")
+    expect(section "Staged"):contains("docs/notes.md") -- a part of it
+    expect(section "Not staged"):contains("docs/notes.md")
     expect(s.changes):eq("diff")
-    expect(steps.line(t, 3)):contains("tests/old_test.cpp")
 end)

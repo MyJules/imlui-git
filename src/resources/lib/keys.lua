@@ -8,6 +8,7 @@ local help = require "lib.help"
 local long_text = require "views.long_text"
 local look = require "lib.look"
 local new_branch = require "lib.new_branch"
+local picking = require "lib.picking"
 local remote = require "lib.remote"
 local repo = require "lib.repo"
 local reverting = require "lib.reverting"
@@ -35,7 +36,8 @@ local KEYS = {
     { { "DownArrow", "J" }, move(1), notTyping },
     { { "PageUp" }, page(-1), help = { MOVING, "PgUp PgDn", "A screen up and down" } },
     { { "PageDown" }, page(1) },
-    { { "Space" }, staging.toggle, inChanges, help = { CHANGES, "Space", "Stage or unstage the file, or mark its conflict resolved" } },
+    { { "Space" }, picking.toggle, inChanges, help = { CHANGES, "Space", "Stage or unstage the file, or mark its conflict resolved; in the diff what has a bar at its left: the block of changed lines, the hunk or the marked lines" } },
+    { { "V" }, picking.toggleMarking, function() return inChanges() and inDiff() end, help = { CHANGES, "v", "In the diff: mark lines for Space, from here to where you move; again or Esc ends it" } },
     { { "A" }, staging.toggleAll, inChanges, help = { CHANGES, "a", "Stage everything, or unstage it all" } },
     { { "R" }, reverting.file, inChanges, help = { CHANGES, "r", "Revert the file to what is staged, or a staged one to the last commit; delete an untracked one. It asks first" } },
     { { "Shift+R" }, reverting.all, inChanges, help = { CHANGES, "R", "Revert all that isn't staged; when nothing is left there, all that is" } },
@@ -128,12 +130,14 @@ function M.hints()
         return out
     end
     local free = not work.isTalking() -- for a change
-    if not free then add("Esc", "stop", actions.back) end
-    add("\u{2191}\u{2193}", inDiff() and "scroll" or "move")
-    if inChanges() and free then
-        add("Space", staging.verb(), staging.toggle)
-        add("c", not writing.obstacle() and "commit" or nil, writing.open)
+    if not free then add("Esc", actions.backTo(), actions.back) end
+    add("\u{2191}\u{2193}", s.view == "commits" and inDiff() and "scroll" or "move")
+    local picks = inChanges() and inDiff()
+    if inChanges() and free then add("Space", picking.verb(), picking.toggle) end
+    local function addCommit()
+        if inChanges() and free then add("c", not writing.obstacle() and "commit" or nil, writing.open) end
     end
+    if not picks then addCommit() end
     add("s", free and inBranches() and branches.canSwitch() and "switch" or nil, branches.switch)
     if free and inChanges() and repo.isMerging() then add("x", "abort merge", remote.abortMerge) end
     local ownFirst = s.view ~= "commits" and look.columns() < 64 -- else they wouldn't fit
@@ -141,6 +145,10 @@ function M.hints()
     add("Enter", actions.enterHint(), actions.open)
     if free then add("Esc", actions.backTo(), actions.back) end
     if not ownFirst then add("Ctrl+Q", "quit", quit) end
+    if picks then
+        add("v", free and not picking.isMarking() and picking.canMark() and "mark lines" or nil, picking.toggleMarking)
+        addCommit()
+    end
     add("?", "help", help.show)
     add("a", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
     add("r", free and inChanges() and reverting.verb() or nil, reverting.file)

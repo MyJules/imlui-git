@@ -4,6 +4,7 @@ local app = require "lib.app"
 local cells = require "lib.cells"
 local look = require "lib.look"
 local pane = require "views.pane"
+local row = require "views.row"
 
 local s = app.state
 
@@ -14,7 +15,8 @@ local COLORS = {
     context = function() return "onSurface" end,
 }
 
---- d.view; d.diff: a lib.diff; d.source: the loader of its files; d.file(): the file it is of; d.which(): a word on which of its diffs it is.
+--- d.view; d.diff: a lib.diff; d.source: the loader of its files; d.file(): the file it is of; d.which(): a word on
+--- which of its diffs it is; d.mark(index): for a diff with a current line, the sign at the left of a line.
 return function(d)
     local function width() return look.width(d.view, "diff") end
 
@@ -28,14 +30,17 @@ return function(d)
         return form:format(old) .. form:format(new)
     end
 
-    local function diffLine(line)
+    local lines = { view = d.view, part = "diff", cursor = d.diff.cursor }
+    local function diffLine(line, index)
         local text = cells.clean(line.text)
         local sign, color = SIGNS[line.kind], COLORS[line.kind]
         if line.kind == "hunk" then text = text == "" and "\u{22EF}" or "\u{22EF} " .. text end
-        return Text { width = "fill", spans = function()
-            return { { numbers(line), color = "outline" },
+        local function spans()
+            return { { d.mark and d.mark(index) or "", color = "primary" }, { numbers(line), color = "outline" },
                      { sign and sign .. cells.from(text, s.column) or text, color = color() } }
-        end }
+        end
+        local content = Text { width = "fill", spans = spans }
+        return d.mark and row(lines, index, { content }) or content
     end
 
     local function shown()

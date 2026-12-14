@@ -4,6 +4,7 @@ local changes = require "lib.changes"
 local diff = require "views.diff"
 local look = require "lib.look"
 local pane = require "views.pane"
+local picking = require "lib.picking"
 local repo = require "lib.repo"
 local row = require "views.row"
 local work = require "lib.work"
@@ -31,6 +32,7 @@ return {
     },
     diff {
         view = "changes", diff = changes.diff, source = changes.status, file = changes.cursor.item,
+        mark = picking.mark,
         which = function()
             local item = changes.cursor.item()
             if not item or item.change == "untracked" then return "" end

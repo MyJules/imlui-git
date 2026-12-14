@@ -36,7 +36,10 @@ M.status = loader.new {
         local current = M.cursor.item()
         rows = grouped(files, GROUPS, rowOf)
         M.arrived()
-        M.cursor.find(function(row) return current and row.key == current.key end, M.cursor.index)
+        -- Not by its section: an untracked file is in another one once a part of it is staged.
+        M.cursor.find(function(row)
+            return current and row.path == current.path and row.staged == current.staged
+        end, M.cursor.index)
     end,
 }
 function M.rows() return rows end
@@ -53,9 +56,10 @@ function M.count(title)
 end
 
 M.diff = diff.new {
+    picks = true,
     key = function()
         local row = look.shows("changes", "diff") and M.cursor.item()
-        return row and row.key or nil
+        return row and row.path and (row.staged and "staged\0" or "\0") .. row.path or nil
     end,
     ask = function()
         local row = M.cursor.item()
