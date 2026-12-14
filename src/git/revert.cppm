@@ -4,38 +4,11 @@ export module git.revert;
 
 import std;
 
-import git.git_reader;
+import git.disk;
 import git.parse;
 import git.types;
 
 export namespace git {
-
-using Names = std::set<std::string, std::less<>>;
-
-/// The files of a work tree as they are, whatever git thinks of them. Folders are looked at once.
-class Disk {
-public:
-    explicit Disk(const std::filesystem::path& root);
-
-    [[nodiscard]] std::filesystem::path pathTo(std::string_view path) const;
-    [[nodiscard]] std::filesystem::file_type type(std::string_view path) const;
-    /// What tells a file from another one, or from itself before a change.
-    [[nodiscard]] std::string stamp(std::string_view path) const;
-    /// Its path in the letters the disk has, which may be of another case; "" if that can't be found out.
-    [[nodiscard]] std::string nameOf(const std::string& path) const;
-    /// Whether one of its folders is another repository, whose files those are.
-    bool isInRepository(std::string_view path);
-    /// Whether nothing is lost when a file is written there, once the files `gone` are.
-    bool canHold(std::string_view path, const Names& gone);
-
-private:
-    bool isRepository(const std::string& folder);
-    bool holdsOnly(const std::string& folder, const Names& gone) const;
-
-    std::filesystem::path m_root;
-    std::map<std::string, bool, std::less<>> m_repositories;
-    std::map<std::string, std::filesystem::file_type, std::less<>> m_folders;
-};
 
 /// git's answers for revertFiles(), with its paths.
 struct GitSays {
@@ -62,16 +35,6 @@ namespace {
 namespace fs = std::filesystem;
 using enum fs::file_type;
 
-/// Calls `visit` with each folder of `path`, "a/b" and "a" for "a/b/c", until it returns true. Returns whether it did.
-template <class Visit>
-bool anyFolder(std::string_view path, Visit visit) {
-    for (std::size_t at = path.rfind('/'); at != std::string_view::npos; at = path.rfind('/')) {
-        path = path.substr(0, at);
-        if (visit(path)) return true;
-    }
-    return false;
-}
-
 /// Whether Windows takes the path for another one: it drops these at the end of a name.
 bool isRenamedByWindows([[maybe_unused]] const std::string& path) {
 #if defined(_WIN32)
@@ -91,92 +54,6 @@ bool pushes(const std::string& path, const Names& others) {
 }
 
 } // namespace
-
-Disk::Disk(const fs::path& root) : m_root{root} {
-#if defined(_WIN32)
-    // Paths of more than 260 characters, and names as they are.
-    std::wstring name = m_root.make_preferred().native();
-    if (name.starts_with(LR"(\\)"))
-        name = LR"(\\?\UNC)" + name.substr(1);
-    else
-        name = LR"(\\?\)" + name;
-    if (!name.ends_with(L'\\')) name += L'\\';
-    m_root = name;
-#endif
-}
-
-fs::path Disk::pathTo(std::string_view path) const {
-#if defined(_WIN32)
-    return m_root.native() + pathOf(path).make_preferred().native();
-#else
-    return m_root / pathOf(path);
-#endif
-}
-
-fs::file_type Disk::type(std::string_view path) const {
-    std::error_code ec;
-    return fs::symlink_status(pathTo(path), ec).type();
-}
-
-std::string Disk::stamp(std::string_view path) const {
-    const fs::path file = pathTo(path);
-    const fs::file_type type = this->type(path);
-    std::error_code ec;
-    if (type == regular)
-        return std::format("file {} {}", fs::file_size(file, ec),
-                           fs::last_write_time(file, ec).time_since_epoch().count());
-    if (type == symlink) {
-        const std::u8string to = fs::read_symlink(file, ec).u8string();
-        return "link " + std::string{to.begin(), to.end()};
-    }
-    return std::format("{}", static_cast<int>(type));
-}
-
-std::string Disk::nameOf(const std::string& path) const {
-    if (type(path) == symlink) return path; // canonical() would follow it
-    std::error_code ec;
-    const std::u8string whole = fs::canonical(pathTo(path), ec).generic_u8string();
-    std::size_t start = whole.size();
-    for (auto names = std::ranges::count(path, '/') + 1; names > 0 && start != std::u8string::npos && start > 0;
-         --names)
-        start = whole.rfind(u8'/', start - 1);
-    return ec || start == std::u8string::npos
-               ? std::string{}
-               : std::string{whole.begin() + static_cast<std::ptrdiff_t>(start) + 1, whole.end()};
-}
-
-bool Disk::isRepository(const std::string& folder) {
-    const auto [at, isNew] = m_repositories.try_emplace(folder);
-    const auto has = [&](std::string_view name) { return type(std::format("{}/{}", folder, name)) != not_found; };
-    if (isNew) at->second = has(".git") || (has("HEAD") && has("objects") && has("refs"));
-    return at->second;
-}
-
-bool Disk::isInRepository(std::string_view path) {
-    return anyFolder(path, [&](std::string_view folder) { return isRepository(std::string{folder}); });
-}
-
-bool Disk::canHold(std::string_view path, const Names& gone) {
-    const bool blocked = anyFolder(path, [&](std::string_view folder) {
-        auto known = m_folders.find(folder);
-        if (known == m_folders.end()) known = m_folders.emplace(folder, type(folder)).first;
-        return known->second != directory && known->second != not_found && !gone.contains(folder);
-    });
-    if (blocked) return false;
-    const fs::file_type is = type(path);
-    return is == not_found || is == regular || is == symlink || (is == directory && holdsOnly(std::string{path}, gone));
-}
-
-bool Disk::holdsOnly(const std::string& folder, const Names& gone) const {
-    std::error_code ec;
-    for (auto entry = fs::directory_iterator{pathTo(folder), ec}; !ec && entry != fs::directory_iterator{};
-         entry.increment(ec)) {
-        const std::u8string name = entry->path().filename().u8string();
-        const std::string path = folder + "/" + std::string{name.begin(), name.end()};
-        if (type(path) == directory ? !holdsOnly(path, gone) : !gone.contains(path)) return false;
-    }
-    return !ec;
-}
 
 std::vector<RevertFile> revertFiles(const GitSays& git, const std::vector<std::string>& paths, bool staged,
                                     const fs::path& root) {

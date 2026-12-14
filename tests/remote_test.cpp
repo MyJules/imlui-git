@@ -1,8 +1,8 @@
 // Fetching, pulling, pushing and switching branches through the git program. The remotes are folders made here too.
 import std;
 
+import git.disk;
 import git.git_program;
-import git.git_reader;
 import git.source;
 import git.types;
 import git_testing;

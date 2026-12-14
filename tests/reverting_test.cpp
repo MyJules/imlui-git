@@ -1,8 +1,8 @@
 // Reverting files through the git program, over repositories made here: what isn't asked about has to survive.
 import std;
 
+import git.disk;
 import git.git_program;
-import git.revert;
 import git.types;
 import git_testing;
 import wrap.process;

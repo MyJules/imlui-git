@@ -5,6 +5,7 @@ export module git.git_reader;
 
 import std;
 
+import git.disk;
 import git.parse;
 import git.path_text;
 import git.pick_lines;
@@ -106,10 +107,6 @@ private:
     std::mutex m_mutex;
     std::optional<Repository> m_repository;
 };
-
-/// git's bytes as the path of a file, and back.
-[[nodiscard]] std::filesystem::path pathOf(std::string_view bytes);
-[[nodiscard]] std::string textOf(const std::filesystem::path& path);
 
 } // namespace git
 
@@ -216,23 +213,6 @@ Diff note(std::string text) {
 std::string_view firstLine(std::string_view text) { return text.substr(0, text.find('\n')); }
 
 } // namespace
-
-fs::path pathOf(std::string_view bytes) {
-#if defined(_WIN32)
-    return fs::path{std::u8string{bytes.begin(), bytes.end()}};
-#else
-    return fs::path{bytes};
-#endif
-}
-
-std::string textOf(const fs::path& path) {
-#if defined(_WIN32)
-    const std::u8string text = path.generic_u8string();
-    return {text.begin(), text.end()};
-#else
-    return path.native();
-#endif
-}
 
 GitReader::GitReader(fs::path folder, wrap::Environment environment)
     : m_folder{std::move(folder)}, m_environment{cleanEnvironment(std::move(environment))} {}

@@ -2,8 +2,8 @@
 // Module-only, like the app: no test framework, a failed check prints and the exit code is 1.
 import std;
 
+import git.disk;
 import git.git_program;
-import git.git_reader;
 import git.parse;
 import git.path_text;
 import git.types;

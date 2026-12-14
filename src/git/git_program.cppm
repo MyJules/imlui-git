@@ -6,6 +6,7 @@ export module git.git_program;
 import std;
 
 import git.change_lock;
+import git.disk;
 import git.git_reader;
 import git.in_the_way;
 import git.parse;
@@ -248,28 +249,6 @@ std::string listed(std::string text, const std::vector<std::string>& paths) {
     return text;
 }
 
-
-std::string readFile(const fs::path& path) {
-    std::ifstream file{path, std::ios::binary};
-    if (!file) throw std::runtime_error{cleanText(textOf(path)) + " can't be read"};
-    return {std::istreambuf_iterator{file}, {}};
-}
-
-void writeFile(const fs::path& path, std::string_view text) {
-    std::ofstream file{path, std::ios::binary};
-    file << text;
-    file.close();
-    if (!file) throw std::runtime_error{cleanText(textOf(path)) + " can't be written"};
-}
-
-/// Removes the folders of a file that is gone, as long as they are empty.
-void removeEmptyFolders(const Disk& disk, std::string_view name) {
-    std::error_code ec;
-    for (std::size_t at = 0; (at = name.rfind('/')) != std::string_view::npos;) {
-        name = name.substr(0, at);
-        if (!fs::remove(disk.pathTo(name), ec)) break; // one that has something in it isn't removed
-    }
-}
 
 /// A folder among git's own for files that are needed for a moment, as an index of one's own.
 class Scratch {
@@ -554,7 +533,7 @@ void GitProgram::clean(const std::vector<std::string>& names, std::string& said)
     }
     const Disk disk{repository({}).root};
     for (const std::string& name : names)
-        removeEmptyFolders(disk, name);
+        disk.removeEmptyFolders(name);
 }
 
 std::string GitProgram::restore(const std::vector<std::string>& names, bool staged) {
@@ -924,7 +903,7 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
         } else if (fs::remove(disk.pathTo(file.path), ec); ec) {
             failed.push_back(file.path);
         } else {
-            removeEmptyFolders(disk, file.path);
+            disk.removeEmptyFolders(file.path);
         }
     }
     const std::string said = restore(restored, false);

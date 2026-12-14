@@ -5,8 +5,8 @@ export module git.in_the_way;
 
 import std;
 
+import git.disk;
 import git.parse;
-import git.revert;
 import imlui.platform.utf8;
 
 export namespace git {
@@ -60,8 +60,7 @@ std::string foreignFile(const Disk& disk, const std::string& folder, const Names
     std::error_code ec;
     for (auto entry = std::filesystem::directory_iterator{disk.pathTo(folder), ec};
          !ec && entry != std::filesystem::directory_iterator{}; entry.increment(ec)) {
-        const std::u8string name = entry->path().filename().u8string();
-        std::string path = folder + "/" + std::string{name.begin(), name.end()};
+        std::string path = folder + "/" + textOf(entry->path().filename());
         if (disk.type(path) == directory)
             path = foreignFile(disk, path, tracked);
         else if (tracked.contains(diskName(path)))
