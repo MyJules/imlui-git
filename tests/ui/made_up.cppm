@@ -43,7 +43,7 @@ public:
     git::Unstashed unstash(const std::string& id, bool keep, std::stop_token stop) override;
     void dropStash(const std::string& id, std::stop_token stop) override;
     void fetch(bool all, const git::Progress& progress, std::stop_token stop) override;
-    git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
+    git::Pulled integrate(git::PullWay way, const git::Checkout& asked, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
     git::Distance distance(git::RefKind kind, const std::string& name, std::stop_token stop) override;
     git::Pulled mergeIn(git::RefKind kind, const std::string& name, const git::Checkout& into,
@@ -774,9 +774,10 @@ void Repository::fetch(bool all, const git::Progress& progress, std::stop_token 
     answer(all ? "fetch all" : "fetch", stop);
 }
 
-git::Pulled Repository::integrate(git::PullWay way, std::stop_token stop) {
+git::Pulled Repository::integrate(git::PullWay way, const git::Checkout& asked, std::stop_token stop) {
     constexpr std::array names{"ask", "merge", "rebase"};
     answer(std::format("integrate {}", names[static_cast<std::size_t>(way)]), stop);
+    if (way != git::PullWay::Ask) requireCheckout(asked);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
     using enum git::PullResult;

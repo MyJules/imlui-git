@@ -338,3 +338,17 @@ test("a question that comes late doesn't take the keys from a search", function(
     expect(app.state.box):eq("")
     steps.says(t, "main and origin/main went apart: p asks how to join them")
 end)
+
+test("a pull's merge isn't made once something else is checked out", function(t)
+    begin(t)
+    for _, usual in ipairs { "merge", "rebase" } do
+        fake:setPull { result = "diverged", ahead = 2, behind = 3, files = {}, usual = usual }
+        steps.press(t, "P")
+        steps.says(t, "Merge or rebase?")
+        fake:addCommits(1) -- elsewhere, while it is open
+        steps.press(t, "Enter")
+        steps.says(t, "Git couldn't " .. usual)
+        steps.says(t, "asked about main at ")
+        steps.press(t, "Escape")
+    end
+end)

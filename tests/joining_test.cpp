@@ -165,13 +165,17 @@ void testRebaseConflicts() {
 /// that took long.
 void testOldQuestion() {
     Forked repo{true};
+    repo.git({"branch", "-q", "--set-upstream-to=topic", "main"});
     auto source = repo.source();
     const git::Checkout asked{"main", repo.git({"rev-parse", "main"})};
     repo.git({"branch", "-q", "twin"});
+    repo.git({"branch", "-q", "--set-upstream-to=topic", "twin"});
     const auto refused = [&](std::string_view why, std::string_view what) {
         const std::string before = repo.git({"rev-parse", "HEAD"});
         for (const std::string& error : {errorOf([&] { (void)source.mergeIn(Branch, "topic", asked, {}); }),
-                                         errorOf([&] { (void)source.rebaseOnto(Branch, "topic", asked, {}); })})
+                                         errorOf([&] { (void)source.rebaseOnto(Branch, "topic", asked, {}); }),
+                                         errorOf([&] { (void)source.integrate(git::PullWay::Merge, asked, {}); }),
+                                         errorOf([&] { (void)source.integrate(git::PullWay::Rebase, asked, {}); })})
             same(error, std::string{why} + " by now, so nothing was done. Look at it again.", what);
         check(repo.git({"rev-parse", "HEAD"}) == before && !source.info({}).merging, "nothing is done");
     };

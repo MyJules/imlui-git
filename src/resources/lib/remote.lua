@@ -39,9 +39,9 @@ function M.fetch()
     }
 end
 
--- What came of bringing in the upstream's commits.
+-- What came of bringing in the upstream's commits into `checkout`: the branch and its commit, which a question is about.
 local integrate
-local function integrated(result)
+local function integrated(result, checkout)
     local upstream = repo.info.value.upstream
     local theirs = format.count(result.behind, "commit")
     if result.result == "upToDate" then
@@ -58,7 +58,7 @@ local function integrated(result)
         if not question.canAsk() then
             return tell.why(("%s and %s went apart: p asks how to join them"):format(repo.head(), upstream))
         end
-        local function by(way) return function() integrate(way) end end
+        local function by(way) return function() integrate(way, checkout) end end
         question.ask {
             title = "Merge or rebase?",
             text = ("%s and %s went apart: %s here, %d there.\n\nMerge joins them with a merge commit. Rebase makes "
@@ -70,11 +70,12 @@ local function integrated(result)
     end
 end
 
-function integrate(way)
+function integrate(way, checkout)
     work.start {
         doing = way == "rebase" and "Rebasing" or "Merging", movesHead = true,
-        ask = function() return git:integrate(way) end,
-        done = integrated, failed = tell.failure(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
+        ask = function() return git:integrate(way, checkout) end,
+        done = function(result) integrated(result, checkout) end,
+        failed = tell.failure(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
     }
 end
 
@@ -86,14 +87,16 @@ function M.pull()
     if unfinished then return tell.why(unfinished) end
     if info.branch == "" then return tell.why "HEAD is on no branch, so there is nothing to pull into" end
     if info.upstream == "" then return tell.why(info.branch .. " has no upstream to pull from: P publishes it") end
+    local checkout = { branch = info.branch, id = info.head }
     work.run {
         doing = "Pulling", talks = true, movesHead = true,
         ask = async(function()
             await(git:fetch(false))
             work.endTalk()
-            return await(git:integrate("ask"))
+            return await(git:integrate("ask", checkout))
         end),
-        done = integrated, failed = tell.failure "Git couldn't pull",
+        done = function(result) integrated(result, checkout) end,
+        failed = tell.failure "Git couldn't pull",
     }
 end
 

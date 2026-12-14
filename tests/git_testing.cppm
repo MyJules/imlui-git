@@ -218,6 +218,10 @@ export {
         const git::Info info = source.info({});
         return source.rebaseOnto(kind, name, {info.branch, info.head}, {});
     }
+    git::Pulled integrate(git::GitProgram& source, git::PullWay way) {
+        const git::Info info = source.info({});
+        return source.integrate(way, {info.branch, info.head}, {});
+    }
     git::Pulled continueRebase(git::GitProgram& source, bool skip) {
         return source.continueRebase(skip, source.info({}).step, {});
     }

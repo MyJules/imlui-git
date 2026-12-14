@@ -142,7 +142,7 @@ void testPullKeeps() {
         Sides repo{cases().front()};
         repo.git({"branch", "-q", "--set-upstream-to=topic"});
         auto source = repo.source();
-        repo.expect(true, "a pull", [&] { (void)source.integrate(way, {}); });
+        repo.expect(true, "a pull", [&] { (void)integrate(source, way); });
     }
 }
 
@@ -164,7 +164,7 @@ void testLaterCommits() {
         repo.git({"config", "pull.rebase", rebases});
         repo.git({"branch", "-q", "--set-upstream-to=topic"});
         auto source = repo.source();
-        repo.expect(true, std::format("pull.rebase={}", rebases), [&] { (void)source.integrate(PullWay::Rebase, {}); });
+        repo.expect(true, std::format("pull.rebase={}", rebases), [&] { (void)integrate(source, PullWay::Rebase); });
         check(repo.git({"log", "--format=%p", "-1"}).contains(' ') == (rebases == "merges"s), "as it is set");
     }
 }

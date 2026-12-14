@@ -53,7 +53,7 @@ struct Remote {
     }
     git::Pulled pull(git::GitProgram& source, PullWay way = PullWay::Ask) {
         source.fetch(false, quiet, {});
-        return source.integrate(way, {});
+        return integrate(source, way);
     }
 };
 
@@ -102,9 +102,9 @@ void testFetch() {
 
     r.here.git({"switch", "-q", "-c", "alone"});
     same(errorOf([&] { source.fetch(false, quiet, {}); }), "alone has no upstream to pull from", "no upstream");
-    check(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }).contains("no upstream"), "nor anything to merge");
+    check(errorOf([&] { (void)integrate(source, PullWay::Ask); }).contains("no upstream"), "nor anything to merge");
     r.here.git({"switch", "-q", "--detach"});
-    same(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }), "HEAD is on no branch", "no branch");
+    same(errorOf([&] { (void)integrate(source, PullWay::Ask); }), "HEAD is on no branch", "no branch");
 }
 
 /// What went wrong is told also after more progress, and more new branches, than anyone keeps.
@@ -164,7 +164,7 @@ void testPull() {
     fresh.git({"config", "branch.main.remote", "origin"});
     fresh.git({"config", "branch.main.merge", "refs/heads/main"});
     first.fetch(false, quiet, {});
-    check(first.integrate(PullWay::Ask, {}).result == PullResult::FastForward, "onto a branch without commits");
+    check(integrate(first, PullWay::Ask).result == PullResult::FastForward, "onto a branch without commits");
     same(subjects(fresh), "Five,Four,Three,Two,One", "everything");
 }
 
@@ -177,31 +177,31 @@ void testDiverged() {
     check(pulled.result == PullResult::Diverged && pulled.ahead == 1 && pulled.behind == 1, "both have commits");
     check(pulled.usual == PullWay::Merge && subjects(r.here) == "Ours,One", "nothing is done before it is asked");
     r.here.git({"config", "pull.rebase", "true"});
-    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "what the user usually does");
+    check(integrate(source, PullWay::Ask).usual == PullWay::Rebase, "what the user usually does");
     r.here.git({"config", "branch.main.rebase", "false"});
-    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "for this branch");
+    check(integrate(source, PullWay::Ask).usual == PullWay::Merge, "for this branch");
     r.here.git({"config", "branch.main.rebase", ""});
-    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "an empty value is no");
+    check(integrate(source, PullWay::Ask).usual == PullWay::Merge, "an empty value is no");
     r.here.git({"config", "--unset", "branch.main.rebase"});
     r.here.git({"config", "--unset", "pull.rebase"});
     std::ofstream{r.here.folder.path / ".git/config", std::ios::app} << "[pull]\n\trebase\n";
-    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "a name alone is yes");
-    check(source.integrate(PullWay::Merge, {}).result == PullResult::Merged, "merged");
+    check(integrate(source, PullWay::Ask).usual == PullWay::Rebase, "a name alone is yes");
+    check(integrate(source, PullWay::Merge).result == PullResult::Merged, "merged");
     check(r.here.git({"log", "-1", "--format=%p"}).contains(' '), "a merge commit");
     r.here.git({"reset", "-q", "--hard", "HEAD~1"});
 
     r.here.write("a", "dirty\n");
-    const std::string dirty = errorOf([&] { (void)source.integrate(PullWay::Rebase, {}); });
+    const std::string dirty = errorOf([&] { (void)integrate(source, PullWay::Rebase); });
     same(dirty, "A rebase needs these to be committed or stashed first:\n  a", "a rebase with changes");
     r.here.git({"checkout", "-q", "a"});
-    check(source.integrate(PullWay::Rebase, {}).result == PullResult::Rebased, "rebased");
+    check(integrate(source, PullWay::Rebase).result == PullResult::Rebased, "rebased");
     same(subjects(r.here), "Ours,Theirs,One", "on top of theirs");
 
     r.push("a", "3\n", "Theirs 2");
     r.commit("b", "3\n", "Ours 2");
     source.fetch(false, quiet, {});
     hook(r.here.folder.path / ".git/hooks", "pre-rebase", "echo 'not today'; exit 1");
-    check(errorOf([&] { (void)source.integrate(PullWay::Rebase, {}); }).contains("not today"), "a hook that refuses");
+    check(errorOf([&] { (void)integrate(source, PullWay::Rebase); }).contains("not today"), "a hook that refuses");
     same(subjects(r.here), "Ours 2,Ours,Theirs,One", "nothing is done");
 }
 
@@ -215,7 +215,7 @@ void testConflicts() {
     const auto merged = r.pull(source, PullWay::Merge);
     check(merged.result == PullResult::Conflicts && merged.files == std::vector{"a"s}, "a merge with conflicts");
     check(source.info({}).merging, "which waits");
-    check(errorOf([&] { (void)source.integrate(PullWay::Merge, {}); }).contains("A merge isn't finished"), "no other");
+    check(errorOf([&] { (void)integrate(source, PullWay::Merge); }).contains("A merge isn't finished"), "no other");
     check(errorOf([&] { source.switchTo(RefKind::Branch, "main", {}); }).contains("merging"), "nor a switch");
     source.abortMerge({});
     check(!source.info({}).merging && r.here.git({"rev-parse", "HEAD"}) == before, "aborted");
@@ -223,19 +223,19 @@ void testConflicts() {
     same(errorOf([&] { source.abortMerge({}); }), "There is no merge to abort", "there is none any more");
 
     r.here.git({"checkout", "-q", "b"});
-    const auto rebased = source.integrate(PullWay::Rebase, {});
+    const auto rebased = integrate(source, PullWay::Rebase);
     check(rebased.result == PullResult::RebaseConflicts && rebased.files == std::vector{"a"s},
           "a rebase with conflicts");
     const git::Info waits = source.info({});
     check(waits.rebasing && waits.rebased == "main" && waits.branch.empty() && waits.step == 1 && waits.steps == 1,
           "which waits");
-    check(errorOf([&] { (void)source.integrate(PullWay::Merge, {}); }).contains("A rebase isn't finished"), "no other");
+    check(errorOf([&] { (void)integrate(source, PullWay::Merge); }).contains("A rebase isn't finished"), "no other");
     source.abortRebase({});
     check(r.here.git({"rev-parse", "HEAD"}) == before && source.status({}).empty() && source.info({}).branch == "main",
           "aborted");
     same(errorOf([&] { source.abortRebase({}); }), "There is no rebase to abort", "there is none any more");
 
-    check(source.integrate(PullWay::Merge, {}).result == PullResult::Conflicts, "merged once more");
+    check(integrate(source, PullWay::Merge).result == PullResult::Conflicts, "merged once more");
     r.here.write("a", "both\n");
     source.stage({"a"}, {});
     source.makeCommit(source.preparedMessage({}), {});

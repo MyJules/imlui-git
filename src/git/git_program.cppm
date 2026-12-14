@@ -56,7 +56,7 @@ public:
     Unstashed unstash(const std::string& id, bool keep, std::stop_token stop) override;
     void dropStash(const std::string& id, std::stop_token stop) override;
     void fetch(bool all, const Progress& progress, std::stop_token stop) override;
-    Pulled integrate(PullWay way, std::stop_token stop) override;
+    Pulled integrate(PullWay way, const Checkout& asked, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
     Distance distance(RefKind kind, const std::string& name, std::stop_token stop) override;
     Pulled mergeIn(RefKind kind, const std::string& name, const Checkout& into, std::stop_token stop) override;
@@ -160,8 +160,8 @@ void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_
     m_changes.runStoppable(stop, [&] { git::push(m_git, plan, progress, stop); });
 }
 
-Pulled GitProgram::integrate(PullWay way, std::stop_token stop) {
-    return m_changes.run(stop, "the pull", [&] { return git::integrate(m_git, way); });
+Pulled GitProgram::integrate(PullWay way, const Checkout& asked, std::stop_token stop) {
+    return m_changes.run(stop, "the pull", [&] { return git::integrate(m_git, way, asked); });
 }
 Distance GitProgram::distance(RefKind kind, const std::string& name, std::stop_token stop) {
     return git::distance(m_git, kind, name, stop);

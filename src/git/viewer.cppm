@@ -46,7 +46,7 @@ public:
     imlui::Future<Unstashed> unstash(std::string id, bool keep);
     imlui::Future<void> dropStash(std::string id);
     imlui::Future<void> fetch(bool all);
-    imlui::Future<Pulled> integrate(PullWay way);
+    imlui::Future<Pulled> integrate(PullWay way, Checkout asked);
     imlui::Future<void> abortMerge();
     imlui::Future<Distance> distance(RefKind kind, std::string name);
     imlui::Future<Pulled> mergeIn(RefKind kind, std::string name, Checkout into);
@@ -134,7 +134,7 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("Deletes a stash.")
         .method("fetch", &Viewer::fetch, {"all"})
         .doc("Fetches from all remotes, or only from the branch's upstream. Cancelling it stops git.")
-        .method("integrate", &Viewer::integrate, {"way"})
+        .method("integrate", &Viewer::integrate, {"way", "asked"})
         .doc("Brings the upstream's commits, as they were fetched, into the branch. With \"ask\" nothing is done when "
              "both have some.")
         .method("abortMerge", &Viewer::abortMerge)
@@ -277,8 +277,10 @@ imlui::Future<void> Viewer::fetch(bool all) {
         source->fetch(all, progress, stop);
     });
 }
-imlui::Future<Pulled> Viewer::integrate(PullWay way) {
-    return runAsync([source = m_source, way](std::stop_token stop) { return source->integrate(way, stop); });
+imlui::Future<Pulled> Viewer::integrate(PullWay way, Checkout asked) {
+    return runAsync([source = m_source, way, asked = std::move(asked)](std::stop_token stop) {
+        return source->integrate(way, asked, stop);
+    });
 }
 imlui::Future<void> Viewer::abortMerge() {
     return runAsync([source = m_source](std::stop_token stop) { source->abortMerge(stop); });

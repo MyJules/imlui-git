@@ -19,8 +19,8 @@ export namespace git {
 /// How far the checked out branch and another branch or tag are apart.
 [[nodiscard]] Distance distance(Git& git, RefKind kind, const std::string& name, const std::stop_token& stop = {});
 
-/// Brings in what was fetched of the branch's upstream.
-Pulled integrate(Git& git, PullWay way);
+/// Brings in what was fetched of the branch's upstream. `asked` has to be checked out still, unless `way` is Ask.
+Pulled integrate(Git& git, PullWay way, const Checkout& asked);
 /// Brings another branch's commits into the checked out one, which has to be `into` still. Without commits of its own
 /// that one just moves forward.
 Pulled mergeIn(Git& git, RefKind kind, const std::string& name, const Checkout& into);
@@ -127,7 +127,8 @@ Distance distance(Git& git, RefKind kind, const std::string& name, const std::st
                       countCommits(git, {"HEAD", "--not", other, "--remotes"}, stop)};
 }
 
-Pulled integrate(Git& git, PullWay way) {
+Pulled integrate(Git& git, PullWay way, const Checkout& asked) {
+    if (way != PullWay::Ask) requireCheckout(git, asked);
     const std::string name = branchToChange(git);
     const std::string upstream = "@{upstream}";
     if (!exists(git, upstream)) throw std::runtime_error{name + " has no upstream, or it is gone"};
