@@ -43,8 +43,8 @@ function M.canStart()
     return selected() ~= nil and info ~= nil and info.branch ~= "" and info.head ~= "" and not repo.unfinished()
 end
 
--- Asks git how far apart the two are, then calls ask(ref, its name, the branch's name, distance, info) when there is
--- something to do. `info`: the repository's as it was then, for what is asked is about that HEAD.
+-- Asks git how far apart the two are, then calls ask(ref, its name, the branch's name, distance, checkout) when there is
+-- something to do. `checkout`: the branch and its commit, which are what the question is about.
 local function start(ask)
     local ref, info = selected(), repo.info.value
     if not ref or not info or repo.isTaken() then return end
@@ -52,9 +52,10 @@ local function start(ask)
     if unfinished then return tell.why(unfinished) end
     if info.branch == "" then return tell.why "HEAD is on no branch: switch to one first" end
     local name, mine = cells.clean(ref.name), cells.clean(info.branch)
+    local checkout = { branch = info.branch, id = info.head }
     question.after(git:distance(ref.kind, ref.name), selectedName, function(distance)
         if distance.theirs == 0 then return tell.why(("%s has all of %s already"):format(mine, name)) end
-        ask(ref, name, mine, distance, info)
+        ask(ref, name, mine, distance, checkout)
     end)
 end
 
@@ -67,7 +68,7 @@ end
 
 --- Merges the selected branch into the checked out one, after a question.
 function M.merge()
-    start(function(ref, name, mine, distance, info)
+    start(function(ref, name, mine, distance, checkout)
         local theirs = format.count(distance.theirs, "commit")
         local form = distance.ours == 0 and "%s of %s. %s has none of its own, so it just moves forward to them."
             or "%s of %s. They come into %s with a merge commit."
@@ -92,7 +93,7 @@ end
 
 --- Makes the checked out branch's commits again on top of the selected one, after a question.
 function M.rebase()
-    start(function(ref, name, mine, distance, info)
+    start(function(ref, name, mine, distance, checkout)
         local text
         if distance.ours == 0 then
             text = ("%s has no commits of its own, so it just moves forward by %s of %s."):format(mine,
