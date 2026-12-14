@@ -1,0 +1,81 @@
+-- A value of git's that follows what the app shows: asked for again when `key()` changes, the request before it
+-- cancelled, so an old answer never replaces a newer one. The old value stays until there is a new one, or until that
+-- takes noticeable time.
+local NOTICEABLE = 250 -- ms
+
+local all = {}
+local M = {}
+
+--- o.key(): what the value is for; nil: none is needed.
+--- o.ask(again): the future of a value; `again`: for the key it has one for.
+--- o.done(value, again, old): it is there.
+--- o.wait(): ms a new key has to last, for one that may change quickly.
+function M.new(o)
+    local l = { value = nil, error = nil, slow = false, pending = false }
+    local future, waiting, noticing
+
+    local function stop()
+        clearTimer(waiting)
+        clearTimer(noticing)
+        if future then future:cancel() end
+        future, waiting, noticing = nil, nil, nil
+        l.slow, l.pending = false, false
+    end
+
+    local function ask()
+        waiting = nil
+        if o.key() ~= l.key then -- not needed any more
+            l.key = nil
+            return stop()
+        end
+        local key, again = l.key, l.valueKey == l.key
+        local asked = o.ask(again)
+        future = asked
+        local function settle(problem)
+            future = nil
+            stop()
+            l.error = problem
+        end
+        asked:next(function(value)
+            if future ~= asked then return end
+            settle(nil)
+            local old = l.value
+            l.value, l.valueKey = value, key
+            if o.done then o.done(value, again, old) end
+        end, function(problem)
+            if future == asked then settle(tostring(problem)) end
+        end)
+    end
+
+    --- Asks when there is something to ask: every frame.
+    function l.update()
+        local key = o.key()
+        if key == nil or key == l.key and not l.stale then return end
+        local changed = key ~= l.key
+        stop()
+        if changed then l.error = nil end
+        l.key = key
+        if key == l.valueKey and not l.stale then return end -- back before the other one came
+        l.stale, l.pending = false, true
+        local wait = changed and o.wait and o.wait() or 0
+        noticing = setTimeout(function() l.slow = true end, wait + NOTICEABLE)
+        if wait > 0 then waiting = setTimeout(ask, wait) else ask() end
+    end
+
+    --- Whether `value` can show: the one asked for, or for a moment the one before it.
+    function l.shows() return l.value ~= nil and (l.valueKey == l.key or l.pending and not l.slow) end
+
+    all[#all + 1] = l
+    return l
+end
+
+function M.updateAll()
+    for _, l in ipairs(all) do l.update() end
+end
+
+--- Asks for everything again; what doesn't show now, when it does.
+function M.reloadAll()
+    for _, l in ipairs(all) do l.stale = true end
+end
+
+return M

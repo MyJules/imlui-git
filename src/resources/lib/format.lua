@@ -1,0 +1,28 @@
+-- Text for times and counts.
+local M = {}
+
+local STEPS = { { 365 * 86400, "y" }, { 30 * 86400, "mo" }, { 7 * 86400, "w" }, { 86400, "d" }, { 3600, "h" }, { 60, "m" } }
+
+--- How long ago a Unix time was: "5m ago".
+function M.ago(time)
+    local seconds = os.time() - time
+    for _, step in ipairs(STEPS) do
+        if seconds >= step[1] then return ("%d%s ago"):format(seconds // step[1], step[2]) end
+    end
+    return "now"
+end
+
+function M.date(time) return os.date("%Y-%m-%d %H:%M", time) .. ", " .. M.ago(time) end
+
+--- A count with its noun: "1 file", "12 files".
+function M.count(n, noun) return ("%d %s%s"):format(n, noun, n == 1 and "" or "s") end
+
+--- How far a branch and its upstream are apart: "↑2 ↓1", "" for not at all.
+function M.apart(ref)
+    local out = {}
+    if ref.ahead > 0 then out[1] = "\u{2191}" .. ref.ahead end
+    if ref.behind > 0 then out[#out + 1] = "\u{2193}" .. ref.behind end
+    return table.concat(out, " ")
+end
+
+return M
