@@ -6,8 +6,19 @@ local work = require "lib.work"
 
 local M = state { title = "", text = "", choices = {}, chosen = 1, answers = {} }
 
---- q.title, q.text; q.choices: what to choose one of, with q.chosen its first; q.answers: { text, run(choice) } each,
---- beside Cancel; q.first: the one Enter takes, nil for Cancel.
+---@class Answer
+---@field text string
+---@field run fun(choice: string?)
+
+---@class Question
+---@field title string
+---@field text string
+---@field answers Answer[]  one or two, beside Cancel
+---@field first? integer  the answer that Enter takes; nil: Cancel
+---@field choices? string[]  what to choose one of
+---@field chosen? integer  the choice at the start
+
+---@param q Question
 function M.ask(q)
     M.title, M.text, M.answers = q.title, q.text, q.answers
     M.choices, M.chosen = q.choices or {}, q.chosen or 1
@@ -16,8 +27,15 @@ function M.ask(q)
     (first[q.first] or questionCancel):focus()
 end
 
---- Asks whether to do something. q.title, q.text; q.answer: what the button says that does it; q.job: for lib/work.lua;
---- q.byEnter: whether Enter alone does it too, for what loses nothing.
+---@class Confirmation
+---@field title string
+---@field text string
+---@field answer string  what the button says that does it
+---@field byEnter? boolean  Enter alone does it too, for what loses nothing
+---@field job Job
+
+--- Asks whether to do something.
+---@param q Confirmation
 function M.confirm(q)
     M.ask {
         title = q.title, text = q.text, first = q.byEnter and 1 or nil,

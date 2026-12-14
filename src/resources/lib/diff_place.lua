@@ -1,10 +1,12 @@
 -- The place in a diff whose lines can be picked (lib/picking.lua), also once it was read again: the cursor, what shows
--- and d.marking, which has
---   from: the line where the marking of lines began, nil while none are marked;
---   lostAt: the cursor's line when the marked ones turned out to have changed, until it moves;
---   goOnAt: the line the cursor goes to once what was picked is staged.
+-- and the marked lines.
 local line_match = require "lib.line_match"
 local tell = require "lib.tell"
+
+---@class Marking
+---@field from? integer  the line where the marking began, nil while no lines are marked
+---@field lostAt? integer  the cursor's line when the marked ones turned out to have changed, until it moves
+---@field goOnAt? integer  the line the cursor goes to once what was picked is staged
 
 local M = {}
 

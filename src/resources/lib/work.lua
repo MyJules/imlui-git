@@ -1,8 +1,18 @@
 -- What changes the repository: one after the other, in the order it was asked for. Then all that shows is read again.
 local loader = require "lib.loader"
 
+---@class Job
+---@field doing string  what it is: "Staging"
+---@field ask fun(): any  does it, and returns its future
+---@field done? fun(value: any)
+---@field failed fun(message: string)
+---@field dropped? fun(message: string)  it isn't done, as one before it failed. Without this the other's message names it
+---@field talks? boolean  it begins with a remote
+---@field movesHead? boolean  HEAD may be another commit or branch after it
+---@field once? string  a name for what can't be done twice: a second one isn't taken while the first one waits
+
 local s = state { doing = "", talking = false } -- what is being done, "" for nothing; whether a remote is awaited
-local queue = {} -- the jobs; the first one is at work
+local queue = {} ---@type Job[] the first one is at work
 local current -- its future
 local moved -- what moved HEAD, "Switching", until HEAD is read again; nil for nothing
 local done, failed -- whenDone()'s
@@ -112,10 +122,8 @@ end
 --- HEAD was read again.
 function M.headIsRead() moved = nil end
 
---- job.doing: what it is, "Staging"; job.ask(): its future; job.done(value); job.failed(message); job.talks: whether it
---- begins with a remote; job.movesHead: whether HEAD may be another commit or branch after it; job.dropped(message): it
---- isn't done, as one before it failed. Without that function the message about the one that failed names it.
---- job.once: a name for what can't be done twice: a second job of that name is left out while the first one waits.
+--- Does `job` once those before it are done.
+---@param job Job
 function M.run(job)
     for _, other in ipairs(queue) do
         if job.once and other.once == job.once then return end
@@ -125,6 +133,7 @@ function M.run(job)
 end
 
 --- The same, unless nothing new may start now.
+---@param job Job
 function M.start(job)
     if not M.isTaken() then M.run(job) end
 end

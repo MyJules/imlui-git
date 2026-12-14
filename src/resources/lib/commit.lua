@@ -97,6 +97,7 @@ function M.hasFiles() return isRead() and #M.details.value.files > 0 end
 function M.toFiles() M.cursor.find(function(row) return row.file end, 1) end
 
 --- The selected file, or nil.
+---@return table?
 function M.file()
     local row = isRead() and M.cursor.item()
     return row and row.file or nil

@@ -27,12 +27,28 @@ local function measure(lines)
     return longest, highest, changed
 end
 
---- o.key, o.ask: a loader's. o.picks: whether lines can be picked from it: then the cursor is on a line, else it moves
---- the view. The diff has the loader's fields and the ones below.
+---@class DiffOptions
+---@field key fun(): string?  as a loader's
+---@field ask fun(): any
+---@field picks? boolean  lines can be picked from it: the cursor is on a line then, else it moves the view
+
+---@class Diff: Loader
+---@field cursor RowCursor  without `picks` only a Cursor
+---@field longest integer  columns of the longest line
+---@field highest integer  line number
+---@field column integer  how far the lines are moved to the left
+---@field marking Marking
+---@field lines fun(): table[]
+---@field isCurrent fun(): boolean  the lines are those of what is selected now, not of what was before
+---@field changes fun(first?: integer, last?: integer): integer  how many added and deleted lines there are, in all or here
+---@field nextChange fun(index: integer, by: integer): integer?  the next such line, with `by` -1 the one before `index`
+
+---@param o DiffOptions
+---@return Diff
 function M.new(o)
     local lines, changed = {}, { [0] = 0 }
-    local d
-    d = loader.new {
+    local d ---@type Diff
+    d = loader.new({
         key = o.key, ask = o.ask, wait = function() return M.MOVING end,
         done = function(diff, again, old)
             if again and diff.stamp ~= "" and diff.stamp == old.stamp then return end
@@ -50,24 +66,18 @@ function M.new(o)
             d.column = 0
             if o.picks then diff_place.start(d) else d.cursor.first() end
         end,
-    }
+    }) --[[@as Diff]]
     function d.lines() return lines end
-    d.cursor = o.picks and cursor.row(d.lines) or cursor.view(function() return #lines end)
-    d.longest = 0  -- columns of the longest line
-    d.highest = 0  -- line number
-    d.column = 0   -- how far the lines are moved to the left
-    d.marking = {} -- lib/diff_place.lua
+    d.cursor = o.picks and cursor.row(d.lines) or cursor.view(function() return #lines end) --[[@as RowCursor]]
+    d.longest, d.highest, d.column, d.marking = 0, 0, 0, {}
 
-    --- Whether the lines are those of what is selected now, not of what was before.
     function d.isCurrent() return d.value ~= nil and d.valueKey == o.key() end
 
-    --- How many added and deleted lines there are from `first` to `last`, or in all.
     function d.changes(first, last)
         local most = #changed
         return changed[math.min(most, last or most)] - changed[math.min(most, (first or 1) - 1)]
     end
 
-    --- The place of the next added or deleted line after `index`, or with `by` -1 before it; nil for none.
     function d.nextChange(index, by)
         for i = index + by, by > 0 and #lines or 1, by do
             if M.isChange(lines[i]) then return i end

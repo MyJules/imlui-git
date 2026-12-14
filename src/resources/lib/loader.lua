@@ -6,12 +6,27 @@ local NOTICEABLE = 250 -- ms
 local all = {}
 local M = {}
 
---- o.key(): what the value is for; nil: none is needed.
---- o.ask(again): the future of a value; `again`: for the key it has one for.
---- o.done(value, again, old): it is there.
---- o.wait(): ms a new key has to last, for one that may change quickly.
+---@class LoaderOptions
+---@field key fun(): string?  what the value is for; nil: none is needed
+---@field ask fun(again: boolean): any  the future of a value; `again`: the key is the same as before
+---@field done? fun(value: any, again: boolean, old: any)  the value is there; `old`: the one before
+---@field wait? fun(): number  ms that a new key has to last, for one that may change quickly
+
+---@class Loader
+---@field value any  nil until the first one is there
+---@field key string?  what is needed now
+---@field valueKey string?  what `value` is for
+---@field error string?  why there is no newer value
+---@field pending boolean  one is being asked for
+---@field slow boolean  that takes noticeable time
+---@field stale boolean?  set it to have the value read again
+---@field update fun()
+---@field shows fun(): boolean
+
+---@param o LoaderOptions
+---@return Loader
 function M.new(o)
-    local l = { value = nil, error = nil, slow = false, pending = false }
+    local l = { pending = false, slow = false }
     local future, waiting, noticing
     local outdated = false -- the value was to be read again, and wasn't yet: its key may have gone and come back
 
