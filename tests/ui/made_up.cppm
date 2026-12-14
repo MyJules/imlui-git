@@ -7,6 +7,7 @@ import std;
 import imlui;
 import git.source;
 import git.types;
+import made_up_diff;
 
 export namespace made_up {
 
@@ -54,6 +55,11 @@ private:
     int head() const { return (m_kind == Kind::Detached ? 9 : 0) - m_newer; }
     /// Whether HEAD is a branch whose first commit was made here, or isn't yet.
     bool fresh() const { return m_kind == Kind::Empty || m_kind == Kind::Orphan; }
+    /// The changes of a file of `m_files`.
+    ChangedText& textOf(const git::WorkFile& file);
+    git::Diff diffOfFile(const git::WorkFile& file, bool staged);
+    /// Moves lines of one of the file's diffs to the other.
+    void moveLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines, bool staged);
     void stageFile(git::WorkFile& file);
     void unstageFile(git::WorkFile& file);
     /// Commit `n` as it is now, with the label of HEAD.
@@ -68,6 +74,7 @@ private:
     int m_newer = 0;                       ///< commits made since the start
     std::map<int, std::string> m_messages; ///< of those made here
     std::vector<git::WorkFile> m_files;
+    std::map<std::string, ChangedText> m_texts; ///< of those that were asked for
     std::set<std::string> m_marked; ///< those with conflict markers
     std::set<std::string> m_apart;  ///< submodules and other repositories
     bool m_merging = false;
@@ -92,6 +99,7 @@ public:
     void addCommits(int count);
     void changeFiles();
     void setFiles(std::vector<git::WorkFile> files, std::vector<std::string> apart);
+    void setDiff(std::string path, std::string patch, bool staged);
     void startMerge();
     void removeMarkers();
     void setPull(git::Pulled pulled);
@@ -343,9 +351,49 @@ std::vector<git::WorkFile> Repository::status(std::stop_token stop) {
 
 git::Diff Repository::workDiff(const std::string& path, bool staged, std::stop_token stop) {
     answer(std::format("workdiff {} {}", path, staged ? "staged" : "unstaged"), stop);
-    git::Diff diff = diffOf(staged ? "what is staged" : "what isn't", 30);
-    diff.stamp = "1";
+    const std::scoped_lock lock{m_mutex};
+    const auto file = std::ranges::find(m_files, path, &git::WorkFile::path);
+    return file == m_files.end() ? git::Diff{} : diffOfFile(*file, staged);
+}
+
+ChangedText& Repository::textOf(const git::WorkFile& file) {
+    const auto [text, isNew] = m_texts.try_emplace(file.path);
+    if (isNew && file.staged) text->second.add(diffOf("what is staged", 30), true);
+    if (isNew && file.unstaged) {
+        git::Diff diff = diffOf("what isn't", 30);
+        if (file.staged) diff.lines.front().oldLine = 100; // below the other
+        text->second.add(diff, false);
+    }
+    return text->second;
+}
+
+git::Diff Repository::diffOfFile(const git::WorkFile& file, bool staged) {
+    if (file.path.ends_with(".png")) return {{}, true, false, ""};
+    git::Diff diff = textOf(file).diff(staged);
+    if (m_apart.contains(file.path) || file.unstaged == git::Change::Conflicted) diff.stamp.clear();
     return diff;
+}
+
+void Repository::moveLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                           bool staged) {
+    using enum git::Change;
+    const std::scoped_lock lock{m_mutex};
+    const auto file = std::ranges::find(m_files, path, &git::WorkFile::path);
+    if (file == m_files.end() || stamp.empty() || diffOfFile(*file, staged).stamp != stamp)
+        throw std::runtime_error{path + " has changed meanwhile"};
+    ChangedText& text = textOf(*file);
+    text.move(lines, staged);
+    const bool isNew = file->staged == Added || file->unstaged == Untracked;
+    if (!text.has(true))
+        file->staged.reset();
+    else if (!file->staged)
+        file->staged = isNew ? Added : Modified;
+    if (!text.has(false))
+        file->unstaged.reset();
+    else if (isNew)
+        file->unstaged = file->staged ? Modified : Untracked;
+    else if (!file->unstaged)
+        file->unstaged = Modified;
 }
 
 std::vector<git::Ref> Repository::refs(std::stop_token stop) {
@@ -389,6 +437,7 @@ void Repository::stageFile(git::WorkFile& file) {
     if (!file.staged)
         file.staged = file.unstaged == Untracked ? Added : file.unstaged == Conflicted ? Modified : file.unstaged;
     file.unstaged.reset();
+    if (const auto text = m_texts.find(file.path); text != m_texts.end()) text->second.moveAll(false);
 }
 
 void Repository::unstageFile(git::WorkFile& file) {
@@ -399,6 +448,7 @@ void Repository::unstageFile(git::WorkFile& file) {
     else if (!file.unstaged)
         file.unstaged = file.staged;
     file.staged.reset();
+    if (const auto text = m_texts.find(file.path); text != m_texts.end()) text->second.moveAll(true);
 }
 
 void Repository::stage(const std::vector<std::string>& paths, std::stop_token stop) {
@@ -483,6 +533,7 @@ void Repository::revert(const git::RevertPlan& plan, std::stop_token stop) {
                 return path == file.path || (file.path.ends_with('/') && path.starts_with(file.path));
             }))
             return false;
+        m_texts.erase(file.path);
         file.unstaged.reset();
         if (plan.staged) file.staged.reset();
         return !file.staged;
@@ -495,6 +546,7 @@ std::string Repository::makeCommit(const std::string& message, std::stop_token s
     m_messages[-++m_newer + (m_kind == Kind::Detached ? 9 : 0)] = message;
     m_merging = false;
     for (git::WorkFile& file : m_files) {
+        if (file.staged) m_texts.erase(file.path);
         file.staged.reset();
         file.oldPath.clear();
     }
@@ -521,11 +573,13 @@ std::string Repository::amend(const std::string& id, const std::string& message,
 void Repository::stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
                             std::stop_token stop) {
     answer(std::format("stageLines {} {} {}", path, stamp, lines), stop);
+    moveLines(path, stamp, lines, false);
 }
 
 void Repository::unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
                               std::stop_token stop) {
     answer(std::format("unstageLines {} {} {}", path, stamp, lines), stop);
+    moveLines(path, stamp, lines, true);
 }
 
 std::string Repository::preparedMessage(std::stop_token stop) {
@@ -612,6 +666,9 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("changeFiles", &Fake::changeFiles)
         .method("setFiles", &Fake::setFiles, {"files", "apart"})
         .doc("The work tree's changed files. Those named in `apart` are submodules or other repositories.")
+        .method("setDiff", &Fake::setDiff, {"path", "patch", "staged"})
+        .doc("Gives a changed file these changes, none of them staged or all: \"@@ 10 title\", \" context\", "
+             "\"-deleted\", \"+added\", \"\\note\" lines.")
         .method("startMerge", &Fake::startMerge)
         .doc("The file in conflict is from a merge, whose message git has prepared.")
         .method("removeMarkers", &Fake::removeMarkers)
@@ -657,6 +714,19 @@ void Fake::setFiles(std::vector<git::WorkFile> files, std::vector<std::string> a
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_files = std::move(files);
     m_repository->m_apart = {std::from_range, std::move(apart)};
+}
+void Fake::setDiff(std::string path, std::string patch, bool staged) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    ChangedText text;
+    text.add(patch, staged);
+    m_repository->m_texts.insert_or_assign(path, std::move(text));
+    for (git::WorkFile& file : m_repository->m_files) {
+        if (file.path != path) continue;
+        auto& from = staged ? file.unstaged : file.staged;
+        auto& to = staged ? file.staged : file.unstaged;
+        if (!to) to = from;
+        from.reset();
+    }
 }
 void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
