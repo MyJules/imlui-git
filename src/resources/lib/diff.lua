@@ -1,5 +1,4 @@
 -- A diff that follows the selected file.
-local app = require "lib.app"
 local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 local line_match = require "lib.line_match"
@@ -90,10 +89,11 @@ function M.new(o)
                 if o.picks then stay(before) end
                 return
             end
-            app.state.column = 0
+            d.column = 0
             if o.picks then start() else d.cursor.first() end
         end,
     }
+    d.column = 0 -- how far its lines are moved to the left
     function d.lines() return lines end
     d.cursor = o.picks and cursor.row(d.lines) or cursor.view(function() return #lines end)
 
@@ -117,8 +117,7 @@ end
 
 --- Moves a diff's lines sideways by `columns`.
 function M.sideways(d, columns)
-    local s = app.state
-    s.column = math.max(0, math.min(math.max(0, (d.longest or 0) - 20), s.column + columns))
+    d.column = math.max(0, math.min(math.max(0, (d.longest or 0) - 20), d.column + columns))
 end
 
 return M

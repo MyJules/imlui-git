@@ -14,7 +14,6 @@ local s = state {
     commits = "list", changes = "files", branches = "list", -- the part of each view that has the keys
     ref = "",                       -- whose commits show; "": HEAD's; commits.STASHES
     search = "", searching = false, -- searching: while it is typed
-    column = 0,                     -- of a diff's lines, the first one that shows
     box = "",                       -- the box over it all, "" for none: "commit", "branch", "stash", "question", "problem", "help"
 }
 M.state = s

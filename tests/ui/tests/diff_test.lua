@@ -1,5 +1,4 @@
 -- A file's diff.
-local app = require "lib.app"
 local commit = require "lib.commit"
 local steps = require "steps"
 
@@ -31,10 +30,10 @@ test("long lines move sideways and come back", function(t)
     steps.says(t, "xxxthe end\";")
     steps.says(t, "from column 129")
     for _ = 1, 40 do t:press("RightArrow") end
-    expect(app.state.column):lt(200)
+    expect(commit.diff.column):lt(200)
     for _ = 1, 40 do t:press("LeftArrow") end
     t:frames(2)
-    expect(app.state.column):eq(0)
+    expect(commit.diff.column):eq(0)
     steps.says(t, "public:")
 end)
 
@@ -48,7 +47,7 @@ end)
 test("the next file's diff starts at its top left", function(t)
     open(t, 1)
     steps.press(t, "PageDown", "RightArrow", "Escape", "DownArrow", "Enter")
-    expect(app.state.column):eq(0)
+    expect(commit.diff.column):eq(0)
     steps.says(t, "⋯ export class Window {")
 end)
 
@@ -72,4 +71,20 @@ test("a very long diff ends with what is missing, and builds only what shows", f
     expect(t:count { type = "Text", within = "commits_diff" }):lt(80)
     steps.press(t, "Home", "DownArrow")
     expect(commit.diff.cursor.list.firstVisibleIndex):eq(2)
+end)
+
+test("the diffs of the views are moved sideways each on its own", function(t)
+    steps.start(t)
+    steps.press(t, "F3")
+    steps.press(t, "Enter")
+    steps.press(t, "F2")
+    steps.press(t, "Enter")
+    steps.press(t, "Enter")
+    steps.press(t, "RightArrow", "RightArrow")
+    steps.says(t, "from column 17")
+    steps.press(t, "F3")
+    steps.says(t, "public:")
+    steps.saysNot(t, "from column")
+    steps.press(t, "F2")
+    steps.says(t, "from column 17")
 end)

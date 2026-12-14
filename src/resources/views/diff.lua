@@ -1,12 +1,9 @@
 -- A file's diff: the lines' numbers, then the lines, added ones green and deleted ones red. Those longer than the screen
 -- move sideways.
-local app = require "lib.app"
 local cells = require "lib.cells"
 local look = require "lib.look"
 local pane = require "views.pane"
 local row = require "views.row"
-
-local s = app.state
 
 local SIGNS = { added = "+", deleted = "-", context = " " }
 local COLORS = {
@@ -37,7 +34,7 @@ return function(d)
         if line.kind == "hunk" then text = text == "" and "\u{22EF}" or "\u{22EF} " .. text end
         local function spans()
             return { { d.mark and d.mark(index) or "", color = "primary" }, { numbers(line), color = "outline" },
-                     { sign and sign .. cells.from(text, s.column) or text, color = color() } }
+                     { sign and sign .. cells.from(text, d.diff.column) or text, color = color() } }
         end
         local content = Text { width = "fill", spans = spans }
         return d.mark and row(lines, index, { content }) or content
@@ -56,7 +53,7 @@ return function(d)
             return file and cells.lastPart(cells.clean(file.path), width() - 17) or "Diff"
         end,
         note = function()
-            if s.column > 0 then return ("from column %d"):format(s.column + 1) end
+            if d.diff.column > 0 then return ("from column %d"):format(d.diff.column + 1) end
             return d.which and d.which() or ""
         end,
         message = function()
