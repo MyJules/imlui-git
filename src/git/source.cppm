@@ -7,6 +7,9 @@ import git.types;
 
 export namespace git {
 
+/// How far a long call is ("Receiving objects: 42%"), told from any thread.
+using Progress = std::function<void(std::string)>;
+
 /// Every call is on a worker thread, several at once, and may take long: it returns early once `stop` is requested.
 /// Failures throw std::runtime_error with a message for the user.
 class Source {
@@ -27,8 +30,8 @@ public:
     /// Branches, remote branches and tags.
     [[nodiscard]] virtual std::vector<Ref> refs(std::stop_token stop) = 0;
 
-    // Those that change the repository: one at a time, the others wait. `stop` ends only what waits: a change
-    // that was begun is finished, also when the app quits.
+    // Those that change the repository: one at a time, the others wait. `stop` ends only what waits or talks to a
+    // remote: a change that was begun is finished, also when the app quits.
 
     /// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
     virtual void stage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
@@ -40,6 +43,20 @@ public:
     virtual std::string makeCommit(const std::string& message, std::stop_token stop) = 0;
     /// The message git has ready, as for a merge; "" without one.
     [[nodiscard]] virtual std::string preparedMessage(std::stop_token stop) = 0;
+
+    /// `all`: from every remote, else from the one of the branch's upstream.
+    virtual void fetch(bool all, const Progress& progress, std::stop_token stop) = 0;
+    /// Brings in what was fetched of the branch's upstream.
+    virtual Pulled integrate(PullWay way, std::stop_token stop) = 0;
+    virtual void abortMerge(std::stop_token stop) = 0;
+    [[nodiscard]] virtual PushPlan pushPlan(std::stop_token stop) = 0;
+    /// The branch `plan` names, and nothing else.
+    virtual void push(const PushPlan& plan, const Progress& progress, std::stop_token stop) = 0;
+
+    /// To a branch, or to the local one of a remote's, which is made if there is none. Returns its name.
+    virtual std::string switchTo(RefKind kind, const std::string& name, std::stop_token stop) = 0;
+    /// A new branch at the commit `from`, and to it.
+    virtual void createBranch(const std::string& name, const std::string& from, std::stop_token stop) = 0;
 };
 
 } // namespace git

@@ -1,0 +1,426 @@
+// Fetching, pulling, pushing and switching branches through the git program. The remotes are folders made here too.
+import std;
+
+import git.git_program;
+import git.source;
+import git.types;
+import git_testing;
+import wrap.process;
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace git_testing;
+using namespace std::string_literals;
+using namespace std::string_view_literals;
+using namespace std::chrono_literals;
+using git::PullResult;
+using git::PullWay;
+using git::RefKind;
+
+const git::Progress quiet = [](const std::string&) {};
+
+/// A remote, a repository made from it, and another one, as of somebody else who pushes there.
+struct Remote {
+    Folder up{"up"};
+    Repo here{"here"}, there{"there"};
+    Remote() {
+        runGit(up.path, {"init", "-q", "--bare", "-b", "main"});
+        there.git({"remote", "add", "origin", url()});
+        there.write("a", "1\n");
+        there.write("b", "1\n");
+        there.commit("One");
+        there.git({"push", "-q", "-u", "origin", "main"});
+        here.git({"remote", "add", "origin", url()});
+        here.git({"fetch", "-q"});
+        here.git({"switch", "-q", "-C", "main", "--track", "origin/main"});
+    }
+    [[nodiscard]] std::string url() const { return up.path.generic_string(); }
+    [[nodiscard]] std::string refs() const {
+        std::string out = runGit(up.path, {"for-each-ref", "--format=%(refname) %(subject)"}).out;
+        if (out.ends_with('\n')) out.pop_back();
+        return out;
+    }
+    void push(std::string_view file, std::string_view text, std::string_view message) {
+        there.write(file, text);
+        there.commit(message);
+        there.git({"push", "-q", "origin", "main"});
+    }
+    void commit(std::string_view file, std::string_view text, std::string_view message) {
+        here.write(file, text);
+        here.commit(message);
+    }
+    git::Pulled pull(git::GitProgram& source, PullWay way = PullWay::Ask) {
+        source.fetch(false, quiet, {});
+        return source.integrate(way, {});
+    }
+};
+
+std::string subjects(Repo& repo, const std::string& ref = "HEAD") {
+    std::string out = repo.git({"log", "--format=%s", "--topo-order", ref});
+    std::ranges::replace(out, '\n', ',');
+    return out;
+}
+
+void hook(const fs::path& hooks, std::string_view name, std::string_view script) {
+    fs::create_directories(hooks);
+    std::ofstream{hooks / name, std::ios::binary} << "#!/bin/sh\n" << script << "\n";
+    fs::permissions(hooks / name, fs::perms::owner_exec, fs::perm_options::add);
+}
+
+// Fetching and pulling
+
+void testFetch() {
+    Remote r;
+    auto source = r.here.source();
+    check(source.info({}).remotes == std::vector{"origin"s}, "the remote");
+    r.push("a", "2\n", "Two");
+    r.there.git({"push", "-q", "origin", "main:other"});
+    std::vector<std::string> told;
+    std::mutex mutex;
+    source.fetch(true,
+                 [&](std::string text) {
+                     const std::scoped_lock lock{mutex};
+                     told.push_back(std::move(text));
+                 },
+                 {});
+    check(source.info({}).behind == 1 && source.refs({}).size() == 3, "what is new there");
+    check(!told.empty() && told.back().ends_with(": 100%"), "its progress");
+    same(subjects(r.here), "One", "nothing else");
+
+    // Pruned only by the user's wish.
+    r.there.git({"push", "-q", "origin", ":other"});
+    source.fetch(true, quiet, {});
+    check(source.refs({}).size() == 3, "a branch that is gone there stays");
+    r.here.git({"config", "fetch.prune", "true"});
+    source.fetch(true, quiet, {});
+    check(source.refs({}).size() == 2, "unless it is to be pruned");
+
+    Remote other;
+    r.here.git({"remote", "add", "fork/one", other.url()});
+    source.fetch(true, quiet, {});
+    check(r.here.git({"branch", "-r"}).contains("fork/one/main"), "all remotes");
+    r.here.git({"remote", "set-url", "fork/one", (r.up.path / "gone").generic_string()});
+    const std::string gone = errorOf([&] { source.fetch(true, quiet, {}); });
+    check(gone.contains("gone' does not appear to be a git repository"), "a remote that is gone: " + gone);
+    source.fetch(false, quiet, {}); // only the upstream's
+
+    r.here.git({"switch", "-q", "-c", "alone"});
+    same(errorOf([&] { source.fetch(false, quiet, {}); }), "alone has no upstream to pull from", "no upstream");
+    check(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }).contains("no upstream"), "nor anything to merge");
+    r.here.git({"switch", "-q", "--detach"});
+    same(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }), "HEAD is on no branch", "no branch");
+}
+
+void testPull() {
+    Remote r;
+    auto source = r.here.source();
+    check(r.pull(source).result == PullResult::UpToDate, "up to date");
+    r.push("a", "2\n", "Two");
+    const auto pulled = r.pull(source);
+    check(pulled.result == PullResult::FastForward && pulled.behind == 1, "a fast-forward");
+    same(subjects(r.here), "Two,One", "the new commit");
+
+    // Local changes: kept if they aren't in the way.
+    r.push("a", "3\n", "Three");
+    r.here.write("b", "mine\n");
+    check(r.pull(source).result == PullResult::FastForward, "another file is changed");
+    r.push("b", "4\n", "Four");
+    r.push("new", "4\n", "Five");
+    r.here.write("new", "mine\n");
+    const std::string inTheWay = errorOf([&] { r.pull(source); });
+    check(inTheWay.contains("would be overwritten by merge") && inTheWay.contains("\n  b") &&
+              !inTheWay.contains("hint"),
+          "changes in the way are named: " + inTheWay);
+    check(subjects(r.here) == "Three,Two,One" && r.here.git({"diff", "b"}).contains("+mine"), "and nothing is done");
+    r.here.git({"checkout", "-q", "b"});
+    check(errorOf([&] { r.pull(source); }).contains("untracked"), "an untracked file");
+    r.here.write(".git/info/exclude", "new\n");
+    check(errorOf([&] { r.pull(source); }).contains("\n  new"), "an ignored one too");
+    fs::remove(r.here.folder.path / "new");
+
+    r.here.git({"config", "pull.ff", "false"});
+    check(r.pull(source).result == PullResult::Merged, "the user wants merges");
+    same(r.here.git({"log", "-1", "--format=%s"}), "Merge remote-tracking branch 'origin/main'", "with git's message");
+
+    // A branch that has no commit yet.
+    Repo fresh{"fresh"};
+    auto first = fresh.source();
+    fresh.git({"remote", "add", "origin", r.url()});
+    fresh.git({"config", "branch.main.remote", "origin"});
+    fresh.git({"config", "branch.main.merge", "refs/heads/main"});
+    first.fetch(false, quiet, {});
+    check(first.integrate(PullWay::Ask, {}).result == PullResult::FastForward, "onto a branch without commits");
+    same(subjects(fresh), "Five,Four,Three,Two,One", "everything");
+}
+
+void testDiverged() {
+    Remote r;
+    auto source = r.here.source();
+    r.push("a", "2\n", "Theirs");
+    r.commit("b", "2\n", "Ours");
+    auto pulled = r.pull(source);
+    check(pulled.result == PullResult::Diverged && pulled.ahead == 1 && pulled.behind == 1, "both have commits");
+    check(pulled.usual == PullWay::Merge && subjects(r.here) == "Ours,One", "nothing is done before it is asked");
+    r.here.git({"config", "pull.rebase", "true"});
+    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "what the user usually does");
+    r.here.git({"config", "branch.main.rebase", "false"});
+    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "for this branch");
+    check(source.integrate(PullWay::Merge, {}).result == PullResult::Merged, "merged");
+    check(r.here.git({"log", "-1", "--format=%p"}).contains(' '), "a merge commit");
+    r.here.git({"reset", "-q", "--hard", "HEAD~1"});
+
+    r.here.write("a", "dirty\n");
+    const std::string dirty = errorOf([&] { (void)source.integrate(PullWay::Rebase, {}); });
+    same(dirty, "A rebase needs these to be committed first:\n  a", "a rebase with changes");
+    r.here.git({"checkout", "-q", "a"});
+    check(source.integrate(PullWay::Rebase, {}).result == PullResult::Rebased, "rebased");
+    same(subjects(r.here), "Ours,Theirs,One", "on top of theirs");
+
+    r.push("a", "3\n", "Theirs 2");
+    r.commit("b", "3\n", "Ours 2");
+    source.fetch(false, quiet, {});
+    hook(r.here.folder.path / ".git/hooks", "pre-rebase", "echo 'not today'; exit 1");
+    check(errorOf([&] { (void)source.integrate(PullWay::Rebase, {}); }).contains("not today"), "a hook that refuses");
+    same(subjects(r.here), "Ours 2,Ours,Theirs,One", "nothing is done");
+}
+
+void testConflicts() {
+    Remote r;
+    auto source = r.here.source();
+    r.push("a", "theirs\n", "Theirs");
+    r.commit("a", "ours\n", "Ours");
+    r.here.write("b", "not committed\n");
+    const std::string before = r.here.git({"rev-parse", "HEAD"});
+    const auto merged = r.pull(source, PullWay::Merge);
+    check(merged.result == PullResult::Conflicts && merged.files == std::vector{"a"s}, "a merge with conflicts");
+    check(source.info({}).merging, "which waits");
+    check(errorOf([&] { (void)source.integrate(PullWay::Merge, {}); }).contains("A merge isn't finished"), "no other");
+    check(errorOf([&] { source.switchTo(RefKind::Branch, "main", {}); }).contains("merging"), "nor a switch");
+    source.abortMerge({});
+    check(!source.info({}).merging && r.here.git({"rev-parse", "HEAD"}) == before, "aborted");
+    same(r.here.git({"status", "--short"}), " M b", "what isn't of the merge stays");
+    same(errorOf([&] { source.abortMerge({}); }), "There is no merge to abort", "there is none any more");
+
+    r.here.git({"checkout", "-q", "b"});
+    const auto rebased = source.integrate(PullWay::Rebase, {});
+    check(rebased.result == PullResult::RebaseConflicts && rebased.files == std::vector{"a"s},
+          "a rebase with conflicts");
+    check(r.here.git({"rev-parse", "HEAD"}) == before && source.status({}).empty() && source.info({}).branch == "main",
+          "is undone");
+
+    check(source.integrate(PullWay::Merge, {}).result == PullResult::Conflicts, "merged once more");
+    r.here.write("a", "both\n");
+    source.stage({"a"}, {});
+    source.makeCommit(source.preparedMessage({}), {});
+    check(source.info({}).ahead == 2 && source.info({}).behind == 0, "resolved and committed");
+}
+
+// Pushing
+
+void testPush() {
+    Remote r;
+    auto source = r.here.source();
+    same(source.pushPlan({}).commits, 0, "nothing to push");
+    r.commit("a", "2\n", "Two");
+    r.commit("a", "3\n", "Three");
+    // None of these goes along.
+    r.here.git({"tag", "-a", "v1", "-m", "v1"});
+    r.here.git({"branch", "other"});
+    r.here.git({"config", "push.followTags", "true"});
+    r.here.git({"config", "remote.origin.push", "+refs/heads/*:refs/heads/*"});
+    r.here.git({"config", "push.default", "matching"});
+    auto plan = source.pushPlan({});
+    check(plan.branch == "main" && plan.remote == "origin" && plan.target == "main", "the upstream");
+    check(plan.commits == 2 && !plan.publish, "two commits");
+    std::string told;
+    source.push(plan, [&](std::string text) { told = std::move(text); }, {});
+    same(r.refs(), "refs/heads/main Three", "only the branch is pushed");
+    check(told.ends_with('%'), "its progress: " + told);
+    check(source.info({}).ahead == 0, "nothing is left");
+
+    r.there.git({"pull", "-q"});
+    r.push("b", "2\n", "Theirs");
+    r.commit("a", "4\n", "Ours");
+    same(errorOf([&] { source.push(source.pushPlan({}), quiet, {}); }),
+         "origin/main has commits that aren't here. Pull first.", "rejected");
+    check(r.refs().ends_with("Theirs"), "nothing is lost there");
+    r.pull(source, PullWay::Rebase);
+    hook(r.here.folder.path / ".git/hooks", "pre-push", "echo 'the tests fail' >&2; exit 1");
+    same(errorOf([&] { source.push(source.pushPlan({}), quiet, {}); }), "the tests fail", "a hook here refuses");
+    fs::remove(r.here.folder.path / ".git/hooks/pre-push");
+    hook(r.up.path / "hooks", "pre-receive", "echo 'main is protected' >&2; exit 1");
+    const std::string there = errorOf([&] { source.push(source.pushPlan({}), quiet, {}); });
+    check(there.starts_with("remote: main is protected") && there.contains("pre-receive hook declined") &&
+              !there.contains("objects"),
+          "a hook there refuses: " + there);
+    fs::remove(r.up.path / "hooks/pre-receive");
+    source.push(source.pushPlan({}), quiet, {});
+    check(r.refs().ends_with("Ours"), "pushed");
+}
+
+void testPublish() {
+    Remote r, fork;
+    auto source = r.here.source();
+    r.here.git({"switch", "-q", "-c", "topic/ünï", "--no-track"});
+    r.commit("a", "2\n", "Topic");
+    auto plan = source.pushPlan({});
+    check(plan.publish && plan.remote == "origin" && plan.target == "topic/ünï" && plan.commits == 1, "a new branch");
+    r.here.git({"remote", "add", "fork", fork.url()});
+    plan = source.pushPlan({});
+    check(plan.remotes == std::vector{"fork"s, "origin"s} && plan.remote == "origin", "a choice of remotes");
+    r.here.git({"config", "remote.pushDefault", "fork"});
+    plan = source.pushPlan({});
+    same(plan.remote, "fork", "the user's");
+    source.push(plan, quiet, {});
+    check(fork.refs().contains("refs/heads/topic/ünï Topic") && !r.refs().contains("topic"), "published there");
+    same(source.info({}).upstream, "fork/topic/ünï", "which is its upstream now");
+
+    // push.default and an upstream of another name.
+    r.here.git({"config", "--unset", "remote.pushDefault"});
+    r.here.git({"switch", "-q", "-c", "fix", "--track", "origin/main"});
+    r.commit("a", "3\n", "Fix");
+    same(source.pushPlan({}).target, "main", "the upstream's name");
+    r.here.git({"config", "push.default", "current"});
+    plan = source.pushPlan({});
+    check(plan.target == "fix" && plan.remote == "origin" && !plan.publish, "or its own, as the user wants");
+    source.push(plan, quiet, {});
+    check(r.refs() == "refs/heads/fix Fix\nrefs/heads/main One" && source.info({}).upstream == "origin/main",
+          "pushed there: " + r.refs());
+
+    r.here.git({"switch", "-q", "--detach"});
+    same(errorOf([&] { (void)source.pushPlan({}); }), "HEAD is on no branch", "no branch");
+    Repo alone{"alone"};
+    auto none = alone.source();
+    check(errorOf([&] { (void)none.pushPlan({}); }).contains("no remote"), "no remote");
+    alone.git({"remote", "add", "origin", r.url()});
+    same(errorOf([&] { (void)none.pushPlan({}); }), "There is no commit to push yet", "no commit");
+}
+
+/// What a remote may ask for, and one that says nothing.
+void testSigningIn() {
+    Remote r;
+    r.commit("a", "2\n", "Two");
+    const std::string ssh = (r.here.folder.path / ".git/ssh.sh").generic_string();
+    const auto asksAs = [&](std::string_view script) { std::ofstream{ssh, std::ios::binary} << script << "\n"; };
+    r.here.git({"config", "remote.origin.url", "someone@example.invalid:x.git"});
+    r.here.git({"config", "core.sshCommand", "sh '" + ssh + "'"});
+    auto source = r.here.source();
+
+    asksAs(
+        "\"$SSH_ASKPASS\" 'passphrase?' >&2 && echo answered >&2; (read x < /dev/tty) 2>/dev/null && echo asked >&2\n"
+        "echo \"require $SSH_ASKPASS_REQUIRE\" >&2; echo 'Permission denied (publickey).' >&2; exit 255");
+    const std::string key = errorOf([&] { source.fetch(true, quiet, {}); });
+    check(key.contains("require force") && key.contains("Permission denied (publickey).") &&
+              !key.contains("answered") && !key.contains("asked"),
+          "a passphrase: " + key);
+    check(key.ends_with("Run `git fetch` once in a terminal: there it can ask."), "what to do");
+    asksAs("echo 'Host key verification failed.' >&2; exit 255");
+    const std::string host = errorOf([&] { source.push(source.pushPlan({}), quiet, {}); });
+    check(host.ends_with("Run `git push` once in a terminal: there it can ask."), "an unknown host: " + host);
+    asksAs("printf 'protocol=https\\nhost=example.invalid\\n\\n' | git credential fill >&2; exit 1");
+    const std::string user = errorOf([&] { source.fetch(true, quiet, {}); });
+    check(user.contains("could not read Username for 'https://example.invalid': terminal prompts disabled") &&
+              user.contains("Run `git fetch`"),
+          "a user name: " + user);
+
+    // The user's own ssh, and program that asks in a window.
+    wrap::Environment own = testEnvironment;
+    own.emplace_back("GIT_SSH_COMMAND", "sh '" + ssh + ".own'");
+    own.emplace_back("SSH_ASKPASS", "my-askpass");
+    std::ofstream{ssh + ".own", std::ios::binary} << "echo \"own $SSH_ASKPASS\" >&2; exit 1\n";
+    git::GitProgram mine{r.here.folder.path, own};
+    check(errorOf([&] { mine.fetch(true, quiet, {}); }).starts_with("own my-askpass"), "the user's own");
+
+    // It can be stopped, with what it started.
+    asksAs("sleep 60; touch finished");
+    std::stop_source stop;
+    const auto start = std::chrono::steady_clock::now();
+    {
+        const std::jthread later{[&] {
+            std::this_thread::sleep_for(800ms);
+            stop.request_stop();
+        }};
+        same(errorOf([&] { source.fetch(true, quiet, stop.get_token()); }), "Stopped", "one that never answers");
+    }
+    check(std::chrono::steady_clock::now() - start < 10s, "isn't waited for");
+
+    r.here.git({"config", "--unset", "core.sshCommand"});
+    r.here.git({"config", "remote.origin.url", "http://someone:s3cret@127.0.0.1:1/x.git?token=s3cret"});
+    for (const std::string& error : {errorOf([&] { source.fetch(true, quiet, {}); }),
+                                     errorOf([&] { source.push(source.pushPlan({}), quiet, {}); })})
+        check(error.contains("http://127.0.0.1:1/x.git") && !error.contains("s3cret") && !error.contains("someone"),
+              "no password is shown: " + error);
+}
+
+// Branches
+
+void testSwitch() {
+    Remote r;
+    auto source = r.here.source();
+    r.here.git({"branch", "topic"});
+    r.commit("a", "2\n", "Two");
+    same(source.switchTo(RefKind::Branch, "topic", {}), "topic", "to a branch");
+    same(subjects(r.here), "One", "its commits");
+    r.here.write("b", "mine\n");
+    same(source.switchTo(RefKind::Branch, "main", {}), "main", "a change that isn't in the way comes along");
+    r.here.write("a", "mine\n");
+    const std::string refused = errorOf([&] { source.switchTo(RefKind::Branch, "topic", {}); });
+    check(refused.contains("would be overwritten by checkout:\n  a"), "one that is: " + refused);
+    check(source.info({}).branch == "main" && r.here.git({"diff", "a"}).contains("+mine"), "nothing is done");
+    r.here.git({"checkout", "-q", "a", "b"});
+
+    r.there.git({"push", "-q", "origin", "main:feature/x", "main:topic"});
+    r.here.git({"fetch", "-q"});
+    same(source.switchTo(RefKind::Remote, "origin/feature/x", {}), "feature/x", "a remote's branch");
+    same(source.info({}).upstream, "origin/feature/x", "is tracked");
+    same(source.switchTo(RefKind::Remote, "origin/topic", {}), "topic", "the local one there is");
+    check(source.info({}).upstream.empty(), "as it is");
+    r.here.git({"remote", "add", "a/b", r.url()});
+    r.here.git({"fetch", "-q", "a/b"});
+    r.here.git({"branch", "-D", "feature/x"});
+    same(source.switchTo(RefKind::Remote, "a/b/feature/x", {}), "feature/x", "of a remote with a slash");
+
+    r.here.git({"tag", "main"}); // refs() calls the branch heads/main now
+    check(std::ranges::contains(source.refs({}), "heads/main", &git::Ref::name), "a branch and a tag of one name");
+    same(source.switchTo(RefKind::Branch, "heads/main", {}), "main", "the branch");
+    same(source.info({}).branch, "main", "not the tag");
+    for (const char* name : {"nosuch", "--detach", "v1", "-", "@{-1}x", "refs/tags/main"})
+        same(errorOf([&] { source.switchTo(RefKind::Branch, name, {}); }), std::format("There is no branch {}", name),
+             "not a branch");
+    same(source.info({}).branch, "main", "still there");
+}
+
+void testCreate() {
+    Remote r;
+    auto source = r.here.source();
+    r.commit("a", "2\n", "Two");
+    const std::string first = r.here.git({"rev-parse", "HEAD~1"});
+    source.createBranch("ünï/日本", first, {});
+    check(source.info({}).branch == "ünï/日本" && subjects(r.here) == "One", "at a commit");
+    source.createBranch("from-remote", r.here.git({"rev-parse", "origin/main"}), {});
+    check(source.info({}).upstream.empty(), "which tracks nothing");
+    for (const char* name : {"", "-x", "--detach", "a b", "a..b", "@{-1}", "-", "x.lock", "a~1", "/a", "a\nb"})
+        check(errorOf([&] { source.createBranch(name, first, {}); }).contains("can't be a branch's name"),
+              std::format("no name: '{}'", name));
+    check(!errorOf([&] { source.createBranch("HEAD", first, {}); }).empty(), "nor this");
+    same(errorOf([&] { source.createBranch("main", first, {}); }), "There is a branch main already", "one there is");
+    check(!errorOf([&] { source.createBranch("x", "--orphan", {}); }).empty(), "a start that is an option");
+    check(source.info({}).branch == "from-remote" && r.here.git({"branch"}).find("x.lock") == std::string::npos,
+          "none of them did anything");
+    r.here.write("a", "mine\n");
+    check(errorOf([&] { source.createBranch("late", r.here.git({"rev-parse", "main"}), {}); }).contains("\n  a"),
+          "a change in the way");
+    check(!r.here.git({"branch"}).contains("late"), "the branch isn't made then");
+}
+
+} // namespace
+
+int main() {
+    if (!startGitTests()) return 1;
+    const std::pair<std::string_view, void (*)()> tests[] = {
+        {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged},
+        {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
+        {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate}};
+    return runTests(tests);
+}

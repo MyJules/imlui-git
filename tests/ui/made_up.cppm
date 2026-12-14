@@ -29,6 +29,13 @@ public:
     void unstageAll(std::stop_token stop) override;
     std::string makeCommit(const std::string& message, std::stop_token stop) override;
     std::string preparedMessage(std::stop_token stop) override;
+    void fetch(bool all, const git::Progress& progress, std::stop_token stop) override;
+    git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
+    void abortMerge(std::stop_token stop) override;
+    git::PushPlan pushPlan(std::stop_token stop) override;
+    void push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) override;
+    std::string switchTo(git::RefKind kind, const std::string& name, std::stop_token stop) override;
+    void createBranch(const std::string& name, const std::string& from, std::stop_token stop) override;
 
 private:
     friend class Fake;
@@ -54,6 +61,11 @@ private:
     std::vector<git::WorkFile> m_files;
     std::set<std::string> m_marked; ///< those with conflict markers
     bool m_merging = false;
+    std::string m_branch;           ///< HEAD's, once it was switched to
+    git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
+    int m_ahead = 2, m_behind = 1;
+    std::vector<std::string> m_remotes{"origin"};
+    bool m_hasUpstream = true;
 };
 
 /// The Lua global `fake`: what a test does to the repository.
@@ -71,6 +83,8 @@ public:
     void changeFiles();
     void startMerge();
     void removeMarkers();
+    void setPull(git::Pulled pulled);
+    void setRemotes(std::vector<std::string> names, bool hasUpstream);
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -89,7 +103,9 @@ constexpr int historyLength = 437;
 
 std::string idOf(int commit) {
     std::mt19937_64 random{static_cast<std::uint64_t>(commit + 7919) * 1'000'003};
-    return std::format("{:016x}{:016x}{:08x}", random(), random(), random() & 0xffffffff);
+    // In this order everywhere: that of a call's arguments isn't the same on each system.
+    const std::uint64_t end = random(), middle = random(), start = random();
+    return std::format("{:016x}{:016x}{:08x}", start, middle, end & 0xffffffff);
 }
 
 constexpr std::array subjects{
@@ -246,9 +262,12 @@ git::Info Repository::info(std::stop_token stop) {
     info.branch = m_kind == Kind::Orphan ? "fresh" : "main";
     if (!fresh() || m_newer > 0) info.head = idOf(head());
     if (fresh()) return info;
+    info.remotes = m_remotes;
+    if (!m_branch.empty()) info.branch = m_branch;
+    if (!m_hasUpstream || !m_branch.empty()) return info;
     info.upstream = "origin/main";
-    info.ahead = 2 + m_newer;
-    info.behind = 1;
+    info.ahead = m_ahead + m_newer;
+    info.behind = m_behind;
     return info;
 }
 
@@ -335,6 +354,13 @@ std::vector<git::Ref> Repository::refs(std::stop_token stop) {
     for (int i = 49; i < historyLength; i += 40)
         refs.push_back(ref(Tag, std::format("v2.{}.0-{}", 4 - i / 100, i), i));
     if (onBranch && m_newer > 0) refs.front().subject = commitNow(head()).subject;
+    if (m_branch.empty()) return refs;
+    refs.front().current = false;
+    const auto current = std::ranges::find(refs, m_branch, &git::Ref::name);
+    if (current != refs.end())
+        current->current = true;
+    else
+        refs.insert(refs.begin() + 1, ref(Branch, m_branch, 0, true));
     return refs;
 }
 
@@ -411,6 +437,70 @@ std::string Repository::preparedMessage(std::stop_token stop) {
     return m_merging ? "Merge branch 'topic'\n\nIts two commits belong together.\n" : "";
 }
 
+void Repository::fetch(bool all, const git::Progress& progress, std::stop_token stop) {
+    progress("Receiving objects: 42%");
+    answer(all ? "fetch all" : "fetch", stop);
+}
+
+git::Pulled Repository::integrate(git::PullWay way, std::stop_token stop) {
+    constexpr std::array names{"ask", "merge", "rebase"};
+    answer(std::format("integrate {}", names[static_cast<std::size_t>(way)]), stop);
+    const std::scoped_lock lock{m_mutex};
+    git::Pulled pulled = m_pull;
+    using enum git::PullResult;
+    if (pulled.result == Diverged && way == git::PullWay::Merge) pulled.result = pulled.files.empty() ? Merged : Conflicts;
+    if (pulled.result == Diverged && way == git::PullWay::Rebase)
+        pulled.result = pulled.files.empty() ? Rebased : RebaseConflicts;
+    if (pulled.result == Conflicts) {
+        m_merging = true;
+        m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
+        m_marked = {"src/merge/both.cppm"};
+    } else if (pulled.result != Diverged && pulled.result != RebaseConflicts) {
+        m_behind = 0;
+    }
+    return pulled;
+}
+
+void Repository::abortMerge(std::stop_token stop) {
+    answer("abortMerge", stop);
+    const std::scoped_lock lock{m_mutex};
+    m_merging = false;
+    m_files.clear();
+}
+
+git::PushPlan Repository::pushPlan(std::stop_token stop) {
+    answer("pushPlan", stop);
+    return {.branch = "main",
+            .remote = m_remotes.front(),
+            .target = "main",
+            .publish = !m_hasUpstream,
+            .commits = m_ahead + m_newer,
+            .remotes = m_remotes};
+}
+
+void Repository::push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) {
+    progress("Writing objects: 7%");
+    answer(std::format("push {} {}/{}{}", plan.branch, plan.remote, plan.target, plan.publish ? " publish" : ""), stop);
+    const std::scoped_lock lock{m_mutex};
+    m_ahead = -m_newer;
+    m_hasUpstream = true;
+}
+
+std::string Repository::switchTo(git::RefKind kind, const std::string& name, std::stop_token stop) {
+    answer(std::format("switchTo {} {}", kind == git::RefKind::Remote ? "remote" : "branch", name), stop);
+    const std::scoped_lock lock{m_mutex};
+    m_branch = kind == git::RefKind::Remote ? name.substr(name.find('/') + 1) : name;
+    if (m_branch == "main") m_branch.clear();
+    return m_branch.empty() ? "main" : m_branch;
+}
+
+void Repository::createBranch(const std::string& name, const std::string& from, std::stop_token stop) {
+    answer(std::format("createBranch {} {}", name, numberOf(from)), stop);
+    if (name.contains(' ')) throw std::runtime_error{std::format("\"{}\" can't be a branch's name", name)};
+    const std::scoped_lock lock{m_mutex};
+    m_branch = name;
+}
+
 void Fake::declare(imlui::TypeBuilder<Fake>& type) {
     type.doc("What a test does to the made-up repository. Calls are named by how they start: \"log\", \"commit 3\".")
         .method("calls", &Fake::calls)
@@ -426,7 +516,10 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("startMerge", &Fake::startMerge)
         .doc("The file in conflict is from a merge, whose message git has prepared.")
         .method("removeMarkers", &Fake::removeMarkers)
-        .doc("As an editor does that resolves the conflicts.");
+        .doc("As an editor does that resolves the conflicts.")
+        .method("setPull", &Fake::setPull, {"pulled"})
+        .doc("What the next pulls come to. With files, a merge or a rebase has conflicts.")
+        .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"});
 }
 
 std::vector<std::string> Fake::calls() {
@@ -464,6 +557,15 @@ void Fake::changeFiles() {
 void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_merging = true;
+}
+void Fake::setPull(git::Pulled pulled) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_pull = std::move(pulled);
+}
+void Fake::setRemotes(std::vector<std::string> names, bool hasUpstream) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_remotes = std::move(names);
+    m_repository->m_hasUpstream = hasUpstream;
 }
 void Fake::removeMarkers() {
     const std::scoped_lock lock{m_repository->m_mutex};

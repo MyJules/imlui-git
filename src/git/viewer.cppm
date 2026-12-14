@@ -1,4 +1,4 @@
-// The `git` global: a Source's calls as futures, run on the background pool.
+// The `git` global: a Source's calls as futures, run on the background pool, and how far a fetch or a push is.
 export module git.viewer;
 
 import std;
@@ -34,9 +34,23 @@ public:
     imlui::Future<void> unstageAll();
     imlui::Future<std::string> makeCommit(std::string message);
     imlui::Future<std::string> preparedMessage();
+    imlui::Future<void> fetch(bool all);
+    imlui::Future<Pulled> integrate(PullWay way);
+    imlui::Future<void> abortMerge();
+    imlui::Future<PushPlan> pushPlan();
+    imlui::Future<void> push(PushPlan plan);
+    imlui::Future<std::string> switchTo(RefKind kind, std::string name);
+    imlui::Future<void> createBranch(std::string name, std::string from);
+
+    [[nodiscard]] std::string progress() const { return m_progress; }
 
 private:
+    void setProgress(std::string text);
+    /// Starts at an empty `progress`, and sets it from any thread.
+    Progress tellProgress();
+
     std::shared_ptr<Source> m_source;
+    std::string m_progress;
 };
 
 } // namespace git
@@ -73,7 +87,24 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("makeCommit", &Viewer::makeCommit, {"message"})
         .doc("Commits what is staged; answers with the new commit's short id.")
         .method("preparedMessage", &Viewer::preparedMessage)
-        .doc("The message git has ready for the next commit, as for a merge; an empty one without.");
+        .doc("The message git has ready for the next commit, as for a merge; an empty one without.")
+        .method("fetch", &Viewer::fetch, {"all"})
+        .doc("Fetches from all remotes, or only from the branch's upstream. Cancelling it stops git.")
+        .method("integrate", &Viewer::integrate, {"way"})
+        .doc("Brings the upstream's commits, as they were fetched, into the branch. With \"ask\" nothing is done when "
+             "both have some.")
+        .method("abortMerge", &Viewer::abortMerge)
+        .doc("Ends a merge that isn't committed yet: all is as before it.")
+        .method("pushPlan", &Viewer::pushPlan)
+        .doc("What a push would do, for `push`.")
+        .method("push", &Viewer::push, {"plan"})
+        .doc("Pushes the plan's branch and nothing else. Cancelling it stops git.")
+        .method("switchTo", &Viewer::switchTo, {"kind", "name"})
+        .doc("Switches to a branch, or to the local one of a remote's; answers with its name.")
+        .method("createBranch", &Viewer::createBranch, {"name", "from"})
+        .doc("Makes a branch at a commit and switches to it.")
+        .property("progress", &Viewer::progress)
+        .doc("How far the last fetch or push is: \"Receiving objects: 42%\".");
 }
 
 imlui::Future<Info> Viewer::info() {
@@ -121,6 +152,47 @@ imlui::Future<std::string> Viewer::makeCommit(std::string message) {
 }
 imlui::Future<std::string> Viewer::preparedMessage() {
     return runAsync([source = m_source](std::stop_token stop) { return source->preparedMessage(stop); });
+}
+
+void Viewer::setProgress(std::string text) {
+    m_progress = std::move(text);
+    notify("progress");
+}
+Progress Viewer::tellProgress() {
+    setProgress({});
+    return [this, viewer = handle()](std::string text) {
+        viewer.post([this, text = std::move(text)] { setProgress(text); }); // only while it lives
+    };
+}
+
+imlui::Future<void> Viewer::fetch(bool all) {
+    return runAsync([source = m_source, all, progress = tellProgress()](std::stop_token stop) {
+        source->fetch(all, progress, stop);
+    });
+}
+imlui::Future<Pulled> Viewer::integrate(PullWay way) {
+    return runAsync([source = m_source, way](std::stop_token stop) { return source->integrate(way, stop); });
+}
+imlui::Future<void> Viewer::abortMerge() {
+    return runAsync([source = m_source](std::stop_token stop) { source->abortMerge(stop); });
+}
+imlui::Future<PushPlan> Viewer::pushPlan() {
+    return runAsync([source = m_source](std::stop_token stop) { return source->pushPlan(stop); });
+}
+imlui::Future<void> Viewer::push(PushPlan plan) {
+    return runAsync([source = m_source, plan = std::move(plan), progress = tellProgress()](std::stop_token stop) {
+        source->push(plan, progress, stop);
+    });
+}
+imlui::Future<std::string> Viewer::switchTo(RefKind kind, std::string name) {
+    return runAsync([source = m_source, kind, name = std::move(name)](std::stop_token stop) {
+        return source->switchTo(kind, name, stop);
+    });
+}
+imlui::Future<void> Viewer::createBranch(std::string name, std::string from) {
+    return runAsync([source = m_source, name = std::move(name), from = std::move(from)](std::stop_token stop) {
+        source->createBranch(name, from, stop);
+    });
 }
 
 } // namespace git

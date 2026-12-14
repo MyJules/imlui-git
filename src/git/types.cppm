@@ -105,8 +105,56 @@ struct LogQuery {
     bool operator==(const LogQuery&) const = default;
 };
 
+/// How a pull brings the upstream's commits in, once both sides have some.
+enum class PullWay { Ask, Merge, Rebase };
+enum class PullResult {
+    UpToDate,
+    FastForward,
+    Merged,
+    Rebased,
+    Diverged,       ///< both sides have commits, and the way was Ask: nothing was done
+    Conflicts,      ///< a merge with conflicts, left to be resolved
+    RebaseConflicts ///< a rebase with conflicts, undone
+};
+
+struct Pulled {
+    PullResult result = PullResult::UpToDate;
+    int ahead = 0, behind = 0;       ///< before it
+    std::vector<std::string> files;  ///< in conflict
+    PullWay usual = PullWay::Merge;  ///< what the user's config says
+    bool operator==(const Pulled&) const = default;
+};
+
+/// What a push would do.
+struct PushPlan {
+    std::string branch;
+    std::string remote;
+    std::string target; ///< the branch's name there
+    bool publish = false;             ///< the branch has no upstream yet: the push makes it one
+    int commits = 0;                  ///< that the remote doesn't have, as far as is known
+    std::vector<std::string> remotes; ///< to publish it to
+    bool operator==(const PushPlan&) const = default;
+};
+
 } // namespace git
 
+export template <> struct imlui::EnumNames<git::PullWay> {
+    static constexpr std::string_view name = "GitPullWay";
+    static constexpr std::pair<git::PullWay, std::string_view> values[] = {
+        {git::PullWay::Ask, "ask"},
+        {git::PullWay::Merge, "merge"},
+        {git::PullWay::Rebase, "rebase"},
+    };
+};
+export template <> struct imlui::EnumNames<git::PullResult> {
+    static constexpr std::string_view name = "GitPullResult";
+    static constexpr std::pair<git::PullResult, std::string_view> values[] = {
+        {git::PullResult::UpToDate, "upToDate"},   {git::PullResult::FastForward, "fastForward"},
+        {git::PullResult::Merged, "merged"},       {git::PullResult::Rebased, "rebased"},
+        {git::PullResult::Diverged, "diverged"},   {git::PullResult::Conflicts, "conflicts"},
+        {git::PullResult::RebaseConflicts, "rebaseConflicts"},
+    };
+};
 export template <> struct imlui::EnumNames<git::RefKind> {
     static constexpr std::string_view name = "GitRefKind";
     static constexpr std::pair<git::RefKind, std::string_view> values[] = {
@@ -141,6 +189,20 @@ export template <> struct imlui::LuaFields<git::Info> {
         imlui::field("upstream", &git::Info::upstream), imlui::field("ahead", &git::Info::ahead),
         imlui::field("behind", &git::Info::behind),     imlui::field("merging", &git::Info::merging),
         imlui::field("remotes", &git::Info::remotes)};
+};
+export template <> struct imlui::LuaFields<git::Pulled> {
+    static constexpr std::string_view name = "GitPulled";
+    static constexpr std::tuple fields{
+        imlui::field("result", &git::Pulled::result), imlui::field("ahead", &git::Pulled::ahead),
+        imlui::field("behind", &git::Pulled::behind), imlui::field("files", &git::Pulled::files),
+        imlui::field("usual", &git::Pulled::usual)};
+};
+export template <> struct imlui::LuaFields<git::PushPlan> {
+    static constexpr std::string_view name = "GitPushPlan";
+    static constexpr std::tuple fields{
+        imlui::field("branch", &git::PushPlan::branch),   imlui::field("remote", &git::PushPlan::remote),
+        imlui::field("target", &git::PushPlan::target),   imlui::field("publish", &git::PushPlan::publish),
+        imlui::field("commits", &git::PushPlan::commits), imlui::field("remotes", &git::PushPlan::remotes)};
 };
 export template <> struct imlui::LuaFields<git::Label> {
     static constexpr std::string_view name = "GitLabel";

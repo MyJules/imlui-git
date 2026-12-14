@@ -4,7 +4,7 @@ target_link_libraries(git_testing PUBLIC git_backend)
 imlui_set_warnings(git_testing)
 imlui_set_hardening(git_testing)
 
-foreach(name source changing)
+foreach(name source changing remote)
     add_executable(git_${name}_tests ${name}_test.cpp)
     target_link_libraries(git_${name}_tests PRIVATE git_testing)
     imlui_set_skins(git_${name}_tests none)
