@@ -192,7 +192,8 @@ export {
             std::ifstream file{entry.path(), std::ios::binary};
             std::string text{std::istreambuf_iterator{file}, {}};
             text += std::format("{}", entry.last_write_time().time_since_epoch().count());
-            out[entry.path().generic_string()] = std::move(text);
+            const std::u8string path = entry.path().generic_u8string();
+            out[{path.begin(), path.end()}] = std::move(text);
         }
         return out;
     }
