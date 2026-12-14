@@ -53,7 +53,8 @@
       "displayName": "Clang Release on Linux, shipped: everything embedded, libc++ included, no source paths",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_EXE_LINKER_FLAGS": "-stdlib=libc++ -static-libstdc++ -static-libgcc",
+        "CMAKE_CXX_STANDARD_LIBRARIES": "-l:libc++.a -l:libc++abi.a",
+        "CMAKE_EXE_LINKER_FLAGS": "-nostdlib++ -static-libgcc",
         "IMLUI_DEV_PATHS": "OFF"
       }
     },
