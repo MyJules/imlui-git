@@ -53,3 +53,7 @@ end)
 test("a date the system doesn't know is still shown", function()
     expect(format.date(999999999999999999)):eq("@999999999999999999, now")
 end)
+
+test("wide characters in a pane that is almost too narrow", function()
+    expect(lines(" 幅の", 2)):eq(" \n幅\nの")
+end)

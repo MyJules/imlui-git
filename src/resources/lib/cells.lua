@@ -73,7 +73,7 @@ end
 --- after the first start with.
 function M.wrap(text, columns, hang)
     columns = math.max(2, columns) -- a wide character
-    if not hang or #hang > columns // 2 then hang = "" end
+    if not hang or #hang > columns // 2 or columns - #hang < 2 then hang = "" end
     local lines = {}
     while true do
         local bytes = fitting(text, columns)
