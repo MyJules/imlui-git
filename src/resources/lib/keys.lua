@@ -40,6 +40,7 @@ local KEYS = {
     { { "R" }, reverting.file, inChanges, help = { CHANGES, "r", "Revert the file to what is staged, or a staged one to the last commit; delete an untracked one. It asks first" } },
     { { "Shift+R" }, reverting.all, inChanges, help = { CHANGES, "R", "Revert all that isn't staged; when nothing is left there, all that is" } },
     { { "C" }, writing.open, inChanges, help = { CHANGES, "c", "Commit what is staged" } },
+    { { "Shift+A" }, writing.amend, inChanges, help = { CHANGES, "A", "Amend the last commit: its message, or with what is staged" } },
     { { "X" }, remote.abortMerge, inChanges, help = { CHANGES, "x", "Abort a merge" } },
     { { "S" }, branches.switch, inBranches, help = { BRANCHES, "s", "Switch to the branch" } },
     { { "N" }, new_branch.open, notTyping, help = { BRANCHES, "n", "New branch, from the selected branch or commit" } },
@@ -113,7 +114,7 @@ function M.hints()
     local out = {}
     local function add(key, what, run) if what then out[#out + 1] = { key = key, what = what, run = run } end end
     if s.box ~= "" then
-        add("Enter", ({ commit = "commit (Summary)", branch = "create" })[s.box])
+        add("Enter", ({ commit = writing.amending and "amend (Summary)" or "commit (Summary)", branch = "create" })[s.box])
         if s.box == "help" then add("\u{2191}\u{2193}", help.scrolls() and "scroll" or nil) end
         add("Tab", s.box ~= "problem" and s.box ~= "help" and "next" or nil)
         add("Esc", "close")
@@ -145,6 +146,7 @@ function M.hints()
     add("a", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
     add("r", free and inChanges() and reverting.verb() or nil, reverting.file)
     add("R", free and inChanges() and reverting.allVerb() or nil, reverting.all)
+    add("A", free and inChanges() and not writing.amendObstacle() and "amend" or nil, writing.amend)
     add("\u{2190}\u{2192}", inDiff() and "sideways" or nil)
     if free then
         add("p", remote.canPull() and "pull" or nil, remote.pull)
