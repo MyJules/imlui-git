@@ -647,6 +647,97 @@ void testLineEnds() {
     same(read(repo, "a"), "1\r\n2\r\n3\r\n", "as it was");
 }
 
+/// Files changed at random, of which a part goes and comes back: nothing is lost, whatever the mix.
+/// IMLUI_GIT_ROUNDS and IMLUI_GIT_SEED make more and other ones.
+void testAtRandom() {
+    const auto number = [](const char* name, unsigned otherwise) {
+        for (const auto& [key, value] : wrap::environment())
+            if (key == name) std::from_chars(value.data(), value.data() + value.size(), otherwise);
+        return otherwise;
+    };
+    Repo repo{"stash at random"};
+    auto source = repo.source();
+    const std::vector<std::string> names{"a", "b", "dir/c", "dir/d", "new1", "other/new2"};
+    for (std::size_t i = 0; i < 4; ++i)
+        repo.write(names[i], lines(1, 12));
+    repo.commit("First");
+    const unsigned first = number("IMLUI_GIT_SEED", 1);
+    int refused = 0, conflicted = 0, rounds = 0;
+    for (unsigned seed = first; seed < first + number("IMLUI_GIT_ROUNDS", 12); ++seed, ++rounds) {
+        std::mt19937 random{seed};
+        const auto upTo = [&](unsigned n) { return random() % n; };
+        const auto edit = [&](const std::string& name) {
+            const fs::path file = repo.folder.path / name;
+            if (!fs::exists(file)) return repo.write(name, lines(1, 3));
+            if (upTo(6) == 0) {
+                fs::remove(file);
+                return;
+            }
+            std::vector<std::string> text;
+            for (const auto line : std::views::split(read(repo, name), '\n'))
+                text.emplace_back(std::string_view{line});
+            const std::size_t at = upTo(static_cast<unsigned>(text.size()));
+            switch (upTo(3)) {
+            case 0: text[at] += " changed " + std::to_string(upTo(100)); break;
+            case 1: text.insert(text.begin() + static_cast<std::ptrdiff_t>(at), "more " + std::to_string(upTo(100))); break;
+            default: text.erase(text.begin() + static_cast<std::ptrdiff_t>(at)); break;
+            }
+            std::string out;
+            for (std::size_t i = 0; i < text.size(); ++i)
+                out += (i == 0 ? "" : "\n") + text[i];
+            repo.write(name, out);
+        };
+        const auto about = [&](std::string_view what) { return std::format("seed {}: {}", seed, what); };
+
+        repo.git({"reset", "-q", "--hard"});
+        repo.git({"clean", "-q", "-fdx"});
+        repo.git({"stash", "clear"});
+        for (const std::string& name : names) {
+            if (upTo(3) != 0) edit(name);
+            if (upTo(2) == 0) repo.git({"add", "-A"});
+            if (upTo(3) == 0) edit(name);
+        }
+        const Files before = all(repo);
+        const std::string& name = names[upTo(static_cast<unsigned>(names.size()))];
+        const bool staged = upTo(2) == 0;
+        const std::string error = staged ? stashStaged(source) : stashFile(source, name);
+        if (!error.empty()) {
+            ++refused;
+            sameFiles(all(repo), before, about("refused: " + error));
+            same(stashes(source).size(), 0uz, about("no stash then"));
+            continue;
+        }
+        const Files left = all(repo);
+        if (staged)
+            check(repo.git({"diff", "--cached", "--name-only"}).empty(), about("nothing is staged"));
+        else
+            sameFiles(all(repo, {name}), [&] { Files others = before; others.erase(name); return others; }(),
+                      about("the others stay"));
+        same(unstash(source, true), "", about("it comes back"));
+        sameFiles(all(repo), before, about("as it was"));
+
+        // Once more, beside what is changed then.
+        repo.git({"stash", "clear"});
+        same(staged ? stashStaged(source) : stashFile(source, name), "", about("once more"));
+        sameFiles(all(repo), left, about("the same"));
+        for (int i = 0; i < 2; ++i)
+            edit(names[upTo(static_cast<unsigned>(names.size()))]);
+        if (upTo(2) == 0) repo.git({"add", "-A"});
+        const Files mine = all(repo);
+        git::Unstashed came;
+        const std::string id = stashes(source).at(0).id;
+        if (const std::string why = errorOf([&] { came = source.unstash(id, false, {}); }); !why.empty()) {
+            ++refused;
+            sameFiles(all(repo), mine, about("not brought back: " + why));
+            same(stashes(source).size(), 1uz, about("it is kept"));
+        } else {
+            conflicted += !came.conflicts.empty();
+            same(stashes(source).size(), came.conflicts.empty() ? 0uz : 1uz, about("kept only with conflicts"));
+        }
+    }
+    std::cout << std::format("at random: {} rounds, {} refused, {} with conflicts\n", rounds, refused, conflicted);
+}
+
 } // namespace
 
 int main() {
@@ -664,6 +755,7 @@ int main() {
                                                              {"parts left alone", testPartsLeftAlone},
                                                              {"a locked file", testLockedFile},
                                                              {"odd files", testOddFiles},
-                                                             {"nobody", testNobody}};
+                                                             {"nobody", testNobody},
+                                                             {"at random", testAtRandom}};
     return runTests(tests);
 }
