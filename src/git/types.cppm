@@ -79,7 +79,24 @@ struct Diff {
     std::vector<DiffLine> lines;
     bool binary = false;
     bool truncated = false; ///< longer than is shown
+    std::string stamp;      ///< names this very diff, for staging lines of it; "" when that can't be done
     bool operator==(const Diff&) const = default;
+};
+
+/// The commit an amend would replace.
+struct LastCommit {
+    std::string id;
+    std::string shortId;
+    std::string message; ///< whole
+    std::string pushed;  ///< a remote's branch that has it already, "origin/main"; "" when none does
+    bool operator==(const LastCommit&) const = default;
+};
+
+/// What tells that something was changed, by whomever: another text than before.
+struct Signs {
+    std::string history; ///< of HEAD, the branches, the tags, a merge
+    std::string files;   ///< of the index and the work tree
+    bool operator==(const Signs&) const = default;
 };
 
 /// A branch or a tag.
@@ -293,7 +310,19 @@ export template <> struct imlui::LuaFields<git::Diff> {
     static constexpr std::string_view name = "GitDiff";
     static constexpr std::tuple fields{imlui::field("lines", &git::Diff::lines),
                                        imlui::field("binary", &git::Diff::binary),
-                                       imlui::field("truncated", &git::Diff::truncated)};
+                                       imlui::field("truncated", &git::Diff::truncated),
+                                       imlui::field("stamp", &git::Diff::stamp)};
+};
+export template <> struct imlui::LuaFields<git::LastCommit> {
+    static constexpr std::string_view name = "GitLastCommit";
+    static constexpr std::tuple fields{
+        imlui::field("id", &git::LastCommit::id), imlui::field("shortId", &git::LastCommit::shortId),
+        imlui::field("message", &git::LastCommit::message), imlui::field("pushed", &git::LastCommit::pushed)};
+};
+export template <> struct imlui::LuaFields<git::Signs> {
+    static constexpr std::string_view name = "GitSigns";
+    static constexpr std::tuple fields{imlui::field("history", &git::Signs::history),
+                                       imlui::field("files", &git::Signs::files)};
 };
 export template <> struct imlui::LuaFields<git::Ref> {
     static constexpr std::string_view name = "GitRef";

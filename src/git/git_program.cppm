@@ -25,6 +25,13 @@ public:
     RevertPlan revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) override;
     void revert(const RevertPlan& plan, std::stop_token stop) override;
     std::string makeCommit(const std::string& message, std::stop_token stop) override;
+    Signs signs(std::stop_token stop) override;
+    LastCommit lastCommit(std::stop_token stop) override;
+    void stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                    std::stop_token stop) override;
+    void unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                      std::stop_token stop) override;
+    std::string amend(const std::string& id, const std::string& message, std::stop_token stop) override;
     std::string preparedMessage(std::stop_token stop) override;
     void fetch(bool all, const Progress& progress, std::stop_token stop) override;
     Pulled integrate(PullWay way, std::stop_token stop) override;
@@ -452,6 +459,18 @@ std::string GitProgram::makeCommit(const std::string& message, std::stop_token s
             throw std::runtime_error{std::format("{}\n\nThe message was:\n\n{}", error.what(), message)};
         }
     });
+}
+
+Signs GitProgram::signs(std::stop_token) { return {}; }
+LastCommit GitProgram::lastCommit(std::stop_token) { throw std::runtime_error{"Not yet"}; }
+void GitProgram::stageLines(const std::string&, const std::string&, const std::vector<int>&, std::stop_token) {
+    throw std::runtime_error{"Not yet"};
+}
+void GitProgram::unstageLines(const std::string&, const std::string&, const std::vector<int>&, std::stop_token) {
+    throw std::runtime_error{"Not yet"};
+}
+std::string GitProgram::amend(const std::string&, const std::string&, std::stop_token) {
+    throw std::runtime_error{"Not yet"};
 }
 
 std::string GitProgram::preparedMessage(std::stop_token stop) {

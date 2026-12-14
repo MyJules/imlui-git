@@ -30,6 +30,13 @@ public:
     git::RevertPlan revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) override;
     void revert(const git::RevertPlan& plan, std::stop_token stop) override;
     std::string makeCommit(const std::string& message, std::stop_token stop) override;
+    git::Signs signs(std::stop_token stop) override;
+    git::LastCommit lastCommit(std::stop_token stop) override;
+    void stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                    std::stop_token stop) override;
+    void unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                      std::stop_token stop) override;
+    std::string amend(const std::string& id, const std::string& message, std::stop_token stop) override;
     std::string preparedMessage(std::stop_token stop) override;
     void fetch(bool all, const git::Progress& progress, std::stop_token stop) override;
     git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
@@ -319,7 +326,7 @@ git::CommitDetails Repository::commit(const std::string& id, std::stop_token sto
 git::Diff Repository::commitDiff(const std::string& id, const std::string& path, std::stop_token stop) {
     const int n = numberOf(id);
     answer(std::format("diff {} {}", n, path), stop);
-    if (path.ends_with(".png")) return {{}, true, false};
+    if (path.ends_with(".png")) return {{}, true, false, ""};
     if (path == "tools/run") return {};
     git::Diff d = diffOf(path, n == 1 ? 20000 : 30);
     if (n == 0 && path == "src/old/legacy.cpp")
@@ -336,7 +343,9 @@ std::vector<git::WorkFile> Repository::status(std::stop_token stop) {
 
 git::Diff Repository::workDiff(const std::string& path, bool staged, std::stop_token stop) {
     answer(std::format("workdiff {} {}", path, staged ? "staged" : "unstaged"), stop);
-    return diffOf(staged ? "what is staged" : "what isn't", 30);
+    git::Diff diff = diffOf(staged ? "what is staged" : "what isn't", 30);
+    diff.stamp = "1";
+    return diff;
 }
 
 std::vector<git::Ref> Repository::refs(std::stop_token stop) {
@@ -491,6 +500,32 @@ std::string Repository::makeCommit(const std::string& message, std::stop_token s
     }
     std::erase_if(m_files, [](const git::WorkFile& file) { return !file.unstaged; });
     return commitAt(head()).shortId;
+}
+
+git::Signs Repository::signs(std::stop_token stop) {
+    answer("signs", stop);
+    return {};
+}
+
+git::LastCommit Repository::lastCommit(std::stop_token stop) {
+    answer("lastCommit", stop);
+    const git::Commit commit = commitNow(head());
+    return {commit.id, commit.shortId, commit.subject + "\n", ""};
+}
+
+std::string Repository::amend(const std::string& id, const std::string& message, std::stop_token stop) {
+    answer(std::format("amend {} {}", numberOf(id), message), stop);
+    return commitAt(head()).shortId;
+}
+
+void Repository::stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                            std::stop_token stop) {
+    answer(std::format("stageLines {} {} {}", path, stamp, lines), stop);
+}
+
+void Repository::unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                              std::stop_token stop) {
+    answer(std::format("unstageLines {} {} {}", path, stamp, lines), stop);
 }
 
 std::string Repository::preparedMessage(std::stop_token stop) {

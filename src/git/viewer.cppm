@@ -28,14 +28,19 @@ public:
     imlui::Future<std::vector<WorkFile>> status();
     imlui::Future<Diff> workDiff(std::string path, bool staged);
     imlui::Future<std::vector<Ref>> refs();
+    imlui::Future<Signs> signs();
+    imlui::Future<LastCommit> lastCommit();
 
     imlui::Future<void> stage(std::vector<std::string> paths);
     imlui::Future<void> unstage(std::vector<std::string> paths);
+    imlui::Future<void> stageLines(std::string path, std::string stamp, std::vector<int> lines);
+    imlui::Future<void> unstageLines(std::string path, std::string stamp, std::vector<int> lines);
     imlui::Future<void> stageAll();
     imlui::Future<void> unstageAll();
     imlui::Future<RevertPlan> revertPlan(std::vector<std::string> paths, bool staged);
     imlui::Future<void> revert(RevertPlan plan);
     imlui::Future<std::string> makeCommit(std::string message);
+    imlui::Future<std::string> amend(std::string id, std::string message);
     imlui::Future<std::string> preparedMessage();
     imlui::Future<void> fetch(bool all);
     imlui::Future<Pulled> integrate(PullWay way);
@@ -78,11 +83,20 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("What is staged in a file, or what isn't yet.")
         .method("refs", &Viewer::refs)
         .doc("Branches, remote branches and tags.")
+        .method("signs", &Viewer::signs)
+        .doc("Texts that are others once something has changed in the history or in the files.")
+        .method("lastCommit", &Viewer::lastCommit)
+        .doc("The commit `amend` would replace. Fails when there is none, or while a merge waits for its commit.")
         .method("stage", &Viewer::stage, {"paths"})
         .doc("Stages files as they are on the disk, which also says that a conflict is resolved. The calls that change "
              "the repository wait for each other, and one that has begun is finished, also when the app quits.")
         .method("unstage", &Viewer::unstage, {"paths"})
         .doc("Puts files back in the index as they were committed.")
+        .method("stageLines", &Viewer::stageLines, {"path", "stamp", "lines"})
+        .doc("Stages some of the added and deleted lines of `workDiff(path, false)`, by their places in its `lines`. "
+             "Fails when the file has changed since: `stamp` is that diff's.")
+        .method("unstageLines", &Viewer::unstageLines, {"path", "stamp", "lines"})
+        .doc("The same with `workDiff(path, true)`: they are only in the file then.")
         .method("stageAll", &Viewer::stageAll)
         .doc("Stages all but the files in conflict.")
         .method("unstageAll", &Viewer::unstageAll)
@@ -94,6 +108,9 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("Does what the plan says with its files, and with no others. What they had can't be got back.")
         .method("makeCommit", &Viewer::makeCommit, {"message"})
         .doc("Commits what is staged; answers with the new commit's short id.")
+        .method("amend", &Viewer::amend, {"id", "message"})
+        .doc("Replaces the last commit, if it is still the one with this id, by one with this message and what is "
+             "staged; answers with its short id.")
         .method("preparedMessage", &Viewer::preparedMessage)
         .doc("The message git has ready for the next commit, as for a merge; an empty one without.")
         .method("fetch", &Viewer::fetch, {"all"})
@@ -141,6 +158,12 @@ imlui::Future<Diff> Viewer::workDiff(std::string path, bool staged) {
 imlui::Future<std::vector<Ref>> Viewer::refs() {
     return runAsync([source = m_source](std::stop_token stop) { return source->refs(stop); });
 }
+imlui::Future<Signs> Viewer::signs() {
+    return runAsync([source = m_source](std::stop_token stop) { return source->signs(stop); });
+}
+imlui::Future<LastCommit> Viewer::lastCommit() {
+    return runAsync([source = m_source](std::stop_token stop) { return source->lastCommit(stop); });
+}
 
 imlui::Future<void> Viewer::stage(std::vector<std::string> paths) {
     return runAsync(
@@ -149,6 +172,14 @@ imlui::Future<void> Viewer::stage(std::vector<std::string> paths) {
 imlui::Future<void> Viewer::unstage(std::vector<std::string> paths) {
     return runAsync(
         [source = m_source, paths = std::move(paths)](std::stop_token stop) { source->unstage(paths, stop); });
+}
+imlui::Future<void> Viewer::stageLines(std::string path, std::string stamp, std::vector<int> lines) {
+    return runAsync([source = m_source, path = std::move(path), stamp = std::move(stamp),
+                     lines = std::move(lines)](std::stop_token stop) { source->stageLines(path, stamp, lines, stop); });
+}
+imlui::Future<void> Viewer::unstageLines(std::string path, std::string stamp, std::vector<int> lines) {
+    return runAsync([source = m_source, path = std::move(path), stamp = std::move(stamp), lines = std::move(lines)](
+                        std::stop_token stop) { source->unstageLines(path, stamp, lines, stop); });
 }
 imlui::Future<void> Viewer::stageAll() {
     return runAsync([source = m_source](std::stop_token stop) { source->stageAll(stop); });
@@ -167,6 +198,11 @@ imlui::Future<void> Viewer::revert(RevertPlan plan) {
 imlui::Future<std::string> Viewer::makeCommit(std::string message) {
     return runAsync([source = m_source, message = std::move(message)](std::stop_token stop) {
         return source->makeCommit(message, stop);
+    });
+}
+imlui::Future<std::string> Viewer::amend(std::string id, std::string message) {
+    return runAsync([source = m_source, id = std::move(id), message = std::move(message)](std::stop_token stop) {
+        return source->amend(id, message, stop);
     });
 }
 imlui::Future<std::string> Viewer::preparedMessage() {
