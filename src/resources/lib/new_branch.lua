@@ -21,6 +21,10 @@ end
 function M.canStart() return selected() ~= nil end
 
 function M.open()
+    if M.making then
+        app.state.box = "branch"
+        return
+    end
     if work.isTaken() or not M.canStart() then return end
     start, M.from = selected()
     M.name, M.problem = "", ""
