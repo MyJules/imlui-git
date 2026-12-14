@@ -14,6 +14,7 @@ import git.parse;
 import git.path_text;
 import git.pick_lines;
 import git.revert;
+import git.queries;
 import git.runner;
 import git.source;
 import git.stash_part;
@@ -74,10 +75,6 @@ private:
     std::string newestStash();
     /// Stashes only what is staged or only one file, on top of the commit `head`.
     void stashPart(const StashRequest& request, const std::string& head);
-    /// The changed files, each with its own change: a rename is two of them.
-    std::vector<Changed> changed();
-    /// What two commits or trees have different.
-    std::vector<Changed> between(const std::string& before, const std::string& after);
     std::string commitTree(const std::string& tree, const std::vector<std::string>& parents,
                            const std::string& message);
     /// The file's text `ours` with what makes another version of it out of the version `base`; nullopt when both have
@@ -89,8 +86,8 @@ private:
         std::string was, now;
     };
     using Rewrites = std::map<std::string, Rewrite>;
-    /// What becomes of the files that a stash changes, as `stashed` says, and that are changed on the disk too, in other
-    /// lines. Empty also when one of them can't have both.
+    /// What becomes of the files that a stash changes, as `stashed` says, and that are changed on the disk too, in
+    /// other lines. Empty also when one of them can't have both.
     Rewrites besideChanges(const std::vector<Changed>& stashed, const std::vector<Changed>& here);
     /// The stash `id` with the files `left` unchanged; `files`: all it changes.
     std::string without(const std::string& id, std::vector<Changed> files, const Rewrites& left);
@@ -103,8 +100,6 @@ private:
     void reset(const std::vector<std::string>& names);
     /// What a revert would do with files as they are now.
     std::vector<RevertFile> toRevert(const std::vector<std::string>& names, bool staged, const std::stop_token& stop);
-    /// Those of `names` that git is told to ignore, whether it tracks them or not.
-    std::vector<std::string> ignored(const std::vector<std::string>& names);
     /// Deletes files if they are untracked, and the folders that leaves empty. Adds why it couldn't to `said`.
     void clean(const std::vector<std::string>& names, std::string& said);
     /// Returns why it couldn't, "" if it could.
@@ -121,25 +116,13 @@ private:
     std::vector<std::string> takenOut();
     /// Throws when git would overwrite a file it doesn't know, with what is brought in.
     void keepOthersFiles(Arrivals arrivals);
-    std::vector<std::string> conflicts();
 
-    /// The value of a setting in lower case; "" without one.
-    std::string setting(const std::string& name, const std::stop_token& stop = {});
-    int count(Arguments revisions, const std::stop_token& stop = {});
-    /// The commit `revision` names, "" when there is none.
-    std::string commitAt(const std::string& revision, const std::stop_token& stop = {});
     /// How many commits of `there` aren't in `branch`, which is at the commit `id`, and never were by its reflog.
     /// Nothing when git can't tell.
     std::optional<int> neverIn(const std::string& branch, const std::string& id, const std::string& there,
                                const std::stop_token& stop);
-    /// The branch that is checked out; throws without one.
-    std::string branch(const std::stop_token& stop = {});
     /// What for-each-ref prints of a branch; "" for one without commits.
     std::string fieldsOf(const std::string& branch, std::string_view format, const std::stop_token& stop = {});
-    /// A ref's whole name; throws when there is none.
-    std::string fullName(RefKind kind, const std::string& name);
-    /// "origin/topic" as the remote and the branch's name there.
-    std::pair<std::string, std::string> splitRemote(const std::string& name);
     /// Throws when another commit can't be brought into the checked out branch now. Returns that one's name.
     std::string branchToChange();
     /// The same when it isn't the branch the user was asked about, at the same commit.
@@ -163,14 +146,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/// For `--pathspec-from-file=-`.
-std::string pathspecs(const std::vector<std::string>& paths) {
-    std::string out;
-    for (const std::string& path : paths)
-        (out += path) += '\0';
-    return out;
-}
-
 /// Whether a file has lines as git writes them around a conflict.
 bool hasMarkers(const fs::path& path) {
     std::error_code ec;
@@ -179,14 +154,6 @@ bool hasMarkers(const fs::path& path) {
     for (std::string line; std::getline(file, line);)
         if (line.starts_with("<<<<<<< ") || line.starts_with("||||||| ") || line.starts_with(">>>>>>> ")) return true;
     return false;
-}
-
-std::string listed(std::string text, const std::vector<std::string>& paths) {
-    constexpr std::size_t most = 20;
-    for (const std::string& path : paths | std::views::take(most))
-        text += "\n  " + cleanText(path);
-    if (paths.size() > most) text += std::format("\n  and {} more", paths.size() - most);
-    return text;
 }
 
 /// A folder among git's own for files that are needed for a moment, as an index of one's own.
@@ -227,19 +194,9 @@ std::string commitsOfSteps(const std::string& steps) {
     return ids;
 }
 
-constexpr std::string_view heads = "refs/heads/";
-
-std::string_view prefixOf(RefKind kind) {
-    return kind == RefKind::Remote ? "refs/remotes/" : kind == RefKind::Tag ? "refs/tags/" : heads;
-}
-
 /// What tells a long text from another one.
 std::string digest(std::string_view text) {
     return std::format("{:x} {:x}", text.size(), std::hash<std::string_view>{}(text));
-}
-
-bool isOff(std::string_view setting) {
-    return setting == "false" || setting == "no" || setting == "off" || setting == "0";
 }
 
 } // namespace
@@ -247,18 +204,9 @@ bool isOff(std::string_view setting) {
 GitProgram::GitProgram(fs::path folder, wrap::Environment environment)
     : GitReader{std::move(folder), std::move(environment)} {}
 
-std::vector<std::string> GitProgram::conflicts() {
-    std::vector<std::string> paths;
-    // Up to three entries for each: "mode id stage\tpath".
-    for (const std::string& entry : parseNames(m_git.readText({"ls-files", "--unmerged", "-z"})))
-        if (std::string path = entry.substr(entry.find('\t') + 1); paths.empty() || paths.back() != path)
-            paths.push_back(std::move(path));
-    return paths;
-}
-
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "staging", [&] {
-        const std::vector<std::string> conflicted = conflicts();
+        const std::vector<std::string> conflicted = conflicts(m_git);
         std::vector<std::string> names;
         for (const std::string& path : paths) {
             names.push_back(gitPath(path));
@@ -272,7 +220,7 @@ void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token st
 
 void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "unstaging", [&] {
-        const std::vector<std::string> conflicted = conflicts();
+        const std::vector<std::string> conflicted = conflicts(m_git);
         std::vector<std::string> names;
         for (const std::string& path : paths) {
             names.push_back(gitPath(path));
@@ -285,9 +233,9 @@ void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token 
 
 void GitProgram::stageAll(std::stop_token stop) {
     m_changes.run(stop, "staging", [&] {
-        if (conflicts().empty()) return m_git.changeOrThrow({"add", "--all"});
+        if (conflicts(m_git).empty()) return m_git.changeOrThrow({"add", "--all"});
         std::vector<std::string> names;
-        for (const WorkFile& file : workFiles("normal", {})) {
+        for (const WorkFile& file : workFiles(m_git, Untracked::ByFolder)) {
             if (!file.unstaged || file.unstaged == Change::Conflicted) continue;
             names.push_back(file.path);
             if (file.unstaged == Change::Renamed) names.push_back(file.oldPath);
@@ -299,7 +247,7 @@ void GitProgram::stageAll(std::stop_token stop) {
 void GitProgram::unstageAll(std::stop_token stop) {
     m_changes.run(stop, "unstaging", [&] {
         std::vector<std::string> names;
-        for (const WorkFile& file : workFiles("no", {})) {
+        for (const WorkFile& file : workFiles(m_git, Untracked::None)) {
             if (!file.staged || file.unstaged == Change::Conflicted) continue;
             names.push_back(file.path);
             if (!file.oldPath.empty()) names.push_back(file.oldPath);
@@ -311,45 +259,33 @@ void GitProgram::unstageAll(std::stop_token stop) {
 void GitProgram::add(const std::vector<std::string>& names) {
     if (!names.empty())
         m_git.changeOrThrow({"--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"},
-                     pathspecs(names));
+                            pathspecs(names));
 }
 
 void GitProgram::reset(const std::vector<std::string>& names) {
     // Never without names: git would forget that a merge is going on.
     if (!names.empty())
-        m_git.changeOrThrow({"--literal-pathspecs", "reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"},
-                     pathspecs(names));
+        m_git.changeOrThrow(
+            {"--literal-pathspecs", "reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"},
+            pathspecs(names));
 }
 
 std::vector<RevertFile> GitProgram::toRevert(const std::vector<std::string>& names, bool staged,
                                              const std::stop_token& stop) {
-    const GitSays says{// Without renames: then each path has its own change.
-                       .status = m_git.readText({"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all",
-                                       "--ignore-submodules=dirty"},
-                                      stop),
-                       .flags = m_git.readText({"ls-files", "-v", "-z"}, stop),
-                       .ignored = [&](const std::vector<std::string>& some) { return ignored(some); },
-                       .added =
-                           [&] {
-                               return parseNames(m_git.readText({"diff", "--cached", "--ita-visible-in-index", "--diff-filter=A",
-                                                       "--no-renames", "--name-only", "-z"},
-                                                      stop));
-                           }};
+    const GitSays says{
+        // Without renames: then each path has its own change.
+        .status = m_git.readText(
+            {"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"},
+            stop),
+        .flags = m_git.readText({"ls-files", "-v", "-z"}, stop),
+        .ignored = [&](const std::vector<std::string>& some) { return ignoredOf(m_git, some); },
+        .added =
+            [&] {
+                return parseNames(m_git.readText({"diff", "--cached", "--ita-visible-in-index", "--diff-filter=A",
+                                                  "--no-renames", "--name-only", "-z"},
+                                                 stop));
+            }};
     return revertFiles(says, names, staged, m_git.repository(stop).root);
-}
-
-std::vector<std::string> GitProgram::ignored(const std::vector<std::string>& names) {
-    if (names.empty()) return {};
-    // It takes no --literal-pathspecs. With the "./" no name is magic, and patterns aren't looked for.
-    std::vector<std::string> here;
-    for (const std::string& name : names)
-        here.push_back("./" + name);
-    const wrap::Output output = m_git.change({"check-ignore", "--no-index", "-z", "--stdin"}, pathspecs(here), wrap::Errors::Apart);
-    if (output.exitCode > 1) throw std::runtime_error{failureText(output.err, "git check-ignore")}; // 1: none
-    std::vector<std::string> found = parseNames(output.out);
-    for (std::string& name : found)
-        name.erase(0, 2);
-    return found;
 }
 
 RevertPlan GitProgram::revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) {
@@ -388,7 +324,8 @@ void GitProgram::revert(const RevertPlan& plan, std::stop_token stop) {
         }
         // While the index can't be written nothing is begun.
         if (!forgotten.empty() || !restored.empty()) m_git.changeOrThrow({"update-index", "--force-write-index"});
-        if (!forgotten.empty()) m_git.changeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs(forgotten));
+        if (!forgotten.empty())
+            m_git.changeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs(forgotten));
         this->reset(reset);
 
         std::string said; // why it didn't work
@@ -464,18 +401,15 @@ std::string GitProgram::amend(const std::string& id, const std::string& message,
 std::string GitProgram::writeCommit(const std::string& message, const std::optional<std::string>& amended,
                                     const std::stop_token& stop) {
     const auto commit = [&] {
-        if (amended && commitToAmend({}) != *amended)
+        if (amended && commitToAmend(m_git) != *amended)
             throw std::runtime_error{"The last commit is another one by now: look at it again"};
-        if (const auto files = conflicts(); !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
+        requireNoConflicts(m_git);
         // The message is UTF-8, whatever the user's config says of those typed elsewhere.
-        Arguments arguments{"-c",       "i18n.commitEncoding=UTF-8", "commit", "--quiet",
-                            "--file=-", "--cleanup=whitespace"};
+        Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "commit", "--quiet", "--file=-", "--cleanup=whitespace"};
         if (amended) {
             arguments.emplace_back("--amend");
             // git wouldn't change just the message of a commit that is empty already.
-            if (m_git.read({"diff", "--cached", "--quiet", "--ignore-submodules=none"}).exitCode == 0)
-                arguments.emplace_back("--allow-empty");
+            if (nothingStaged(m_git)) arguments.emplace_back("--allow-empty");
         }
         m_git.changeOrThrow(std::move(arguments), message);
         return firstLine(m_git.readText({"rev-parse", "--short", "HEAD"}));
@@ -515,7 +449,7 @@ void GitProgram::pick(const std::string& path, const std::string& stamp, const s
         if (inIndex.empty() ? staged || work.untracked : !entry.contains(" " + id + " ")) throw changed();
     }
     if (!known && !inIndex.empty()) throw whole; // the diff is of a file in the folder that this one replaces
-    if (work.untracked && !ignored({name}).empty()) throw std::runtime_error{"git is told to ignore " + path};
+    if (work.untracked && !ignoredOf(m_git, {name}).empty()) throw std::runtime_error{"git is told to ignore " + path};
 
     // The new file is written as it is, rather than by `git apply`: that has no say then in line ends, filters and
     // whitespace, by the user's config or the attributes, nor does it have to find the place again.
@@ -525,7 +459,7 @@ void GitProgram::pick(const std::string& path, const std::string& stamp, const s
         return m_git.changeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs({name}));
     const std::string blob = firstLine(m_git.changeText({"hash-object", "-w", "--stdin"}, now));
     std::string mode = inIndex.empty() ? other : inIndex;
-    if (work.untracked && isOff(setting("core.fileMode"))) mode = "100644"; // as `git add`
+    if (work.untracked && isOff(setting(m_git, "core.fileMode"))) mode = "100644"; // as `git add`
     Arguments arguments{"update-index", "--add"};
     // As `git add` a file takes the place of a folder that is gone. Nothing staged has to give way to one that returns.
     if (!staged) arguments.emplace_back("--replace");
@@ -535,9 +469,10 @@ void GitProgram::pick(const std::string& path, const std::string& stamp, const s
 
 Signs GitProgram::signs(std::stop_token stop) {
     const auto status = [&](std::string_view untracked) {
-        return m_git.readText({"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--show-stash", "-z", "--no-renames",
-                     "--ignore-submodules=dirty", std::format("--untracked-files={}", untracked)},
-                    stop);
+        return m_git.readText({"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--show-stash", "-z",
+                               "--no-renames", "--ignore-submodules=dirty",
+                               std::format("--untracked-files={}", untracked)},
+                              stop);
     };
     std::string says = status("all");
     std::vector<WorkFile> files = parseStatus(says).files;
@@ -549,10 +484,9 @@ Signs GitProgram::signs(std::stop_token stop) {
         history += says.substr(0, end);
         says.erase(0, end);
     }
-    history += m_git.readText(
-        {"for-each-ref", "--format=%(refname) %(objectname) %(upstream)", "refs/heads", "refs/remotes", "refs/tags",
-         "refs/stash"},
-        stop);
+    history += m_git.readText({"for-each-ref", "--format=%(refname) %(objectname) %(upstream)", "refs/heads",
+                               "refs/remotes", "refs/tags", "refs/stash"},
+                              stop);
     const fs::path own = m_git.repository(stop).own;
     std::error_code ec;
     for (const char* state : {"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"})
@@ -596,27 +530,17 @@ std::string GitProgram::newestStash() {
 void GitProgram::stash(const StashRequest& request, std::stop_token stop) {
     m_changes.run(stop, "the stash", [&] {
         // Nor is it the time for a stash when it isn't for an amend: git would forget the merge.
-        const std::string head = commitToAmend({});
-        if (const auto files = conflicts(); !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
+        const std::string head = commitToAmend(m_git);
+        requireNoConflicts(m_git);
         if (request.part != StashPart::Everything) return stashPart(request, head);
         const std::string before = newestStash();
-        Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "stash", "push", "--quiet",
-                            request.untracked ? "--include-untracked" : "--no-include-untracked"};
+        Arguments arguments{"-c",      "i18n.commitEncoding=UTF-8",
+                            "stash",   "push",
+                            "--quiet", request.untracked ? "--include-untracked" : "--no-include-untracked"};
         if (!request.message.empty()) arguments.push_back("--message=" + request.message);
         m_git.changeOrThrow(std::move(arguments));
         if (newestStash() == before) throw std::runtime_error{"There is nothing to stash"}; // no error for git
     });
-}
-
-std::vector<Changed> GitProgram::changed() {
-    return parseChanged(m_git.readText({"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all",
-                              "--ignore-submodules=dirty"}));
-}
-
-std::vector<Changed> GitProgram::between(const std::string& before, const std::string& after) {
-    return parseTrees(m_git.readText({"diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames",
-                            "--ignore-submodules=none", "--end-of-options", before, after}));
 }
 
 std::string GitProgram::commitTree(const std::string& tree, const std::vector<std::string>& parents,
@@ -634,8 +558,8 @@ std::string GitProgram::commitTree(const std::string& tree, const std::vector<st
     return firstLine(m_git.changeText(std::move(arguments), message + "\n", who));
 }
 
-std::optional<std::string> GitProgram::merged(const std::string& path, const std::string& ours,
-                                              const std::string& base, const std::string& other) {
+std::optional<std::string> GitProgram::merged(const std::string& path, const std::string& ours, const std::string& base,
+                                              const std::string& other) {
     const auto version = [&](const std::string& id, bool asOnDisk) {
         return m_git.changeText(asOnDisk ? Arguments{"cat-file", "--filters", "--path=" + path, id}
                                          : Arguments{"cat-file", "blob", id});
@@ -685,11 +609,11 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     const bool staged = request.part == StashPart::Staged;
     std::vector<std::string> asked;
     if (staged) {
-        for (Changed& file : changed())
+        for (Changed& file : changedFiles(m_git))
             if (file.staged != '.') asked.push_back(std::move(file.path));
     } else {
         asked.push_back(gitPath(request.path));
-        for (const WorkFile& file : workFiles("all", {}))
+        for (const WorkFile& file : workFiles(m_git, Untracked::Each))
             if (file.path == asked.front() && (file.staged == Change::Renamed || file.unstaged == Change::Renamed))
                 asked.push_back(file.oldPath);
     }
@@ -703,7 +627,7 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     Names names;
     for (const RevertFile& file : found)
         names.insert(file.path);
-    std::vector<Changed> files = changed();
+    std::vector<Changed> files = changedFiles(m_git);
     std::erase_if(files, [&](const Changed& file) { return !names.contains(file.path); });
 
     const Disk disk{m_git.repository().root};
@@ -753,7 +677,8 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     std::vector<Changed> indexed = files;
     std::erase_if(indexed, [](const Changed& file) { return file.staged == '.'; });
     m_git.changeText({"read-tree", head}, {}, index);
-    if (!indexed.empty()) m_git.changeText({"update-index", "-z", "--index-info"}, indexLines(indexed, &Changed::after), index);
+    if (!indexed.empty())
+        m_git.changeText({"update-index", "-z", "--index-info"}, indexLines(indexed, &Changed::after), index);
     const std::string inIndex = tree();
     std::string inFiles = inIndex, inUntracked;
     if (!staged && !tracked.empty()) {
@@ -767,9 +692,10 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     }
     // With the messages `git stash` would write: it goes by them, and so does GitReader::untrackedOf().
     const std::string ref = firstLine(m_git.read({"symbolic-ref", "--quiet", "HEAD"}).out);
-    const std::string branch = ref.starts_with(heads) ? ref.substr(heads.size()) : "(no branch)";
+    const std::string branch = ref.starts_with(branchRefs) ? ref.substr(branchRefs.size()) : "(no branch)";
     const std::string on =
-        branch + ": " + firstLine(m_git.readText({"log", "-1", "--no-color", "--no-decorate", "--format=%h %s", head, "--"}));
+        branch + ": " +
+        firstLine(m_git.readText({"log", "-1", "--no-color", "--no-decorate", "--format=%h %s", head, "--"}));
     std::vector<std::string> parents{head, commitTree(inIndex, {head}, "index on " + on)};
     if (!inUntracked.empty()) parents.push_back(commitTree(inUntracked, {}, "untracked files on " + on));
     const std::string message = request.message.empty() ? "WIP on " + on : "On " + branch + ": " + request.message;
@@ -813,9 +739,10 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     if (failed.empty()) return;
     for (std::string& path : failed)
         path = shownPath(path);
-    std::string problem = listed("The stash is made, but these files couldn't be written, so they still have what is in "
-                                 "it too:",
-                                 failed);
+    std::string problem =
+        listed("The stash is made, but these files couldn't be written, so they still have what is in "
+               "it too:",
+               failed);
     if (!said.empty()) problem += "\n\n" + failureText(said, "git restore");
     throw std::runtime_error{problem};
 }
@@ -827,8 +754,9 @@ std::string GitProgram::without(const std::string& id, std::vector<Changed> file
     m_git.changeText({"read-tree", id}, {}, index);
     m_git.changeText({"update-index", "-z", "--index-info"}, indexLines(files, &Changed::before), index);
     std::vector<std::string> parents{id + "^1", id + "^2"};
-    if (exists(id + "^3")) parents.push_back(id + "^3");
-    return commitTree(firstLine(m_git.changeText({"write-tree", "--missing-ok"}, {}, index)), parents, "A part of " + id);
+    if (exists(m_git, id + "^3")) parents.push_back(id + "^3");
+    return commitTree(firstLine(m_git.changeText({"write-tree", "--missing-ok"}, {}, index)), parents,
+                      "A part of " + id);
 }
 
 GitProgram::Rewrites GitProgram::besideChanges(const std::vector<Changed>& stashed, const std::vector<Changed>& here) {
@@ -849,9 +777,9 @@ GitProgram::Rewrites GitProgram::besideChanges(const std::vector<Changed>& stash
 
 std::string GitProgram::stashName(const std::string& id) {
     const std::vector<std::string> all =
-        exists("refs/stash")
-            ? parseNames(m_git.readText({"log", "-z", "--walk-reflogs", "--no-color", "--no-decorate", "--format=%H", "refs/stash", "--"}))
-            : std::vector<std::string>{};
+        exists(m_git, "refs/stash") ? parseNames(m_git.readText({"log", "-z", "--walk-reflogs", "--no-color",
+                                                                 "--no-decorate", "--format=%H", "refs/stash", "--"}))
+                                    : std::vector<std::string>{};
     const auto found = std::ranges::find(all, id);
     if (found == all.end()) throw std::runtime_error{"That stash isn't there any more"};
     return std::format("stash@{{{}}}", found - all.begin());
@@ -866,11 +794,10 @@ void GitProgram::dropStash(const std::string& id, std::stop_token stop) {
 Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token stop) {
     return m_changes.run(stop, "bringing a stash back", [&] {
         stashName(id); // it is there
-        if (const auto files = conflicts(); !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
+        requireNoConflicts(m_git);
         // git would find these in the way only after it has brought others back.
         std::vector<std::string> untracked;
-        if (exists(id + "^3")) {
+        if (exists(m_git, id + "^3")) {
             untracked = parseNames(m_git.readText({"ls-tree", "-r", "-z", "--name-only", id + "^3"}));
             const Disk disk{m_git.repository().root};
             std::vector<std::string> there;
@@ -880,7 +807,7 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
                 throw std::runtime_error{listed("The stash has untracked files that are there again:", there)};
         }
         const std::string base = id + "^1";
-        const std::vector<Changed> here = changed(), stashed = between(base, id);
+        const std::vector<Changed> here = changedFiles(m_git), stashed = changesBetween(m_git, base, id);
         Arrivals back{.paths = untracked, .renames = {}};
         for (const Changed& file : stashed)
             if (file.after.isThere()) back.paths.push_back(file.path);
@@ -901,17 +828,17 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
         };
         // What was staged is staged again here, file by file, rather than by git: that does it only for the whole
         // index, so not beside what is staged now. Where the file was committed anew since, it is git's to merge.
-        const bool nothingStaged = m_git.read({"diff", "--cached", "--quiet", "--ignore-submodules=none"}).exitCode == 0;
-        std::vector<Changed> again = between(base, id + "^2");
+        std::vector<Changed> again = changesBetween(m_git, base, id + "^2");
         const std::size_t all = again.size();
-        const std::vector<Changed> committed = between(base, "HEAD");
+        const std::vector<Changed> committed = changesBetween(m_git, base, "HEAD");
         std::erase_if(again, [&](const Changed& file) {
             const auto isIt = [&](const Changed& other) { return other.path == file.path; };
             return std::ranges::any_of(committed, isIt) ||
                    std::ranges::any_of(here, [&](const Changed& other) { return isIt(other) && other.staged != '.'; });
         });
-        // Only when nothing is staged: git empties the index first, and leaves it so if the files can't be brought back.
-        bool byGit = nothingStaged && again.size() < all;
+        // Only when nothing is staged: git empties the index first, and leaves it so if the files can't be brought
+        // back.
+        bool byGit = nothingStaged(m_git) && again.size() < all;
         reset(named);
         wrap::Output output = apply(byGit);
         if (byGit && output.exitCode != 0 && output.out.contains("without --index")) {
@@ -920,12 +847,12 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
         }
         if (!named.empty())
             m_git.changeOrThrow({"--literal-pathspecs", "add", "--intent-to-add", "--force", "--pathspec-from-file=-",
-                          "--pathspec-file-nul"},
-                         pathspecs(named));
+                                 "--pathspec-file-nul"},
+                                pathspecs(named));
         if (output.exitCode == 0 && !byGit && !again.empty())
             m_git.changeOrThrow({"update-index", "-z", "--index-info"}, indexLines(again, &Changed::after));
         Unstashed left;
-        if (output.exitCode != 0) left.conflicts = shownPaths(conflicts());
+        if (output.exitCode != 0) left.conflicts = shownPaths(conflicts(m_git));
         if (output.exitCode == 0 || !left.conflicts.empty()) {
             std::vector<std::string> failed = rewrite(rewrites);
             for (std::string& path : failed)
@@ -949,57 +876,28 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
 
 // Remotes
 
-std::string GitProgram::setting(const std::string& name, const std::stop_token& stop) {
-    const wrap::Output output = m_git.read({"config", "--get", name}, stop);
-    if (output.exitCode != 0) return {};
-    std::string value = firstLine(output.out);
-    if (value.empty()) // "name" alone is true, "name =" is false
-        return firstLine(m_git.read({"config", "--bool", "--get", name}, stop).out);
-    for (char& c : value)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return value;
-}
-
-int GitProgram::count(Arguments revisions, const std::stop_token& stop) {
-    revisions.insert(revisions.begin(), {"rev-list", "--count"});
-    const std::string out = m_git.readText(std::move(revisions), stop);
-    int number = 0;
-    std::from_chars(out.data(), out.data() + out.size(), number);
-    return number;
-}
-
-std::string GitProgram::commitAt(const std::string& revision, const std::stop_token& stop) {
-    return firstLine(m_git.read({"rev-parse", "--verify", "--quiet", "--end-of-options", revision + "^{commit}"}, stop).out);
-}
-
 std::optional<int> GitProgram::neverIn(const std::string& branch, const std::string& id, const std::string& there,
                                        const std::stop_token& stop) {
     // All the commits the branch was at: one that can be reached from any of them was in it. Git prints none without a
     // reflog. Of a very long one the newest entries do: what is older counts as never here, which only warns more.
-    const wrap::Output past = m_git.read({"log", "--walk-reflogs", "--max-count=10000", "--format=%H",
-                                   std::format("{}{}", heads, branch), "--"},
-                                  stop);
+    const wrap::Output past = m_git.read(
+        {"log", "--walk-reflogs", "--max-count=10000", "--format=%H", std::format("{}{}", branchRefs, branch), "--"},
+        stop);
     std::string revisions = std::format("{}\n^{}\n", there, id);
     for (const auto line : past.out | std::views::split('\n'))
         if (!line.empty()) revisions += std::format("^{}\n", std::string_view{line});
     // In one walk, and not as arguments: they may be too many for a command line. Nothing is to be fetched for it.
-    const wrap::Output output = m_git.change({"rev-list", "--count", "--ignore-missing", "--stdin"}, revisions, wrap::Errors::Apart,
-                                      {{"GIT_NO_LAZY_FETCH", "1"}});
+    const wrap::Output output = m_git.change({"rev-list", "--count", "--ignore-missing", "--stdin"}, revisions,
+                                             wrap::Errors::Apart, {{"GIT_NO_LAZY_FETCH", "1"}});
     int number = 0;
     const auto read = std::from_chars(output.out.data(), output.out.data() + output.out.size(), number);
     if (output.exitCode != 0 || read.ec != std::errc{}) return {};
     return number;
 }
 
-std::string GitProgram::branch(const std::stop_token& stop) {
-    const wrap::Output output = m_git.read({"symbolic-ref", "--quiet", "HEAD"}, stop);
-    const std::string name = firstLine(output.out);
-    if (output.exitCode != 0 || !name.starts_with(heads)) throw std::runtime_error{"HEAD is on no branch"};
-    return name.substr(heads.size());
-}
-
 std::string GitProgram::fieldsOf(const std::string& branch, std::string_view format, const std::stop_token& stop) {
-    return m_git.readText({"for-each-ref", std::format("--format={}", format), std::format("{}{}", heads, branch)}, stop);
+    return m_git.readText({"for-each-ref", std::format("--format={}", format), std::format("{}{}", branchRefs, branch)},
+                          stop);
 }
 
 void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop) {
@@ -1008,10 +906,10 @@ void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop)
         if (all) {
             arguments.emplace_back("--all");
         } else {
-            const std::string name = branch(stop);
+            const std::string name = currentBranch(m_git, stop);
             std::string remote = firstLine(fieldsOf(name, "%(upstream:remotename)", stop));
             // A branch without commits has no fields.
-            if (remote.empty() && !exists("HEAD", stop))
+            if (remote.empty() && !exists(m_git, "HEAD", stop))
                 remote = firstLine(m_git.read({"config", "--get", "branch." + name + ".remote"}, stop).out);
             if (remote.empty()) throw std::runtime_error{name + " has no upstream to pull from"};
             append(arguments, Arguments{"--end-of-options", remote});
@@ -1025,60 +923,62 @@ Pulled GitProgram::integrate(PullWay way, std::stop_token stop) {
     return m_changes.run(stop, "the pull", [&] {
         const std::string name = branchToChange();
         const std::string upstream = "@{upstream}";
-        if (!exists(upstream)) throw std::runtime_error{name + " has no upstream, or it is gone"};
+        if (!exists(m_git, upstream)) throw std::runtime_error{name + " has no upstream, or it is gone"};
 
-        std::string rebases = setting("branch." + name + ".rebase");
-        if (rebases.empty()) rebases = setting("pull.rebase");
-        const bool hasCommits = exists("HEAD");
+        std::string rebases = setting(m_git, "branch." + name + ".rebase");
+        if (rebases.empty()) rebases = setting(m_git, "pull.rebase");
+        const bool hasCommits = exists(m_git, "HEAD");
         Pulled pulled;
         pulled.usual = rebases.empty() || isOff(rebases) ? PullWay::Merge : PullWay::Rebase;
-        pulled.behind = count(hasCommits ? Arguments{"HEAD.." + upstream} : Arguments{upstream});
-        pulled.ahead = hasCommits ? count({upstream + "..HEAD"}) : 0;
+        pulled.behind = countCommits(m_git, hasCommits ? Arguments{"HEAD.." + upstream} : Arguments{upstream});
+        pulled.ahead = hasCommits ? countCommits(m_git, {upstream + "..HEAD"}) : 0;
         if (pulled.behind == 0) return pulled;
         if (pulled.ahead == 0) {
-            const bool forward = !hasCommits || pulled.usual == PullWay::Rebase || movesForward(setting("pull.ff"));
+            const bool forward =
+                !hasCommits || pulled.usual == PullWay::Rebase || movesForward(setting(m_git, "pull.ff"));
             return merge(std::move(pulled), upstream, forward, "git pull");
         }
         if (way == PullWay::Ask) {
             pulled.result = PullResult::Diverged;
             return pulled;
         }
-        return way == PullWay::Merge ? merge(std::move(pulled), upstream, false, "git pull")
-                                     : rebase(std::move(pulled), upstream, rebases == "merges" || rebases == "m",
-                                              "git pull --rebase");
+        return way == PullWay::Merge
+                   ? merge(std::move(pulled), upstream, false, "git pull")
+                   : rebase(std::move(pulled), upstream, rebases == "merges" || rebases == "m", "git pull --rebase");
     });
 }
 
 std::string GitProgram::branchToChange() {
-    if (merging({})) throw std::runtime_error{"A merge isn't finished: commit it first, or abort it"};
-    if (rebasing()) throw std::runtime_error{"A rebase isn't finished: continue it first, or abort it"};
-    return branch();
+    if (merging(m_git)) throw std::runtime_error{"A merge isn't finished: commit it first, or abort it"};
+    if (rebasing(m_git)) throw std::runtime_error{"A rebase isn't finished: continue it first, or abort it"};
+    return currentBranch(m_git);
 }
 
 void GitProgram::requireCheckout(const Checkout& asked) {
     if (cleanText(branchToChange()) != asked.branch)
         throw std::runtime_error{"Another branch is checked out by now, so nothing was done. Look at it again."};
-    if (commitAt("HEAD") != asked.id)
+    if (commitAt(m_git, "HEAD") != asked.id)
         throw std::runtime_error{asked.branch + " has other commits by now, so nothing was done. Look at it again."};
 }
 
 bool GitProgram::movesForward(std::string forward) {
-    if (forward.empty()) forward = setting("merge.ff");
+    if (forward.empty()) forward = setting(m_git, "merge.ff");
     return !isOff(forward);
 }
 
 Distance GitProgram::distance(RefKind kind, const std::string& name, std::stop_token stop) {
-    const std::string other = fullName(kind, name);
-    if (!exists("HEAD", stop)) throw std::runtime_error{"There is no commit yet"};
-    return {.ours = count({other + "..HEAD"}, stop),
-            .theirs = count({"HEAD.." + other}, stop),
-            .pushed = count({other + "..HEAD"}, stop) - count({"HEAD", "--not", other, "--remotes"}, stop)};
+    const std::string other = fullName(m_git, kind, name);
+    if (!exists(m_git, "HEAD", stop)) throw std::runtime_error{"There is no commit yet"};
+    return {.ours = countCommits(m_git, {other + "..HEAD"}, stop),
+            .theirs = countCommits(m_git, {"HEAD.." + other}, stop),
+            .pushed = countCommits(m_git, {other + "..HEAD"}, stop) -
+                      countCommits(m_git, {"HEAD", "--not", other, "--remotes"}, stop)};
 }
 
 Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, const Checkout& into, std::stop_token stop) {
     return m_changes.run(stop, "the merge", [&] {
         requireCheckout(into);
-        const std::string other = fullName(kind, name);
+        const std::string other = fullName(m_git, kind, name);
         const Distance apart = distance(kind, name, {});
         Pulled pulled;
         pulled.ahead = apart.ours;
@@ -1093,7 +993,7 @@ Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, const Checkout
 Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, const Checkout& rebased, std::stop_token stop) {
     return m_changes.run(stop, "the rebase", [&] {
         requireCheckout(rebased);
-        const std::string other = fullName(kind, name);
+        const std::string other = fullName(m_git, kind, name);
         const Distance apart = distance(kind, name, {});
         Pulled pulled;
         pulled.ahead = apart.ours;
@@ -1105,8 +1005,8 @@ Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, const Check
 }
 
 Arrivals GitProgram::arrivals(const std::string& before, const std::string& after) {
-    return parseArrivals(m_git.readText({"diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--find-renames", "--end-of-options",
-                               before, after}));
+    return parseArrivals(m_git.readText(
+        {"diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--find-renames", "--end-of-options", before, after}));
 }
 
 Arrivals GitProgram::arrivalsOf(const std::string& ids) {
@@ -1184,10 +1084,10 @@ Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForwa
         keepOthersFiles(std::move(all));
     }
     // What isn't committed isn't stashed. The last option is heeded only when the branch just moves forward.
-    const wrap::Output output = m_git.change({"merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "--no-autostash",
-                                       "--no-overwrite-ignore", "--end-of-options", other});
+    const wrap::Output output = m_git.change({"merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit",
+                                              "--no-autostash", "--no-overwrite-ignore", "--end-of-options", other});
     if (output.exitCode != 0) {
-        if (merging({})) pulled.files = shownPaths(conflicts());
+        if (merging(m_git)) pulled.files = shownPaths(conflicts(m_git));
         if (pulled.files.empty()) throw std::runtime_error{failureText(output.out, command)};
     }
     pulled.result = !pulled.files.empty() ? PullResult::Conflicts
@@ -1208,14 +1108,14 @@ Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerg
     if (output.exitCode == 0) return pulled;
 
     const std::string reason = failureText(output.out, command);
-    if (!rebasing()) {
+    if (!rebasing(m_git)) {
         std::vector<std::string> changed;
-        for (const WorkFile& file : workFiles("no", {}))
+        for (const WorkFile& file : workFiles(m_git, Untracked::None))
             changed.push_back(shownPath(file.path));
         if (!output.out.contains("cannot rebase") || changed.empty()) throw std::runtime_error{reason};
         throw std::runtime_error{listed("A rebase needs these to be committed or stashed first:", changed)};
     }
-    pulled.files = shownPaths(conflicts());
+    pulled.files = shownPaths(conflicts(m_git));
     pulled.result = PullResult::RebaseConflicts;
     if (!pulled.files.empty()) return pulled;
     m_git.changeOrThrow({"rebase", "--abort"});
@@ -1224,21 +1124,21 @@ Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerg
 
 Pulled GitProgram::continueRebase(bool skip, int step, std::stop_token stop) {
     return m_changes.run(stop, "the rebase", [&] {
-        if (!rebasing()) throw std::runtime_error{"There is no rebase to go on with"};
-        if (rebaseState({}).step != step)
+        if (!rebasing(m_git)) throw std::runtime_error{"There is no rebase to go on with"};
+        if (rebaseState(m_git).step != step)
             throw std::runtime_error{"The rebase is at another commit by now, so nothing was done. Look at it again."};
-        if (const auto files = conflicts(); !skip && !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
+        if (!skip) requireNoConflicts(m_git);
         Arrivals left = arrivalsLeft();
         if (skip) append(left.paths, takenOut());
         keepOthersFiles(std::move(left));
         // The messages stay as they are: git takes this for an editor that changes nothing, without running it.
-        const wrap::Output output = m_git.change({"rebase", skip ? "--skip" : "--continue"}, {}, wrap::Errors::Together, {{"GIT_EDITOR", ":"}});
+        const wrap::Output output =
+            m_git.change({"rebase", skip ? "--skip" : "--continue"}, {}, wrap::Errors::Together, {{"GIT_EDITOR", ":"}});
         Pulled pulled;
         pulled.result = PullResult::Rebased;
         // It also stops, as for no error, where the user's own list of steps says so.
-        if (output.exitCode == 0 && !rebasing()) return pulled;
-        pulled.files = shownPaths(conflicts());
+        if (output.exitCode == 0 && !rebasing(m_git)) return pulled;
+        pulled.files = shownPaths(conflicts(m_git));
         pulled.result = PullResult::RebaseConflicts;
         if (output.exitCode != 0 && pulled.files.empty())
             throw std::runtime_error{failureText(output.out, "git rebase --continue")};
@@ -1248,7 +1148,7 @@ Pulled GitProgram::continueRebase(bool skip, int step, std::stop_token stop) {
 
 void GitProgram::abortRebase(std::stop_token stop) {
     m_changes.run(stop, "aborting the rebase", [&] {
-        if (!rebasing()) throw std::runtime_error{"There is no rebase to abort"};
+        if (!rebasing(m_git)) throw std::runtime_error{"There is no rebase to abort"};
         const fs::path own = m_git.repository().own;
         std::string head; // where the branch was
         for (const char* folder : {"rebase-merge", "rebase-apply"})
@@ -1262,7 +1162,7 @@ void GitProgram::abortRebase(std::stop_token stop) {
 
 void GitProgram::abortMerge(std::stop_token stop) {
     m_changes.run(stop, "aborting the merge", [&] {
-        if (!merging({})) throw std::runtime_error{"There is no merge to abort"};
+        if (!merging(m_git)) throw std::runtime_error{"There is no merge to abort"};
         keepOthersFiles({.paths = takenOut(), .renames = {}});
         m_git.changeOrThrow({"merge", "--abort"});
     });
@@ -1270,8 +1170,8 @@ void GitProgram::abortMerge(std::stop_token stop) {
 
 PushPlan GitProgram::pushPlan(std::stop_token stop) {
     PushPlan plan;
-    plan.branch = branch(stop);
-    plan.remotes = remotes(stop);
+    plan.branch = currentBranch(m_git, stop);
+    plan.remotes = remotes(m_git, stop);
     if (plan.remotes.empty()) throw std::runtime_error{"There is no remote to push to: `git remote add` names one"};
     const auto fields = parseNames(fieldsOf(
         plan.branch, "%(push:remotename)%00%(push)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)%00",
@@ -1283,13 +1183,13 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
     const std::string tracked = std::format("refs/remotes/{}/", pushRemote);
     // push.default and the like may name another branch than the upstream.
     const bool other = !pushRemote.empty() && push.starts_with(tracked);
-    const bool follows = !remote.empty() && remote != "." && ref.starts_with(heads);
+    const bool follows = !remote.empty() && remote != "." && ref.starts_with(branchRefs);
     // As git, not to an upstream of another name by itself: a branch made from origin/main has that one.
-    const std::string usually = setting("push.default", stop);
-    const bool sameName = follows && ref.substr(heads.size()) == plan.branch;
+    const std::string usually = setting(m_git, "push.default", stop);
+    const bool sameName = follows && ref.substr(branchRefs.size()) == plan.branch;
     if (follows && (other || sameName || usually == "upstream" || usually == "tracking")) {
         plan.remote = other ? pushRemote : remote;
-        plan.target = other ? push.substr(tracked.size()) : ref.substr(heads.size());
+        plan.target = other ? push.substr(tracked.size()) : ref.substr(branchRefs.size());
     } else {
         plan.publish = true;
         plan.target = plan.branch;
@@ -1297,11 +1197,11 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
         if (!std::ranges::contains(plan.remotes, usual)) usual = follows ? remote : "origin";
         plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
     }
-    const std::string there = commitAt(std::format("refs/remotes/{}/{}", plan.remote, plan.target), stop);
-    plan.commits = !there.empty() ? count({plan.id, "^" + there}, stop)
-                                  : count({plan.id, "--not", "--remotes=" + plan.remote}, stop);
+    const std::string there = commitAt(m_git, std::format("refs/remotes/{}/{}", plan.remote, plan.target), stop);
+    plan.commits = !there.empty() ? countCommits(m_git, {plan.id, "^" + there}, stop)
+                                  : countCommits(m_git, {plan.id, "--not", "--remotes=" + plan.remote}, stop);
     if (plan.publish || there.empty()) return plan;
-    plan.replaced = count({there, "^" + plan.id}, stop);
+    plan.replaced = countCommits(m_git, {there, "^" + plan.id}, stop);
     if (plan.replaced == 0) return plan;
     plan.there = there;
     plan.foreign = neverIn(plan.branch, plan.id, there, stop).value_or(plan.replaced);
@@ -1310,23 +1210,23 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
 
 void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_token stop) {
     m_changes.runStoppable(stop, [&] {
-        const std::string local = std::format("{}{}", heads, plan.branch);
-        if (commitAt(local, stop) != plan.id)
+        const std::string local = std::format("{}{}", branchRefs, plan.branch);
+        if (commitAt(m_git, local, stop) != plan.id)
             throw std::runtime_error{plan.branch +
                                      " has other commits by now, so nothing was pushed. Look at it again."};
-        const std::string target = std::format("{}{}", heads, plan.target);
+        const std::string target = std::format("{}{}", branchRefs, plan.target);
         const bool forced = plan.replaced > 0 && !plan.publish && !plan.there.empty();
         // A submodule's commits aren't pushed along; the user who wants that is told when they are missing there.
-        std::string submodules = setting("push.recurseSubmodules", stop);
-        if (submodules.empty() && setting("submodule.recurse", stop) != "true") submodules = "no";
+        std::string submodules = setting(m_git, "push.recurseSubmodules", stop);
+        if (submodules.empty() && setting(m_git, "submodule.recurse", stop) != "true") submodules = "no";
         Arguments arguments{"push", "--progress", "--no-follow-tags",
                             std::format("--recurse-submodules={}", isOff(submodules) ? "no" : "check")};
         if (plan.publish) arguments.emplace_back("--set-upstream");
-        // The remote replaces only the commits the user was asked about, and only by the ones asked about: of a name git
-        // would take the commit it is at once the remote has answered.
+        // The remote replaces only the commits the user was asked about, and only by the ones asked about: of a name
+        // git would take the commit it is at once the remote has answered.
         if (forced) arguments.push_back(std::format("--force-with-lease={}:{}", target, plan.there));
-        append(arguments, Arguments{"--end-of-options", plan.remote,
-                                    std::format("{}:{}", forced ? plan.id : local, target)});
+        append(arguments,
+               Arguments{"--end-of-options", plan.remote, std::format("{}:{}", forced ? plan.id : local, target)});
         const wrap::Output output = m_git.talk(std::move(arguments), progress, stop);
         if (output.exitCode == 0) return;
         if (output.err.contains("(stale info)"))
@@ -1343,29 +1243,14 @@ void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_
 
 // Branches
 
-std::string GitProgram::fullName(RefKind kind, const std::string& name) {
-    std::string full = firstLine(
-        m_git.read({"rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", name}).out);
-    if (!full.starts_with(prefixOf(kind)))
-        throw std::runtime_error{std::format("There is no {} {}", kind == RefKind::Tag ? "tag" : "branch", name)};
-    return full;
-}
-
-std::pair<std::string, std::string> GitProgram::splitRemote(const std::string& name) {
-    std::size_t length = name.find('/');
-    for (const std::string& remote : remotes({})) // a remote's name may have a slash
-        if (name.starts_with(remote + "/")) length = std::max(length, remote.size());
-    return {name.substr(0, length), name.substr(length + 1)};
-}
-
 std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::stop_token stop) {
     return m_changes.run(stop, "switching the branch", [&] {
-        const std::string full = fullName(kind, name);
+        const std::string full = fullName(m_git, kind, name);
         std::string local = full.substr(prefixOf(kind).size());
         Arguments arguments{"switch", "--no-guess", "--no-overwrite-ignore"};
         if (kind == RefKind::Remote) {
-            local = splitRemote(local).second;
-            if (!exists(std::format("{}{}", heads, local)))
+            local = splitRemote(m_git, local).second;
+            if (!exists(m_git, std::format("{}{}", branchRefs, local)))
                 append(arguments, Arguments{"--track", "--create", local, "--end-of-options", full});
         }
         if (arguments.size() == 3) append(arguments, Arguments{"--end-of-options", local});
@@ -1380,26 +1265,27 @@ void GitProgram::createBranch(const std::string& name, const std::string& from, 
         const wrap::Output checked = m_git.read({"check-ref-format", "--branch", name});
         if (checked.exitCode != 0 || firstLine(checked.out) != name)
             throw std::runtime_error{std::format("\"{}\" can't be a branch's name", cleanText(name))};
-        if (exists(std::format("{}{}", heads, name)))
+        if (exists(m_git, std::format("{}{}", branchRefs, name)))
             throw std::runtime_error{"There is a branch " + name + " already"};
-        m_git.changeOrThrow({"switch", "--no-track", "--no-overwrite-ignore", "--create", name, "--end-of-options", from});
+        m_git.changeOrThrow(
+            {"switch", "--no-track", "--no-overwrite-ignore", "--create", name, "--end-of-options", from});
     });
 }
 
 int GitProgram::onlyIn(RefKind kind, const std::string& name, std::stop_token stop) {
-    const std::string full = fullName(kind, name);
+    const std::string full = fullName(m_git, kind, name);
     const std::string called = full.substr(prefixOf(kind).size());
     Arguments arguments{full, "--not"};
-    if (exists("HEAD", stop) && m_git.read({"symbolic-ref", "--quiet", "HEAD"}, stop).exitCode != 0)
+    if (exists(m_git, "HEAD", stop) && m_git.read({"symbolic-ref", "--quiet", "HEAD"}, stop).exitCode != 0)
         arguments.emplace_back("HEAD"); // on no branch: it has commits of its own
     // Each --exclude is for the next one of the three.
     if (kind == RefKind::Remote) {
         append(arguments, Arguments{"--branches", "--exclude=" + called,
-                                    "--exclude=" + splitRemote(called).first + "/HEAD", "--remotes", "--tags"});
+                                    "--exclude=" + splitRemote(m_git, called).first + "/HEAD", "--remotes", "--tags"});
     } else {
         append(arguments, Arguments{"--exclude=" + called, "--branches", "--remotes", "--tags"});
     }
-    return count(std::move(arguments), stop);
+    return countCommits(m_git, std::move(arguments), stop);
 }
 
 void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
@@ -1407,23 +1293,22 @@ void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::
     if (kind == RefKind::Tag) throw std::runtime_error{"A tag is no branch"};
     /// Its name without "refs/heads/" or the like.
     const auto checked = [&] {
-        const std::string full = fullName(kind, name);
+        const std::string full = fullName(m_git, kind, name);
         if (firstLine(m_git.readText({"rev-parse", "--verify", full})) != id)
             throw std::runtime_error{name + " has other commits by now. Look at it again."};
         return full.substr(prefixOf(kind).size());
     };
     if (kind == RefKind::Branch)
-        return m_changes.run(stop, "deleting a branch", [&] {
-            m_git.changeOrThrow({"branch", "-D", "--end-of-options", checked()});
-        });
+        return m_changes.run(stop, "deleting a branch",
+                             [&] { m_git.changeOrThrow({"branch", "-D", "--end-of-options", checked()}); });
     m_changes.runStoppable(stop, [&] {
-        const auto [remote, there] = splitRemote(checked());
-        const std::string target = std::format("{}{}", heads, there);
+        const auto [remote, there] = splitRemote(m_git, checked());
+        const std::string target = std::format("{}{}", branchRefs, there);
         // The remote deletes it only if nobody has pushed to it since it was fetched.
-        const wrap::Output output = m_git.talk({"push", "--progress", "--no-follow-tags", "--recurse-submodules=no",
-                                          std::format("--force-with-lease={}:{}", target, id), "--end-of-options",
-                                          remote, ":" + target},
-                                         progress, stop);
+        const wrap::Output output =
+            m_git.talk({"push", "--progress", "--no-follow-tags", "--recurse-submodules=no",
+                        std::format("--force-with-lease={}:{}", target, id), "--end-of-options", remote, ":" + target},
+                       progress, stop);
         if (output.exitCode == 0) return;
         if (output.err.contains("(stale info)"))
             throw std::runtime_error{std::format("{} isn't on the remote as it was last fetched: fetch, and look at it "

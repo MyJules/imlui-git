@@ -16,6 +16,9 @@ export namespace git {
 [[nodiscard]] std::vector<std::string> shownPaths(const std::vector<std::string>& paths);
 [[nodiscard]] std::vector<std::string> gitPaths(const std::vector<std::string>& texts);
 
+/// For `--pathspec-from-file=-` and `-z --stdin`: git's paths, with a zero after each.
+[[nodiscard]] std::string pathspecs(const std::vector<std::string>& paths);
+
 } // namespace git
 
 module :private;
@@ -67,6 +70,13 @@ std::vector<std::string> shownPaths(const std::vector<std::string>& paths) {
 
 std::vector<std::string> gitPaths(const std::vector<std::string>& texts) {
     return texts | std::views::transform(gitPath) | std::ranges::to<std::vector>();
+}
+
+std::string pathspecs(const std::vector<std::string>& paths) {
+    std::string out;
+    for (const std::string& path : paths)
+        (out += path) += '\0';
+    return out;
 }
 
 } // namespace git

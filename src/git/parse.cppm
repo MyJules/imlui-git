@@ -11,6 +11,9 @@ import imlui.platform.utf8;
 
 export namespace git {
 
+/// What the whole names of refs start with.
+constexpr std::string_view branchRefs = "refs/heads/", remoteRefs = "refs/remotes/", tagRefs = "refs/tags/";
+
 /// What `git log -z` is asked to print of a commit: fields that end with a zero each (`-z` ends the last).
 constexpr std::string_view commitFormat = "tformat:%H%x00%h%x00%aN%x00%aE%x00%at%x00%P%x00%D%x00%s";
 constexpr std::size_t commitFields = 8;
@@ -36,6 +39,7 @@ struct Status {
     std::vector<WorkFile> files;
     bool operator==(const Status&) const = default;
 };
+
 /// The first two numbers of "git version 2.31.1"; zeros when it says something else.
 [[nodiscard]] std::pair<int, int> parseVersion(std::string_view text);
 
@@ -89,9 +93,9 @@ int numberAfter(std::string_view text, std::string_view word) {
 }
 
 std::optional<Label> label(std::string_view ref) {
-    if (takePrefix(ref, "refs/heads/")) return Label{RefKind::Branch, cleanText(ref)};
-    if (takePrefix(ref, "refs/remotes/")) return Label{RefKind::Remote, cleanText(ref)};
-    if (takePrefix(ref, "refs/tags/")) return Label{RefKind::Tag, cleanText(ref)};
+    if (takePrefix(ref, branchRefs)) return Label{RefKind::Branch, cleanText(ref)};
+    if (takePrefix(ref, remoteRefs)) return Label{RefKind::Remote, cleanText(ref)};
+    if (takePrefix(ref, tagRefs)) return Label{RefKind::Tag, cleanText(ref)};
     return std::nullopt;
 }
 

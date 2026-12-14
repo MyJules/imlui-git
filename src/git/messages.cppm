@@ -24,6 +24,9 @@ export namespace git {
 /// Valid UTF-8, with \n as its line ends.
 [[nodiscard]] std::string cleanText(std::string_view text);
 
+/// `text` and below it the paths, a line each; of very many only the first ones.
+[[nodiscard]] std::string listed(std::string text, const std::vector<std::string>& paths);
+
 } // namespace git
 
 module :private;
@@ -125,6 +128,14 @@ std::string failureText(std::string_view text, std::string_view command) {
     for (std::size_t tab = 0; (tab = out.find('\t', tab)) != std::string::npos;)
         out.replace(tab, 1, "  ");
     return withoutCredentials(cleanText(out));
+}
+
+std::string listed(std::string text, const std::vector<std::string>& paths) {
+    constexpr std::size_t most = 20;
+    for (const std::string& path : paths | std::views::take(most))
+        text += "\n  " + cleanText(path);
+    if (paths.size() > most) text += std::format("\n  and {} more", paths.size() - most);
+    return text;
 }
 
 } // namespace git
