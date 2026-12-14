@@ -12,6 +12,21 @@ imlui_git ~/code/app  # the one around this folder
 
 ## Keys
 
+| Key | Does |
+|---|---|
+| F2, F3, F4 | Commits, Changes, Branches |
+| Up, Down (K, J), Page Up, Page Down, Home, End | Move |
+| Enter | Go deeper: commit, files, diff; a branch's commits |
+| Esc | One step back; end the search; back to HEAD |
+| Tab, Shift+Tab | Next or previous part |
+| Left, Right (H, L) | Scroll a diff sideways |
+| / | Search the commits |
+| F5 | Reload, keeping the place |
+| F6 | Light or dark |
+| Ctrl+Q | Quit |
+
+With the mouse, a click selects, a second click opens and the wheel scrolls.
+
 ## Clone, build and run
 
 It needs `git` 2.31 or newer in `PATH`.
