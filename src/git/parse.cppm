@@ -44,8 +44,9 @@ struct DiffLimits {
     std::size_t lines = 20'000;
     std::size_t lineBytes = 2'000; ///< a longer line is cut, and ends with an ellipsis
 };
-/// A patch of one file. `cut`: the text ends early.
-[[nodiscard]] Diff parseDiff(std::string_view text, bool cut = false, const DiffLimits& limits = {});
+/// A patch of one file. `cut`: the text ends early. `raw` gets for each line what it is in `text`.
+[[nodiscard]] Diff parseDiff(std::string_view text, bool cut = false, const DiffLimits& limits = {},
+                             std::vector<std::string_view>* raw = nullptr);
 /// Whether the patch is of a file that wasn't there: new, or renamed from a path the patch wasn't asked for.
 [[nodiscard]] bool addsFile(std::string_view patch);
 
@@ -364,7 +365,7 @@ std::vector<Ref> parseRefs(std::string_view text) {
     return refs;
 }
 
-Diff parseDiff(std::string_view text, bool cut, const DiffLimits& limits) {
+Diff parseDiff(std::string_view text, bool cut, const DiffLimits& limits, std::vector<std::string_view>* raw) {
     Diff diff;
     diff.truncated = cut;
     // The last line of a text that ends early is dropped, unless what is there of it would be cut anyway.
@@ -376,6 +377,7 @@ Diff parseDiff(std::string_view text, bool cut, const DiffLimits& limits) {
     std::string_view oldMode;
     for (Reader reader{text}; !reader.done();) {
         std::string_view line = reader.until('\n');
+        const std::string_view whole = line;
         DiffLine out;
         if (takePrefix(line, "\\ ")) { // no newline at end of file
             out.kind = LineKind::Note;
@@ -415,6 +417,7 @@ Diff parseDiff(std::string_view text, bool cut, const DiffLimits& limits) {
             break;
         }
         diff.lines.push_back(std::move(out));
+        if (raw) raw->push_back(whole);
     }
     return diff;
 }

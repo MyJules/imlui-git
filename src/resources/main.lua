@@ -9,8 +9,10 @@ local look = require "lib.look"
 local actions = require "lib.actions"
 local commit = require "lib.commit"
 local repo = require "lib.repo"
+local watching = require "lib.watching"
 
 keys.bind()
+watching.start()
 
 local shown = ""
 onFrame(function() -- after the keys: what they changed is asked for at once

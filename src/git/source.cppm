@@ -29,6 +29,10 @@ public:
     [[nodiscard]] virtual Diff workDiff(const std::string& path, bool staged, std::stop_token stop) = 0;
     /// Branches, remote branches and tags.
     [[nodiscard]] virtual std::vector<Ref> refs(std::stop_token stop) = 0;
+    /// Cheap enough to be asked again and again, and leaves no trace in the repository.
+    [[nodiscard]] virtual Signs signs(std::stop_token stop) = 0;
+    /// Throws when there is none, or a merge has to be committed first.
+    [[nodiscard]] virtual LastCommit lastCommit(std::stop_token stop) = 0;
 
     // Those that change the repository: one at a time, the others wait. `stop` ends only what waits or talks to a
     // remote: a change that was begun is finished, also when the app quits.
@@ -36,6 +40,13 @@ public:
     /// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
     virtual void stage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
     virtual void unstage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
+    /// Only these lines of workDiff(path, false): places in Diff::lines from 1 on, of added and deleted ones. Throws
+    /// when the diff isn't the one with this `stamp` any more.
+    virtual void stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                            std::stop_token stop) = 0;
+    /// The same with workDiff(path, true).
+    virtual void unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                              std::stop_token stop) = 0;
     /// All but the files in conflict.
     virtual void stageAll(std::stop_token stop) = 0;
     virtual void unstageAll(std::stop_token stop) = 0;
@@ -47,6 +58,9 @@ public:
     virtual void revert(const RevertPlan& plan, std::stop_token stop) = 0;
     /// What is staged, or the merge that waits for it. Returns the commit's short id.
     virtual std::string makeCommit(const std::string& message, std::stop_token stop) = 0;
+    /// Replaces the last commit, which has to be `id` still, by one with this message and with what is staged too.
+    /// Returns the new one's short id.
+    virtual std::string amend(const std::string& id, const std::string& message, std::stop_token stop) = 0;
     /// The message git has ready, as for a merge; "" without one.
     [[nodiscard]] virtual std::string preparedMessage(std::stop_token stop) = 0;
 

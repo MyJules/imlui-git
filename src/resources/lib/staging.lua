@@ -1,4 +1,5 @@
 -- Staging and unstaging in the list of changes.
+local app = require "lib.app"
 local changes = require "lib.changes"
 local problem = require "lib.problem"
 local work = require "lib.work"
@@ -41,12 +42,14 @@ end
 --- Whether something is being done with a row's file.
 function M.isMoving(row) return moving[row.key] ~= nil end
 
---- Marks a row's file as on its way and goes on to the next one, if it is the selected one.
+--- Marks a row's file as on its way and goes on to the next one, if it is the selected one; when there is none, back
+--- from the diff to the list.
 function M.goOn(row)
     moving[row.key] = true
     local current = changes.cursor.item()
-    local to = current and current.key == row.key and nextRow(changes.cursor.index)
-    if to then changes.cursor.to(to) end
+    if not current or current.key ~= row.key then return end
+    local to = nextRow(changes.cursor.index)
+    if to then changes.cursor.to(to) else app.state.changes = "files" end
 end
 
 --- What Space does with the selected file: a word for it, nil for nothing.
@@ -71,8 +74,15 @@ function M.toggle()
     })
 end
 
---- What A does: "stage all", "unstage all", nil for nothing.
+-- In a diff "all" is its file.
+local function inDiff() return app.state.changes == "diff" end
+
+--- What a does: "stage all", "unstage all", in a diff "stage file", nil for nothing.
 function M.allVerb()
+    if inDiff() then
+        local verb = M.verb()
+        return verb and verb:find("stage") and verb .. " file" or verb
+    end
     local staged
     for _, row in ipairs(changes.rows()) do
         if row.path and not row.staged and row.change ~= "conflicted" then return "stage all" end
@@ -82,6 +92,7 @@ function M.allVerb()
 end
 
 function M.toggleAll()
+    if inDiff() then return M.toggle() end
     local verb = M.allVerb()
     if verb and work.isTaken() then return end
     if verb == "stage all" then

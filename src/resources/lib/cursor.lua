@@ -34,7 +34,9 @@ function M.row(items)
     end
 
     function c.move(by) c.to(c.index + by) end
-    function c.page(by) c.move(by * math.max(1, rowsIn(c.list) - 1)) end
+    --- How many rows show at once.
+    function c.rows() return rowsIn(c.list) end
+    function c.page(by) c.move(by * math.max(1, c.rows() - 1)) end
     function c.first() c.to(1) end
     function c.last() c.to(#items()) end
 

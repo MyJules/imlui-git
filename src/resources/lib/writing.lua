@@ -1,4 +1,5 @@
--- The commit being written: its message, which stays until the commit is made, and what came of it.
+-- The commit being written, a new one or the last one amended: its message, which stays until the commit is made, and
+-- what came of it.
 local app = require "lib.app"
 local changes = require "lib.changes"
 local format = require "lib.format"
@@ -6,7 +7,8 @@ local repo = require "lib.repo"
 local staging = require "lib.staging"
 local work = require "lib.work"
 
-local M = state { summary = "", description = "", committing = false, problem = "" }
+local M = state { summary = "", description = "", amending = false, committing = false, problem = "",
+                  reading = false } -- the last commit is read, to be amended
 
 local function trim(text) return text:match("^%s*(.-)%s*$") end
 
@@ -14,73 +16,169 @@ local function trim(text) return text:match("^%s*(.-)%s*$") end
 local prepared = { summary = "", description = "" }
 local function isUntouched() return M.summary == prepared.summary and M.description == prepared.description end
 
-local function fill(text)
+local function prepare(text)
     local summary, rest = trim(text):match("^([^\n]*)\n*(.*)$")
     prepared = { summary = summary, description = rest }
-    M.summary, M.description = summary, rest
 end
+local function fill(text)
+    prepare(text)
+    M.summary, M.description = prepared.summary, prepared.description
+end
+
+-- The text of the other one, a new commit's while the last one is amended: neither is lost for the other.
+local other = { summary = "", description = "", prepared = prepared }
+local last -- the commit the amend is for, as git:lastCommit() has it
+local writtenFor -- the short id of the one the amend's text was written for, if that is another one
+local function turnTo(amending)
+    if M.amending == amending then return end
+    local now = { summary = M.summary, description = M.description, prepared = prepared }
+    M.amending, M.summary, M.description, prepared = amending, other.summary, other.description, other.prepared
+    other = now
+end
+
+local CONFLICT = "A conflict is left: resolve it in an editor, then mark it with Space."
 
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()
-    if changes.count("Conflicts") > 0 then
-        return "A conflict is left: resolve it in an editor, then mark it with Space."
-    end
+    if changes.count("Conflicts") > 0 then return CONFLICT end
     if changes.count("Staged") > 0 or repo.isMerging() then return nil end
     if #changes.rows() == 0 then return "Nothing to commit: the work tree is clean." end
     return "Nothing is staged: Space stages a file, a all of them."
+end
+
+--- Why the last commit can't be amended, nil if it can.
+function M.amendObstacle()
+    if repo.isEmpty() then return "There is no commit to amend yet." end
+    if repo.isMerging() then return "Finish the merge first: commit it or abort it." end
+    return changes.count("Conflicts") > 0 and CONFLICT or nil
 end
 
 --- What will be committed: "3 files on main".
 function M.what()
     local info = repo.info.value
     if not info then return "" end
-    local files = format.count(changes.count("Staged"), "file")
+    local staged = changes.count("Staged")
+    if M.amending then
+        if M.reading or not last then return "Reading the last commit..." end
+        if info.head ~= last.id and not M.committing then
+            return "The last commit is another one by now: close this, and A shows it. The text stays."
+        end
+        return ("Commit %s on %s%s"):format(last.shortId, info.branch ~= "" and info.branch or "no branch",
+            staged == 0 and ": only its message changes." or (", with %s added."):format(format.count(staged, "staged file")))
+    end
+    local files = format.count(staged, "file")
     if repo.isMerging() then files = "The merge, " .. files end
     if info.branch == "" then return ("%s on no branch: HEAD is detached at %s"):format(files, repo.head()) end
     return ("%s on %s%s"):format(files, info.branch, info.head == "" and ", its first commit" or "")
 end
 
---- Opens the box, or says why there is nothing to commit.
-function M.open()
-    if M.committing then
-        app.state.box = "commit"
-        return
+--- What to know before the last commit is amended, "" for nothing.
+function M.warning()
+    if not M.amending or M.reading or not last then return "" end
+    local out = {}
+    if writtenFor then
+        out[1] = ("This text was written for %s. The last commit is %s now: %s."):format(writtenFor, last.shortId,
+            last.message:match("^[^\n]*"))
     end
-    if work.isTaken() then return end
-    local obstacle = not staging.isBusy() and M.obstacle()
-    if obstacle then return snackbar(obstacle, { duration = 6000 }) end
-    if isUntouched() then
-        fill ""
-        git:preparedMessage():next(function(text)
-            if isUntouched() and not M.committing then fill(text) end
-        end, function() end) -- the message is the user's anyway
+    if last.pushed ~= "" then
+        out[#out + 1] = ("%s already has it. The amended one can't be pushed: this app never forces a push."):format(last.pushed)
     end
+    return table.concat(out, " ")
+end
+
+local function say(text) snackbar(text, { duration = 6000 }) end
+
+-- Whether something is at work that has to end first, which is said then. For a commit of the same kind its box shows.
+local function isTaken(amending)
+    if not M.committing then return work.isTaken() end
+    if M.amending == amending then app.state.box = "commit" else say(work.doing() .. ": wait for it") end
+    return true
+end
+
+local function show()
     M.problem = ""
     changes.status.stale, repo.info.stale = true, true
     app.state.box = "commit"
     commitSummary:focus()
 end
 
+--- Opens the box, or says why there is nothing to commit.
+function M.open()
+    if isTaken(false) then return end
+    local obstacle = not staging.isBusy() and M.obstacle()
+    if obstacle then return say(obstacle) end
+    turnTo(false)
+    if isUntouched() then
+        fill ""
+        git:preparedMessage():next(function(text)
+            if isUntouched() and not M.committing and not M.amending then fill(text) end
+        end, function() end) -- the message is the user's anyway
+    end
+    show()
+end
+
+--- Opens the box for the last commit, or says why it can't be amended.
+function M.amend()
+    if isTaken(true) then return end
+    local obstacle = M.amendObstacle()
+    if obstacle then return say(obstacle) end
+    turnTo(true)
+    M.reading = true -- what is typed until it is there is no command
+    show()
+    git:lastCommit():next(function(commit)
+        M.reading = false
+        if not M.amending or M.committing then return end -- a new commit is written by now
+        if isUntouched() or trim(M.summary .. M.description) == "" then
+            fill(commit.message)
+            writtenFor = nil
+            if app.state.box == "commit" then commitSummary:focus() end
+        elseif last.id ~= commit.id then -- what was typed isn't thrown away
+            prepare(commit.message)
+            writtenFor = writtenFor or last.shortId
+        end
+        last = commit
+    end, function(text)
+        M.reading = false
+        if M.amending and app.state.box == "commit" then app.state.box = "" end
+        say(tostring(text))
+    end)
+end
+
+-- Why what is in the box can't be committed, "" if it can.
+local function refusal()
+    if trim(M.summary) == "" then return "The summary is missing." end
+    if not M.amending then return M.obstacle() or "" end
+    if isUntouched() and changes.count("Staged") == 0 and not changes.status.pending then
+        return "There is nothing to amend: the message is the same, and nothing is staged."
+    end
+    return M.amendObstacle() or ""
+end
+
 function M.commit()
-    if M.committing or work.isTaken() then return end
-    M.problem = trim(M.summary) == "" and "The summary is missing." or M.obstacle() or ""
+    if M.committing or M.amending and M.reading or work.isTaken() then return end
+    M.problem = refusal()
     if M.problem ~= "" then return commitSummary:focus() end -- Enter left it
     M.committing = true
     local summary, description = trim(M.summary), M.description:gsub("%s+$", "")
+    local message = summary .. (description ~= "" and "\n\n" .. description or "") .. "\n"
+    if M.amending and isUntouched() then message = last.message end -- the two fields may not hold it as it was
+    local function failed(text)
+        M.committing, M.problem = false, text
+        app.state.box = "commit"
+        commitButton:focus() -- Enter tries again
+    end
     work.run {
-        doing = "Committing",
-        ask = function() return git:makeCommit(summary .. (description ~= "" and "\n\n" .. description or "") .. "\n") end,
+        doing = M.amending and "Amending" or "Committing",
+        ask = function() return M.amending and git:amend(last.id, message) or git:makeCommit(message) end,
         done = function(id)
             M.committing = false
+            if M.amending then writtenFor = nil end
             fill ""
             if app.state.box == "commit" then app.state.box = "" end
-            snackbar(("Committed %s: %s"):format(id, summary))
+            snackbar(("%s %s: %s"):format(M.amending and "Amended" or "Committed", id, summary))
+            turnTo(false)
         end,
-        failed = function(text)
-            M.committing, M.problem = false, text
-            app.state.box = "commit"
-            commitButton:focus() -- Enter tries again
-        end,
+        failed = failed, dropped = failed,
     }
 end
 

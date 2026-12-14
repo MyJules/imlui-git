@@ -5,7 +5,9 @@ local diff = require "lib.diff"
 local grouped = require "lib.grouped"
 local loader = require "lib.loader"
 local look = require "lib.look"
+local place = require "lib.place"
 local repo = require "lib.repo"
+local work = require "lib.work"
 
 local M = {}
 
@@ -35,8 +37,20 @@ M.status = loader.new {
     done = function(files)
         local current = M.cursor.item()
         rows = grouped(files, GROUPS, rowOf)
-        M.arrived()
-        M.cursor.find(function(row) return current and row.key == current.key end, M.cursor.index)
+        if work.doing() == "" then M.arrived() end -- else it was asked before what is done now
+        -- Not by its section: an untracked file is in another one once a part of it is staged.
+        local isThere = false
+        place.keep(M.cursor, function(row)
+            isThere = current ~= nil and row.path == current.path and row.staged == current.staged
+            return isThere
+        end, M.cursor.index)
+        -- The keys in its diff were meant for this file, not for the one that is in its place now.
+        if current and not isThere and app.state.changes == "diff" then
+            app.state.changes = "files"
+            if work.doing() == "" and app.state.view == "changes" then
+                snackbar((current.staged and "%s isn't staged any more" or "%s has no changes left to stage"):format(current.path))
+            end
+        end
     end,
 }
 function M.rows() return rows end
@@ -53,9 +67,10 @@ function M.count(title)
 end
 
 M.diff = diff.new {
+    picks = true,
     key = function()
         local row = look.shows("changes", "diff") and M.cursor.item()
-        return row and row.key or nil
+        return row and row.path and (row.staged and "staged\0" or "\0") .. row.path or nil
     end,
     ask = function()
         local row = M.cursor.item()

@@ -60,7 +60,7 @@ local function integrated(result)
     elseif result.result == "conflicts" then
         changes.show()
         app.state.changes = "files"
-        changes.cursor.index = 1 -- the conflicts are first
+        changes.cursor.to(1) -- the conflicts are first
         snackbar(("The merge has conflicts in %s. Resolve them in an editor, mark each with Space, then c commits.")
             :format(format.count(#result.files, "file")), { duration = 12000 })
     elseif result.result == "rebaseConflicts" then
