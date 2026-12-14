@@ -48,6 +48,16 @@
       }
     },
     {
+      "name": "clang-linux-ship",
+      "inherits": "clang-linux-debug",
+      "displayName": "Clang Release on Linux, shipped: everything embedded, libc++ included, no source paths",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXE_LINKER_FLAGS": "-stdlib=libc++ -static-libstdc++ -static-libgcc",
+        "IMLUI_DEV_PATHS": "OFF"
+      }
+    },
+    {
       "name": "clang-pak",
       "inherits": "clang-base",
       "displayName": "Clang Release, shipped with .pak archives: nothing embedded, every manifest packed next to the executable",
@@ -99,6 +109,10 @@
       "configurePreset": "clang-ship"
     },
     {
+      "name": "clang-linux-ship",
+      "configurePreset": "clang-linux-ship"
+    },
+    {
       "name": "clang-pak",
       "configurePreset": "clang-pak"
     },
@@ -115,6 +129,11 @@
     {
       "name": "clang-ship",
       "configurePreset": "clang-ship",
+      "packageDirectory": "${sourceDir}/build/package"
+    },
+    {
+      "name": "clang-linux-ship",
+      "configurePreset": "clang-linux-ship",
       "packageDirectory": "${sourceDir}/build/package"
     }
   ]

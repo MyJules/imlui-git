@@ -21,6 +21,4 @@ add_subdirectory(src)
 enable_testing()
 add_subdirectory(tests)
 
-if(WIN32)
-    add_subdirectory(package)
-endif()
+add_subdirectory(package)
