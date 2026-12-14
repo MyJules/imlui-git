@@ -185,3 +185,39 @@ test("Enter twice goes to the diff, also before the commit's files are there", f
     steps.settle(t)
     steps.says(t, "// of docs/getting-started.md")
 end)
+
+test("a reload isn't forgotten when one goes elsewhere and back before it is there", function(t)
+    local function setText(text) fake:setDiff("a.txt", "@@ 1\n+" .. text, false) end
+    steps.start(t, 120, 30)
+    fake:setFiles({ { path = "a.txt", oldPath = "", unstaged = "modified" },
+                    { path = "b.txt", oldPath = "", unstaged = "modified" } }, {})
+    setText "older"
+    steps.press(t, "F3", "F5")
+    steps.says(t, "+older")
+    setText "newer"
+    fake:hold "workdiff"
+    t:press("F5")
+    t:frames(2)
+    t:press("Down")
+    t:frames(2)
+    t:press("Up")
+    t:frames(2)
+    fake:release()
+    steps.settle(t)
+    steps.says(t, "+newer")
+
+    steps.press(t, "F2")
+    fake:addCommits(1)
+    fake:hold "log"
+    t:press("F5")
+    t:frames(2)
+    t:press("Slash")
+    t:frames(2)
+    t:type("x")
+    t:frames(2)
+    t:press("Escape")
+    t:frames(2)
+    fake:release()
+    steps.settle(t)
+    steps.says(t, "New commit 1")
+end)
