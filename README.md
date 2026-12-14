@@ -1,8 +1,8 @@
 # imlui git, in a terminal
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
-committed yet. It stages files or parts of them, reverts and commits, fetches, pulls and pushes, and switches and makes
-branches. It never forces a push, amends, stashes or deletes a branch. Only reverting files and aborting a merge lose
+committed yet. It stages files or parts of them, reverts, commits and amends, fetches, pulls and pushes, and switches
+and makes branches. It never forces a push, stashes or deletes a branch. Only reverting files and aborting a merge lose
 work, and both ask first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no
 window, SDL or GPU code (`BACKENDS tui`).
 
@@ -29,6 +29,7 @@ imlui_git ~/code/app  # the one around this folder
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
+| A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one couldn't be pushed |
 | x | In Changes, during a merge: abort it |
 | f | Fetch from all remotes |
 | p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
@@ -36,7 +37,7 @@ imlui_git ~/code/app  # the one around this folder
 | s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
 | ? or F1 | Help: all the keys |
-| F5 | Reload, keeping the place |
+| F5 | Reload now, keeping the place |
 | F6 | Light or dark |
 | Ctrl+Q | Quit |
 
@@ -46,6 +47,10 @@ takes the whole file, and the last line says so.
 
 With the mouse, a click selects, a second click opens and the wheel scrolls. A click on a key in the last line does what
 the key does.
+
+What is changed elsewhere, in an editor or another terminal, shows by itself after some two seconds, and everything
+stays in its place. In a repository where looking takes git long it is looked for less often, and not at all while git
+is at work or a question is open.
 
 What was reverted can't be got back. Left alone are files in conflict, submodules, other repositories inside this one,
 files git is told not to look at (`skip-worktree`, `assume-unchanged`) and what changed while the question was open; the
@@ -71,6 +76,7 @@ one standalone executable; the other presets are in `CMakePresets.json`.
 ## How it is made
 
 - `src/resources/`: the whole screen, in Lua.
+  `lib/watching.lua` asks git now and then whether something changed, and has only that read again.
 - `src/git/`: the C++ behind the Lua global `git`. `types.cppm` has what scripts get, `source.cppm` the calls, `parse.cppm`
   reads what git prints. `git_reader.cppm` asks the `git` program and `git_program.cppm` has it change the repository,
   on worker threads; `revert.cppm` decides what a revert does with each file.

@@ -4,6 +4,7 @@ local commits = require "lib.commits"
 local cursor = require "lib.cursor"
 local grouped = require "lib.grouped"
 local loader = require "lib.loader"
+local place = require "lib.place"
 local problem = require "lib.problem"
 local work = require "lib.work"
 
@@ -23,7 +24,7 @@ M.refs = loader.new {
     done = function(refs)
         local was = (M.cursor.item() or {}).ref
         rows = grouped(refs, GROUPS, function(ref) return { ref = ref } end)
-        M.cursor.find(function(row)
+        place.keep(M.cursor, function(row)
             local ref = row.ref
             if not ref then return false end
             if was then return ref.name == was.name and ref.kind == was.kind end
