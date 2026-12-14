@@ -1,3 +1,4 @@
+add_subdirectory(wrap)
 add_subdirectory(git)
 
 imlui_add_app(imlui_git main.cpp
