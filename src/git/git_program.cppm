@@ -9,6 +9,7 @@ import git.change_lock;
 import git.disk;
 import git.git_reader;
 import git.in_the_way;
+import git.messages;
 import git.parse;
 import git.path_text;
 import git.pick_lines;

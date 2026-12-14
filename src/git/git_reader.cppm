@@ -5,7 +5,9 @@ export module git.git_reader;
 
 import std;
 
+import git.commit_search;
 import git.disk;
+import git.messages;
 import git.parse;
 import git.path_text;
 import git.pick_lines;

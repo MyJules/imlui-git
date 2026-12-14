@@ -2,6 +2,7 @@
 import std;
 
 import git.git_program;
+import git.messages;
 import git.parse;
 import git.types;
 import git_testing;

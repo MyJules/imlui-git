@@ -3,7 +3,7 @@ export module git.disk;
 
 import std;
 
-import git.parse;
+import git.messages;
 
 export namespace git {
 
