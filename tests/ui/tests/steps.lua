@@ -75,10 +75,12 @@ function M.toFile(t, title, path)
     t:frames(2)
 end
 
---- Presses the keys, and waits for what they ask for.
+--- Presses the keys, and waits after each one for what it asks for: on a busy computer git's answer takes many frames.
 function M.press(t, ...)
-    t:press(...)
-    M.settle(t)
+    for _, key in ipairs { ... } do
+        t:press(key)
+        M.settle(t)
+    end
 end
 
 --- The screen's line `n`, from the end for a negative one.
