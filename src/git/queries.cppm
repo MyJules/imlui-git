@@ -60,6 +60,10 @@ void requireNoConflicts(Git& git);
 /// Those of `names` that git is told to ignore, whether it tracks them or not.
 [[nodiscard]] std::vector<std::string> ignoredOf(Git& git, const std::vector<std::string>& names);
 
+/// The commit that has a stash's untracked files, "" when there is none or `id` isn't a stash.
+[[nodiscard]] std::string untrackedOf(Git& git, const std::string& id, std::size_t parents,
+                                      const std::stop_token& stop = {});
+
 /// The value of a setting in lower case; "" without one.
 [[nodiscard]] std::string setting(Git& git, const std::string& name, const std::stop_token& stop = {});
 /// Whether that value is one of git's words for false.
@@ -247,6 +251,14 @@ std::pair<std::string, std::string> splitRemote(Git& git, const std::string& nam
     for (const std::string& remote : remotes(git)) // a remote's name may have a slash
         if (name.starts_with(remote + "/")) length = std::max(length, remote.size());
     return {name.substr(0, length), name.substr(length + 1)};
+}
+
+std::string untrackedOf(Git& git, const std::string& id, std::size_t parents, const std::stop_token& stop) {
+    if (parents != 3) return {};
+    const std::string third = git.readText(
+        {"log", "-1", "--no-color", "--no-decorate", "--format=%H %s", "--end-of-options", id + "^3", "--"}, stop);
+    const std::size_t end = third.find(' ');
+    return third.substr(std::min(end, third.size())).starts_with(" untracked files on ") ? third.substr(0, end) : "";
 }
 
 } // namespace git

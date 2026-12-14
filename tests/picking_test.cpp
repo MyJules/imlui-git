@@ -49,7 +49,7 @@ void testOrder() {
     const std::string patch = "@@ -1,4 +1,5 @@\n top\n-a\n-b\n+x\n+y\n+z\n end\n";
     const auto both = [&](const std::vector<std::string>& picked) {
         const std::vector<int> lines = places(git::parseDiff(patch), picked);
-        std::string out = git::pickLines(old, patch, lines, false) + "| " + git::pickLines(old, patch, lines, true);
+        std::string out = git::pickLines(old, patch, lines, git::Section::Unstaged) + "| " + git::pickLines(old, patch, lines, git::Section::Staged);
         std::ranges::replace(out, '\n', ' ');
         return out;
     };
@@ -66,7 +66,7 @@ void testOrder() {
 void testLineEnds() {
     const auto picked = [](std::string_view old, std::string_view patch, const std::vector<std::string>& lines,
                            bool staged = false) {
-        return git::pickLines(old, patch, places(git::parseDiff(patch), lines), staged);
+        return git::pickLines(old, patch, places(git::parseDiff(patch), lines), git::sectionOf(staged));
     };
     const std::string end = "\\ No newline at end of file\n";
     const std::string neither = "@@ -1,2 +1,2 @@\n 1\n-a\n" + end + "+b\n" + end;
@@ -578,14 +578,14 @@ void testRandom() {
         const std::string patch = patches.substr(start, end == std::string::npos ? end : end + 1 - start);
         const git::Diff diff = git::parseDiff(patch);
         check(git::patchFile(patch).has_value(), "lines to pick");
-        same(git::pickLines(before, patch, allPlaces(diff), false), after, "all lines staged");
-        same(git::pickLines(before, patch, allPlaces(diff), true), before, "all lines unstaged");
+        same(git::pickLines(before, patch, allPlaces(diff), git::Section::Unstaged), after, "all lines staged");
+        same(git::pickLines(before, patch, allPlaces(diff), git::Section::Staged), before, "all lines unstaged");
         for (int round = 0; round < 8; ++round) {
             const std::set<int> picked = randomPicks(diff, random);
             if (picked.empty()) continue;
             const std::vector<int> lines{picked.begin(), picked.end()};
             for (const bool staged : {false, true})
-                same(git::pickLines(before, patch, lines, staged), model(before, after, diff, picked, staged),
+                same(git::pickLines(before, patch, lines, git::sectionOf(staged)), model(before, after, diff, picked, staged),
                      std::format("{}, staged {}, {}", patch, staged, lines));
         }
     }

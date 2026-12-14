@@ -16,6 +16,9 @@ export namespace git {
 [[nodiscard]] std::vector<std::string> shownPaths(const std::vector<std::string>& paths);
 [[nodiscard]] std::vector<std::string> gitPaths(const std::vector<std::string>& texts);
 
+/// The name of a file on the disk.
+[[nodiscard]] std::string pathText(const std::filesystem::path& path);
+
 /// For `--pathspec-from-file=-` and `-z --stdin`: git's paths, with a zero after each.
 [[nodiscard]] std::string pathspecs(const std::vector<std::string>& paths);
 
@@ -77,6 +80,11 @@ std::string pathspecs(const std::vector<std::string>& paths) {
     for (const std::string& path : paths)
         (out += path) += '\0';
     return out;
+}
+
+std::string pathText(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return imlui::platform::repairUtf8(std::string{text.begin(), text.end()});
 }
 
 } // namespace git

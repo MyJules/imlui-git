@@ -99,6 +99,14 @@ struct LastCommit {
     bool operator==(const LastCommit&) const = default;
 };
 
+/// The part of a file's changes that something is about.
+enum class Section {
+    Unstaged, ///< between the index and the disk
+    Staged    ///< between the last commit and the index
+};
+/// The app's word for it: whether what is staged is meant.
+[[nodiscard]] constexpr Section sectionOf(bool staged) { return staged ? Section::Staged : Section::Unstaged; }
+
 /// What tells that something was changed, by whomever: another text than before.
 struct Signs {
     std::string history; ///< of HEAD, the branches, the tags, a merge
