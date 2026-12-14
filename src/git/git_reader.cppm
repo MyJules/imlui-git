@@ -6,6 +6,7 @@ export module git.git_reader;
 import std;
 
 import git.parse;
+import git.path_text;
 import git.pick_lines;
 import git.source;
 import git.types;
@@ -64,9 +65,6 @@ protected:
     /// The names of the remotes.
     std::vector<std::string> remotes(const std::stop_token& stop);
 
-    /// git's `path` as text for the app, and back.
-    std::string shown(std::string path);
-    std::string bytes(const std::string& path);
 
     template <class To, class Texts>
     static void append(To& to, const Texts& texts) {
@@ -99,7 +97,6 @@ private:
     const wrap::Environment m_environment;
     std::mutex m_mutex;
     std::optional<Repository> m_repository;
-    std::map<std::string, std::string> m_paths; ///< those that aren't valid UTF-8, by how they are shown
 };
 
 /// git's bytes as the path of a file.
@@ -298,19 +295,6 @@ std::string GitReader::text(Arguments arguments, const std::stop_token& stop) {
     return std::move(output.out);
 }
 
-std::string GitReader::shown(std::string path) {
-    if (imlui::platform::validUtf8(path)) return path;
-    std::string text = imlui::platform::repairUtf8(path);
-    const std::scoped_lock lock{m_mutex};
-    m_paths[text] = std::move(path);
-    return text;
-}
-
-std::string GitReader::bytes(const std::string& path) {
-    const std::scoped_lock lock{m_mutex};
-    const auto found = m_paths.find(path);
-    return found != m_paths.end() ? found->second : path;
-}
 
 Info GitReader::info(std::stop_token stop) {
     Info info = parseStatus(text({"status", "--porcelain=v2", "--branch", "--ahead-behind", "--show-stash", "-z",
@@ -380,7 +364,7 @@ std::vector<Commit> GitReader::log(const LogQuery& query, std::stop_token stop) 
                                 : query.ref.empty() ? "HEAD"
                                                     : query.ref,
                                 "--"});
-    if (!query.path.empty()) arguments.push_back(bytes(query.path));
+    if (!query.path.empty()) arguments.push_back(gitPath(query.path));
 
     CommitSearch search{query.search, skip, count};
     std::function<bool(std::string_view)> read;
@@ -408,8 +392,8 @@ CommitDetails GitReader::commit(const std::string& id, std::stop_token stop) {
         append(details.files, parseFiles(text(std::move(more), stop)));
     }
     for (CommitFile& file : details.files) {
-        file.path = shown(std::move(file.path));
-        file.oldPath = shown(std::move(file.oldPath));
+        file.path = shownPath(file.path);
+        file.oldPath = shownPath(file.oldPath);
     }
     return details;
 }
@@ -455,10 +439,10 @@ GitReader::Patch GitReader::filePatch(const Arguments& command, const Arguments&
 
 Diff GitReader::commitDiff(const std::string& id, const std::string& path, std::stop_token stop) {
     Patch patch = filePatch({"show", "-m", "--first-parent", "--format="}, {"--end-of-options", commitName(id)},
-                            bytes(path), stop);
+                            gitPath(path), stop);
     if (patch.text.empty() && exists(id + "^3", stop))
         if (const std::string untracked = untrackedOf(id, 3, stop); !untracked.empty())
-            patch = filePatch({"show", "--format="}, {"--end-of-options", untracked}, bytes(path), stop);
+            patch = filePatch({"show", "--format="}, {"--end-of-options", untracked}, gitPath(path), stop);
     return parseDiff(patch.text, patch.cut);
 }
 
@@ -477,8 +461,8 @@ std::vector<WorkFile> GitReader::status(std::stop_token stop) {
     std::vector<WorkFile> files = workFiles("all", stop);
     if (manyUntracked(files)) files = workFiles("normal", stop);
     for (WorkFile& file : files) {
-        file.path = shown(std::move(file.path));
-        file.oldPath = shown(std::move(file.oldPath));
+        file.path = shownPath(file.path);
+        file.oldPath = shownPath(file.oldPath);
     }
     return files;
 }
@@ -536,7 +520,7 @@ GitReader::WorkPatch GitReader::workPatch(const std::string& path, bool staged, 
 }
 
 Diff GitReader::workDiff(const std::string& path, bool staged, std::stop_token stop) {
-    return workPatch(bytes(path), staged, stop).diff;
+    return workPatch(gitPath(path), staged, stop).diff;
 }
 
 std::vector<Ref> GitReader::refs(std::stop_token stop) {

@@ -291,7 +291,7 @@ void testRevertNames() {
     auto source = repo.source();
     std::vector<std::string> names{"-a", "--all", "a b", "ünï 日本", "[a-z]", "#x", "sp ace/in it", "!not", "'q'"};
 #if !defined(_WIN32)
-    names.append_range(std::vector<std::string>{":(top)x", "*", "a\nb", "\"", "caf\xE9", "back\\slash"});
+    names.append_range(std::vector<std::string>{":(top)x", "*", "a\nb", "\"", "caf\xE9", "caf\xE8", "back\\slash"});
 #endif
     const auto writeAll = [&](std::string_view text) {
         for (const std::string& name : names) {

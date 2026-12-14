@@ -8,6 +8,7 @@ import std;
 import git.git_reader;
 import git.in_the_way;
 import git.parse;
+import git.path_text;
 import git.pick_lines;
 import git.revert;
 import git.source;
@@ -131,8 +132,7 @@ private:
     /// Throws when git would overwrite a file it doesn't know, with what is brought in.
     void keepOthersFiles(Arrivals arrivals);
     std::vector<std::string> conflicts();
-    /// conflicts() for the app.
-    std::vector<std::string> shownConflicts();
+
 
     /// Runs git for a command that talks to a remote: killed by `stop`.
     wrap::Output talk(Arguments arguments, const Progress& progress, const std::stop_token& stop);
@@ -393,19 +393,13 @@ std::vector<std::string> GitProgram::conflicts() {
     return paths;
 }
 
-std::vector<std::string> GitProgram::shownConflicts() {
-    std::vector<std::string> paths = conflicts();
-    for (std::string& path : paths)
-        path = shown(std::move(path));
-    return paths;
-}
 
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
     changing(stop, [&] {
         const std::vector<std::string> conflicted = conflicts();
         std::vector<std::string> names;
         for (const std::string& path : paths) {
-            names.push_back(bytes(path));
+            names.push_back(gitPath(path));
             if (std::ranges::contains(conflicted, names.back()) &&
                 hasMarkers(repository({}).root / pathOf(names.back())))
                 throw std::runtime_error{path + " still has conflict markers"};
@@ -419,7 +413,7 @@ void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token 
         const std::vector<std::string> conflicted = conflicts();
         std::vector<std::string> names;
         for (const std::string& path : paths) {
-            names.push_back(bytes(path));
+            names.push_back(gitPath(path));
             // The versions to choose from would be gone.
             if (std::ranges::contains(conflicted, names.back())) throw std::runtime_error{path + " is in conflict"};
         }
@@ -496,10 +490,10 @@ std::vector<std::string> GitProgram::ignored(const std::vector<std::string>& nam
 RevertPlan GitProgram::revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) {
     std::vector<std::string> names;
     for (const std::string& path : paths)
-        names.push_back(bytes(path));
+        names.push_back(gitPath(path));
     RevertPlan plan{.staged = staged, .files = toRevert(names, staged, stop)};
     for (RevertFile& file : plan.files)
-        file.path = shown(std::move(file.path));
+        file.path = shownPath(file.path);
     return plan;
 }
 
@@ -509,7 +503,7 @@ void GitProgram::revert(const RevertPlan& plan, std::stop_token stop) {
         std::erase_if(files, [](const RevertFile& file) { return file.way == RevertWay::Leave; });
         std::vector<std::string> names;
         for (RevertFile& file : files)
-            names.push_back(file.path = bytes(file.path));
+            names.push_back(file.path = gitPath(file.path));
         std::map<std::string, RevertFile> now;
         for (RevertFile& file : toRevert(names, plan.staged, {}))
             now[file.path] = file;
@@ -559,7 +553,7 @@ void GitProgram::revert(const RevertPlan& plan, std::stop_token stop) {
         if (failed.empty() && changed.empty()) return;
         for (auto* some : {&failed, &changed})
             for (std::string& path : *some)
-                path = shown(std::move(path));
+                path = shownPath(path);
         std::string text =
             std::format("{} of {} files were reverted.", files.size() - failed.size() - changed.size(), files.size());
         if (!changed.empty()) text += listed("\n\nChanged since the question, so left alone:", changed);
@@ -609,7 +603,7 @@ std::string GitProgram::writeCommit(const std::string& message, const std::optio
             if (amended && commitToAmend({}) != *amended)
                 throw std::runtime_error{"The last commit is another one by now: look at it again"};
             if (const auto files = conflicts(); !files.empty())
-                throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+                throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
             // The message is UTF-8, whatever the user's config says of those typed elsewhere.
             Arguments arguments{"-c",       "i18n.commitEncoding=UTF-8", "commit", "--quiet",
                                 "--file=-", "--cleanup=whitespace"};
@@ -639,7 +633,7 @@ void GitProgram::unstageLines(const std::string& path, const std::string& stamp,
 }
 
 void GitProgram::pick(const std::string& path, const std::string& stamp, const std::vector<int>& lines, bool staged) {
-    const std::string name = bytes(path);
+    const std::string name = gitPath(path);
     const auto changed = [&] { return std::runtime_error{path + " has changed since: look at it again"}; };
     const std::runtime_error whole{"Of " + path + " only all can be staged or unstaged"};
     if (stamp.empty()) throw whole;
@@ -744,7 +738,7 @@ void GitProgram::stash(const StashRequest& request, std::stop_token stop) {
         // Nor is it the time for a stash when it isn't for an amend: git would forget the merge.
         const std::string head = commitToAmend({});
         if (const auto files = conflicts(); !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
         if (request.part != StashPart::Everything) return stashPart(request, head);
         const std::string before = newestStash();
         Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "stash", "push", "--quiet",
@@ -845,7 +839,7 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
         for (Changed& file : changed())
             if (file.staged != '.') asked.push_back(std::move(file.path));
     } else {
-        asked.push_back(bytes(request.path));
+        asked.push_back(gitPath(request.path));
         for (const WorkFile& file : workFiles("all", {}))
             if (file.path == asked.front() && (file.staged == Change::Renamed || file.unstaged == Change::Renamed))
                 asked.push_back(file.oldPath);
@@ -893,7 +887,7 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     if (!obstacles.empty()) {
         std::vector<std::string> why;
         for (const auto& [path, reason] : obstacles)
-            why.push_back(path + ": " + reason);
+            why.push_back(shownPath(path) + ": " + reason);
         throw std::runtime_error{
             listed(staged ? "What is staged can't be stashed alone:" : "This can't be stashed alone:", why)};
     }
@@ -969,7 +963,7 @@ void GitProgram::stashPart(const StashRequest& request, const std::string& head)
     append(failed, rewrite(rewrites));
     if (failed.empty()) return;
     for (std::string& path : failed)
-        path = shown(std::move(path));
+        path = shownPath(path);
     std::string problem = listed("The stash is made, but these files couldn't be written, so they still have what is in "
                                  "it too:",
                                  failed);
@@ -1024,7 +1018,7 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
     return changing(stop, [&] {
         stashName(id); // it is there
         if (const auto files = conflicts(); !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
         // git would find these in the way only after it has brought others back.
         std::vector<std::string> untracked;
         if (exists(id + "^3")) {
@@ -1032,7 +1026,7 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
             const Disk disk{repository({}).root};
             std::vector<std::string> there;
             for (const std::string& path : untracked)
-                if (disk.type(path) != fs::file_type::not_found) there.push_back(shown(path));
+                if (disk.type(path) != fs::file_type::not_found) there.push_back(shownPath(path));
             if (!there.empty())
                 throw std::runtime_error{listed("The stash has untracked files that are there again:", there)};
         }
@@ -1082,11 +1076,11 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
         if (output.exitCode == 0 && !byGit && !again.empty())
             writeOrThrow({"update-index", "-z", "--index-info"}, indexLines(again, &Changed::after));
         Unstashed left;
-        if (output.exitCode != 0) left.conflicts = shownConflicts();
+        if (output.exitCode != 0) left.conflicts = shownPaths(conflicts());
         if (output.exitCode == 0 || !left.conflicts.empty()) {
             std::vector<std::string> failed = rewrite(rewrites);
             for (std::string& path : failed)
-                path = shown(std::move(path));
+                path = shownPath(path);
             if (!failed.empty())
                 throw std::runtime_error{listed("The stash is kept, as what it has of these files couldn't be "
                                                 "written. The rest of it is back:",
@@ -1344,7 +1338,7 @@ void GitProgram::keepOthersFiles(Arrivals arrivals) {
         inTheWay(Disk{repository({}).root}, arrivals.paths, parseNames(text({"ls-files", "-z"}, {})));
     if (files.empty()) return;
     for (std::string& file : files)
-        file = shown(std::move(file));
+        file = shownPath(file);
     throw std::runtime_error{listed("Git doesn't know these files, and would overwrite them, so nothing was done. Move "
                                     "or delete them first:",
                                     files)};
@@ -1368,7 +1362,7 @@ Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForwa
     const wrap::Output output = write({"merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "--no-autostash",
                                        "--no-overwrite-ignore", other});
     if (output.exitCode != 0) {
-        if (merging({})) pulled.files = shownConflicts();
+        if (merging({})) pulled.files = shownPaths(conflicts());
         if (pulled.files.empty()) throw std::runtime_error{failureText(output.out, command)};
     }
     pulled.result = !pulled.files.empty() ? PullResult::Conflicts
@@ -1392,11 +1386,11 @@ Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerg
     if (!rebasing()) {
         std::vector<std::string> changed;
         for (const WorkFile& file : workFiles("no", {}))
-            changed.push_back(file.path);
+            changed.push_back(shownPath(file.path));
         if (!output.out.contains("cannot rebase") || changed.empty()) throw std::runtime_error{reason};
         throw std::runtime_error{listed("A rebase needs these to be committed or stashed first:", changed)};
     }
-    pulled.files = shownConflicts();
+    pulled.files = shownPaths(conflicts());
     pulled.result = PullResult::RebaseConflicts;
     if (!pulled.files.empty()) return pulled;
     writeOrThrow({"rebase", "--abort"});
@@ -1407,7 +1401,7 @@ Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
     return changing(stop, [&] {
         if (!rebasing()) throw std::runtime_error{"There is no rebase to go on with"};
         if (const auto files = conflicts(); !skip && !files.empty())
-            throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+            throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
         Arrivals left = arrivalsLeft();
         if (skip) append(left.paths, takenOut());
         keepOthersFiles(std::move(left));
@@ -1417,7 +1411,7 @@ Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
         pulled.result = PullResult::Rebased;
         // It also stops, as for no error, where the user's own list of steps says so.
         if (output.exitCode == 0 && !rebasing()) return pulled;
-        pulled.files = shownConflicts();
+        pulled.files = shownPaths(conflicts());
         pulled.result = PullResult::RebaseConflicts;
         if (output.exitCode != 0 && pulled.files.empty())
             throw std::runtime_error{failureText(output.out, "git rebase --continue")};

@@ -4,6 +4,7 @@ import std;
 
 import git.git_program;
 import git.parse;
+import git.path_text;
 import git.types;
 import git_testing;
 import wrap.process;
@@ -155,6 +156,23 @@ void testParseOther() {
           "the user's filter wins, another runs nothing");
     check(map.size() == 3, "and an empty `process` doesn't take the user's `clean` away");
     check(git::safeFilters("global\0filter.lfs.clean\ngit-lfs clean\0"sv).empty(), "nothing to keep out");
+}
+
+/// Each name is another text, and comes back from it: two of them must never name one file.
+void testPathTexts() {
+    same(git::shownPath("sp ace/ünï 日本"), "sp ace/ünï 日本", "as it is");
+    same(git::shownPath("caf\xE9/\xE6\x97x"), "caf\\351/\\346\\227x", "bytes that are no character");
+    same(git::shownPath("back\\slash\\3\\08"), "back\\slash\\3\\08", "a backslash");
+    same(git::shownPath("caf\\351"), "caf\\134351", "one that looks like such a byte");
+    const std::vector<std::string> names{"caf\xE9", "caf\xE8", "caf\\351",      "caf\\134351",  "caf\xEF\xBF\xBD",
+                                         "a",       "\\",      "\\\xE9",        "\\3\xE9",      "\\35\xE9",
+                                         "\xE9",    "\xFF\\3", "\\\\351\xC3",   "\xC3\xA9\xC3", "\\1341\\377"};
+    std::set<std::string> texts;
+    for (const std::string& name : names) {
+        const std::string text = git::shownPath(name);
+        check(texts.insert(text).second, "another text: " + text);
+        check(git::gitPath(text) == name, "and back: " + text);
+    }
 }
 
 void testSearch() {
@@ -436,7 +454,7 @@ void testText() {
 #if !defined(_WIN32) // where names are bytes
     std::ofstream{repo.folder.path / "caf\xE9.txt"} << "name\n";
     std::ofstream{repo.folder.path / "two\nlines\t\"x\""} << "name\n";
-    const std::string shown = "caf\xEF\xBF\xBD.txt";
+    const std::string shown = "caf\\351.txt";
     const auto files = source.status({});
     check(std::ranges::contains(files, shown, &git::WorkFile::path), "a name that isn't UTF-8 is shown as it can be");
     same(draw(source.workDiff(shown, false, {})), "@.,1|\n+.,1|name\n", "and is still found");
@@ -647,6 +665,7 @@ int main() {
     testParseRefs();
     testParseDiff();
     testParseOther();
+    testPathTexts();
     testSearch();
 
     if (!startGitTests()) return 1;
