@@ -1,6 +1,7 @@
 -- Reverting in the list of changes: always asked first.
 local app = require "lib.app"
 local changes = require "lib.changes"
+local question = require "lib.question"
 local steps = require "steps"
 
 -- What was asked of git that changes something.
@@ -208,4 +209,27 @@ test("in 60 columns the questions and the keys show whole", function(t)
     fits("src/find.cppm", "What the merge brought is lost as well.", "This can't be undone.")
     steps.press(t, "Shift+R")
     fits("3 files lose", "2 untracked files are deleted", "This can't be undone.", "Revert all")
+end)
+
+test("long paths leave room for what a question warns of, and the rest of a long text scrolls", function(t)
+    open(t, 60, 16)
+    local folder = ("folder/"):rep(20)
+    fake:setFiles({ { path = folder .. "new.txt", oldPath = folder .. "old.txt", staged = "renamed" } }, {})
+    steps.press(t, "F5")
+    steps.press(t, "R")
+    steps.says(t, "folder/old.txt")
+    steps.says(t, "This can't be undone.")
+    steps.says(t, "Cancel     Revert")
+    steps.press(t, "Escape")
+    for _ = 1, 2 do -- from its start each time
+        question.ask { title = "Sure?", text = ("a line\n"):rep(20) .. "the last one", answers = {} }
+        steps.settle(t)
+        steps.says(t, "a line")
+        steps.saysNot(t, "the last one")
+        steps.says(t, "PgUp PgDn show the rest")
+        steps.says(t, "Cancel")
+        steps.press(t, "PageDown", "PageDown", "PageDown", "PageDown")
+        steps.says(t, "the last one")
+        steps.press(t, "Escape")
+    end
 end)

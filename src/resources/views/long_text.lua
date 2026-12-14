@@ -34,9 +34,11 @@ function M.new(o)
         delegate = function(line) return Text { line, color = o.color } end,
     }
     views[o.box] = view
-    -- A new text shows from its start. The list keeps where it was while it was hidden, so it is told once it shows.
+    -- A text shows from its start whenever the box opens. The list keeps where it was while it was hidden, so it is told once it shows.
     local frames = 0
-    watch(o.state, o.key, function() frames = 4 end)
+    local function show() frames = 4 end
+    watch(o.state, o.key, show)
+    watch(app.state, "box", show)
     onFrame(function()
         if frames > 0 and app.state.box == o.box and o.state[o.key] ~= "" then
             frames = frames - 1

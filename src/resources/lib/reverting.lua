@@ -3,6 +3,7 @@
 local app = require "lib.app"
 local cells = require "lib.cells"
 local changes = require "lib.changes"
+local look = require "lib.look"
 local question = require "lib.question"
 local repo = require "lib.repo"
 local staging = require "lib.staging"
@@ -105,14 +106,16 @@ local function askAbout(row, plan)
         changes.status.stale = true
         return say(#by.leave > 0 and leftText(by.leave):sub(2) or "There is nothing to revert in " .. row.path .. " any more")
     end
-    local name, text = cells.clean(row.path), ""
+    -- Cut, so that what the question warns of has room.
+    local function short(path) return cells.lastPart(cells.clean(path), look.boxRoom() - 2) end
+    local name, text = short(row.path), ""
     if row.path:sub(-1) == "/" then
         text = about(#by.delete, "1 file in it is deleted: git has no copy of it.",
             "%d files in it are deleted: git has no copy of them.") .. " Ignored files stay."
     elseif #plan.files == 1 then
         text = " " .. lossOf(plan.files[1], "It", plan.staged)
     else -- a rename
-        name = cells.clean(row.oldPath) .. " \u{2192} " .. name
+        name = short(row.oldPath) .. " \u{2192} " .. name
         for _, file in ipairs(plan.files) do
             if file.way ~= "leave" then
                 text = text .. " " .. lossOf(file, file.path == row.path and "The new file" or "The old one", plan.staged)
