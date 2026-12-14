@@ -19,6 +19,8 @@ struct Info {
     std::string head;     ///< HEAD's commit id; "" before the first commit
     std::string upstream; ///< "origin/main"; "" without one
     int ahead = 0, behind = 0;
+    bool merging = false; ///< a merge waits for its commit
+    std::vector<std::string> remotes;
     bool operator==(const Info&) const = default;
 };
 
@@ -137,7 +139,8 @@ export template <> struct imlui::LuaFields<git::Info> {
         imlui::field("root", &git::Info::root),         imlui::field("name", &git::Info::name),
         imlui::field("branch", &git::Info::branch),     imlui::field("head", &git::Info::head),
         imlui::field("upstream", &git::Info::upstream), imlui::field("ahead", &git::Info::ahead),
-        imlui::field("behind", &git::Info::behind)};
+        imlui::field("behind", &git::Info::behind),     imlui::field("merging", &git::Info::merging),
+        imlui::field("remotes", &git::Info::remotes)};
 };
 export template <> struct imlui::LuaFields<git::Label> {
     static constexpr std::string_view name = "GitLabel";

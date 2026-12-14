@@ -1,5 +1,5 @@
-// Module wrapper around the OS's processes: runs a program and takes its output. No shell, no window, no input, and
-// nothing of the program reaches the app's terminal. OS APIs only in this file.
+// Module wrapper around the OS's processes: runs a program and takes its output. No shell, no window, and nothing of
+// the program reaches the app's terminal. OS APIs only in this file.
 module;
 
 #if defined(_WIN32)
@@ -42,6 +42,8 @@ struct Program {
     Environment environment;            ///< all of it
     /// Gets the output as it comes; false: that is enough, the program is killed. Without one it goes to Output::out.
     std::function<bool(std::string_view)> read;
+    /// Gets the error output as it comes, besides Output::err. Maybe on another thread than `read`, never after run().
+    std::function<void(std::string_view)> readError;
 };
 
 struct Output {
@@ -52,9 +54,13 @@ struct Output {
     bool stopped = false; ///< killed by the stop token
 };
 
-/// Runs `program` and waits for it. Once `stop` is requested it is killed, with the programs it started, and waited
-/// for. Throws std::runtime_error when it can't be started, and whatever Program::read throws.
+/// Runs `program`, without input, and waits for it. Once `stop` is requested it is killed, with the programs it
+/// started, and waited for. Throws std::runtime_error when it can't be started, and whatever Program::read throws.
 Output run(const Program& program, const std::stop_token& stop);
+
+/// Runs `program` with `input`, and waits for it alone, not for what it started. Nothing ends it early: it goes on when
+/// this process ends. Output::out has both of its outputs in order.
+Output runToEnd(const Program& program, std::string_view input);
 
 } // namespace wrap
 
@@ -158,6 +164,22 @@ std::wstring environmentBlock(const Environment& environment) {
     return block;
 }
 
+/// An empty file for a program's input or output, gone once nobody has it open.
+Handle temporaryFile() {
+    std::array<wchar_t, MAX_PATH + 1> folder{}, name{};
+    if (GetTempPathW(static_cast<DWORD>(folder.size()), folder.data()) == 0 ||
+        GetTempFileNameW(folder.data(), L"git", 0, name.data()) == 0)
+        fail("Can't make a temporary file");
+    SECURITY_ATTRIBUTES inherited{
+        .nLength = sizeof(SECURITY_ATTRIBUTES), .lpSecurityDescriptor = nullptr, .bInheritHandle = TRUE};
+    HANDLE file = CreateFileW(name.data(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                              &inherited, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE) fail("Can't make a temporary file");
+    return Handle{file};
+}
+
+void rewind(HANDLE file) { SetFilePointerEx(file, {}, nullptr, FILE_BEGIN); }
+
 /// A pipe whose writing end the program inherits.
 struct Pipe {
     Handle read, write;
@@ -197,13 +219,53 @@ public:
         if (!UpdateProcThreadAttribute(list(), 0, attribute, handles.data(), handles.size_bytes(), nullptr, nullptr))
             fail("Can't start a program");
     }
+    /// The handles of the new process: its input, its output and its error output.
+    void setStandard(std::array<HANDLE, 3>& handles) {
+        // Only these, once each: several programs start at once.
+        const std::size_t count = handles[1] == handles[2] ? 2 : 3;
+        set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, std::span{handles}.first(count));
+        m_standard = handles;
+    }
+    [[nodiscard]] const std::array<HANDLE, 3>& standard() const { return m_standard; }
     LPPROC_THREAD_ATTRIBUTE_LIST list() {
         return static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(static_cast<void*>(m_bytes.data()));
     }
 
 private:
     std::vector<std::byte> m_bytes;
+    std::array<HANDLE, 3> m_standard{};
 };
+
+/// Starts `program`.
+Handle start(const Program& program, Attributes& attributes) {
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof startup;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = attributes.standard()[0];
+    startup.StartupInfo.hStdOutput = attributes.standard()[1];
+    startup.StartupInfo.hStdError = attributes.standard()[2];
+    startup.lpAttributeList = attributes.list();
+
+    std::wstring line;
+    quote(line, program.file.native());
+    for (const std::string& argument : program.arguments)
+        quote(line, wide(argument));
+    std::wstring block = environmentBlock(program.environment);
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(program.file.c_str(), line.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, block.data(),
+                        program.folder.empty() ? nullptr : program.folder.c_str(), &startup.StartupInfo, &info))
+        fail("Can't start " + narrow(program.file.filename().native()));
+    CloseHandle(info.hThread);
+    return Handle{info.hProcess};
+}
+
+int exitCode(HANDLE process) {
+    WaitForSingleObject(process, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(process, &code);
+    return static_cast<int>(code);
+}
 
 #else
 
@@ -245,12 +307,28 @@ struct Pipe {
     }
 };
 
+/// How a program starts: in a folder, in a session of its own (so it can't reach the app's terminal, and is killed with
+/// what it started), and with the signals as a program expects them.
 struct SpawnSetup {
     posix_spawn_file_actions_t actions{};
     posix_spawnattr_t attributes{};
-    SpawnSetup() {
+    explicit SpawnSetup(const std::filesystem::path& folder) {
         posix_spawn_file_actions_init(&actions);
         posix_spawnattr_init(&attributes);
+        if (!folder.empty())
+            if (const int error = posix_spawn_file_actions_addchdir_np(&actions, folder.c_str()); error != 0)
+                fail("Can't start a program", error);
+        sigset_t none{}, broken{};
+        sigemptyset(&none);
+        sigemptyset(&broken);
+        sigaddset(&broken, SIGPIPE);
+        posix_spawnattr_setsigmask(&attributes, &none);
+        posix_spawnattr_setsigdefault(&attributes, &broken);
+        int flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+#if defined(__APPLE__)
+        flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+        posix_spawnattr_setflags(&attributes, static_cast<short>(flags));
     }
     ~SpawnSetup() {
         posix_spawn_file_actions_destroy(&actions);
@@ -258,6 +336,8 @@ struct SpawnSetup {
     }
     SpawnSetup(const SpawnSetup&) = delete;
     SpawnSetup& operator=(const SpawnSetup&) = delete;
+
+    void use(int fd, int as) { posix_spawn_file_actions_adddup2(&actions, fd, as); }
 };
 
 /// A started program, waited for on every way out.
@@ -272,7 +352,7 @@ public:
     Child(const Child&) = delete;
     Child& operator=(const Child&) = delete;
 
-    /// It and what it started (a group of their own). Only before wait(): its id is another's afterwards.
+    /// It and what it started (a session of their own). Only before wait(): its id is another's afterwards.
     void kill() const { ::kill(-m_pid, SIGKILL); }
     /// Until it has ended, keeping its id.
     void waitForEnd() const {
@@ -296,6 +376,32 @@ std::vector<char*> pointers(std::vector<std::string>& strings) {
         out.push_back(s.data());
     out.push_back(nullptr);
     return out;
+}
+
+pid_t start(const Program& program, const SpawnSetup& setup) {
+    std::vector<std::string> arguments{program.file.native()};
+    arguments.insert(arguments.end(), program.arguments.begin(), program.arguments.end());
+    std::vector<std::string> variables;
+    for (const auto& [name, value] : program.environment)
+        variables.push_back(name + "=" + value);
+    pid_t pid = 0;
+    if (const int error = ::posix_spawn(&pid, program.file.c_str(), &setup.actions, &setup.attributes,
+                                        pointers(arguments).data(), pointers(variables).data());
+        error != 0)
+        fail("Can't start " + program.file.filename().native(), error);
+    return pid;
+}
+
+/// A file for a program's input or output, gone once nobody has it open.
+using File = std::unique_ptr<std::FILE, decltype([](std::FILE* file) { std::fclose(file); })>;
+
+File temporaryFile(std::string_view text = {}) {
+    File file{std::tmpfile()};
+    if (!file || std::fwrite(text.data(), 1, text.size(), file.get()) != text.size() || std::fflush(file.get()) != 0)
+        fail("Can't make a temporary file", errno);
+    std::rewind(file.get());
+    ::fcntl(::fileno(file.get()), F_SETFD, FD_CLOEXEC);
+    return file;
 }
 
 #endif
@@ -358,28 +464,9 @@ Output run(const Program& program, const std::stop_token& stop) {
     std::array<HANDLE, 3> handles{in.get(), out.write.get(), err.write.get()};
     std::array<HANDLE, 1> jobs{job.get()};
     Attributes attributes{2};
-    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles); // only these: several programs start at once
+    attributes.setStandard(handles);
     attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs);
-
-    STARTUPINFOEXW startup{};
-    startup.StartupInfo.cb = sizeof startup;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = in.get();
-    startup.StartupInfo.hStdOutput = out.write.get();
-    startup.StartupInfo.hStdError = err.write.get();
-    startup.lpAttributeList = attributes.list();
-
-    std::wstring line;
-    quote(line, program.file.native());
-    for (const std::string& argument : program.arguments)
-        quote(line, wide(argument));
-    std::wstring block = environmentBlock(program.environment);
-    PROCESS_INFORMATION info{};
-    if (!CreateProcessW(program.file.c_str(), line.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, block.data(),
-                        program.folder.empty() ? nullptr : program.folder.c_str(), &startup.StartupInfo, &info))
-        fail("Can't start " + narrow(program.file.filename().native()));
-    const Handle process{info.hProcess}, thread{info.hThread};
+    const Handle process = start(program, attributes);
     // Ours closed, or the pipes would never end.
     in.reset();
     out.write.reset();
@@ -392,6 +479,7 @@ Output run(const Program& program, const std::stop_token& stop) {
         const std::jthread errors{[&] {
             readAll(err.read.get(), [&](std::string_view bytes) {
                 appendError(output.err, bytes);
+                if (program.readError) program.readError(bytes);
                 return true;
             });
         }};
@@ -406,11 +494,35 @@ Output run(const Program& program, const std::stop_token& stop) {
         }
         if (output.enough) kill();
     }
-    WaitForSingleObject(process.get(), INFINITE);
-    DWORD code = 0;
-    GetExitCodeProcess(process.get(), &code);
-    output.exitCode = static_cast<int>(code);
+    output.exitCode = exitCode(process.get());
     output.stopped = stop.stop_requested();
+    if (!output.enough && !output.stopped) {
+        // What it left running on purpose stays, as git's credential cache.
+        limits.BasicLimitInformation.LimitFlags = 0;
+        SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof limits);
+    }
+    return output;
+}
+
+Output runToEnd(const Program& program, std::string_view input) {
+    checkArguments(program);
+    const Handle in = temporaryFile(), out = temporaryFile();
+    DWORD count = 0;
+    if (!WriteFile(in.get(), input.data(), static_cast<DWORD>(input.size()), &count, nullptr))
+        fail("Can't write a temporary file");
+    rewind(in.get());
+    std::array<HANDLE, 3> handles{in.get(), out.get(), out.get()};
+    Attributes attributes{1};
+    attributes.setStandard(handles);
+    const Handle process = start(program, attributes);
+
+    Output output;
+    output.exitCode = exitCode(process.get());
+    rewind(out.get());
+    readAll(out.get(), [&](std::string_view bytes) {
+        output.out += bytes;
+        return !bytes.empty();
+    });
     return output;
 }
 
@@ -450,39 +562,11 @@ Output run(const Program& program, const std::stop_token& stop) {
     }
 
     Pipe out, err;
-    SpawnSetup setup;
+    SpawnSetup setup{program.folder};
     posix_spawn_file_actions_addopen(&setup.actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&setup.actions, out.write.get(), STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&setup.actions, err.write.get(), STDERR_FILENO);
-    if (!program.folder.empty())
-        if (const int error = posix_spawn_file_actions_addchdir_np(&setup.actions, program.folder.c_str()); error != 0)
-            fail("Can't start a program", error);
-
-    // A group of its own, to kill what it started with it, and signals as a program expects them.
-    sigset_t none{}, broken{};
-    sigemptyset(&none);
-    sigemptyset(&broken);
-    sigaddset(&broken, SIGPIPE);
-    posix_spawnattr_setpgroup(&setup.attributes, 0);
-    posix_spawnattr_setsigmask(&setup.attributes, &none);
-    posix_spawnattr_setsigdefault(&setup.attributes, &broken);
-    int flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
-#if defined(__APPLE__)
-    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
-#endif
-    posix_spawnattr_setflags(&setup.attributes, static_cast<short>(flags));
-
-    std::vector<std::string> arguments{program.file.native()};
-    arguments.insert(arguments.end(), program.arguments.begin(), program.arguments.end());
-    std::vector<std::string> variables;
-    for (const auto& [name, value] : program.environment)
-        variables.push_back(name + "=" + value);
-    pid_t pid = 0;
-    if (const int error = ::posix_spawn(&pid, program.file.c_str(), &setup.actions, &setup.attributes,
-                                        pointers(arguments).data(), pointers(variables).data());
-        error != 0)
-        fail("Can't start " + program.file.filename().native(), error);
-    Child child{pid};
+    setup.use(out.write.get(), STDOUT_FILENO);
+    setup.use(err.write.get(), STDERR_FILENO);
+    Child child{start(program, setup)};
     // Ours closed, or the pipes would never end.
     out.write.reset();
     err.write.reset();
@@ -507,9 +591,10 @@ Output run(const Program& program, const std::stop_token& stop) {
                     continue;
                 }
                 const std::string_view bytes{buffer.data(), static_cast<std::size_t>(count)};
-                if (&pipe == &pipes[1])
+                if (&pipe == &pipes[1]) {
                     appendError(output.err, bytes);
-                else if (!take(program, output, bytes))
+                    if (program.readError) program.readError(bytes);
+                } else if (!take(program, output, bytes))
                     output.enough = true;
             }
         }
@@ -518,6 +603,23 @@ Output run(const Program& program, const std::stop_token& stop) {
     }
     output.exitCode = child.wait();
     output.stopped = stop.stop_requested();
+    return output;
+}
+
+Output runToEnd(const Program& program, std::string_view input) {
+    checkArguments(program);
+    const File in = temporaryFile(input), out = temporaryFile();
+    SpawnSetup setup{program.folder};
+    setup.use(::fileno(in.get()), STDIN_FILENO);
+    setup.use(::fileno(out.get()), STDOUT_FILENO);
+    setup.use(::fileno(out.get()), STDERR_FILENO);
+    Child child{start(program, setup)};
+    Output output;
+    output.exitCode = child.wait();
+    std::rewind(out.get());
+    std::vector<char> buffer(pipeChunk);
+    while (const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), out.get()))
+        output.out.append(buffer.data(), count);
     return output;
 }
 

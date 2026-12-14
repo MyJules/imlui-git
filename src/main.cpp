@@ -23,6 +23,11 @@ int main(int argc, char** argv) {
     imlui::EngineConfig config = imlui::defaultConfig(argc, argv, imlui::embedded::git_app::packages());
     auto source = std::make_shared<git::GitProgram>(folder(config.scriptArguments));
     imlui::Engine engine{std::move(config)};
-    git::Viewer::install(engine, std::move(source));
-    return engine.run();
+    git::Viewer::install(engine, source);
+    const int exitCode = engine.run();
+
+    // The terminal is the shell's again.
+    const std::string lost = source->finish([] { std::cerr << "Waiting for git to finish...\n"; });
+    if (!lost.empty()) std::cerr << lost << '\n';
+    return exitCode;
 }

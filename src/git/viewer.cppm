@@ -28,6 +28,13 @@ public:
     imlui::Future<Diff> workDiff(std::string path, bool staged);
     imlui::Future<std::vector<Ref>> refs();
 
+    imlui::Future<void> stage(std::vector<std::string> paths);
+    imlui::Future<void> unstage(std::vector<std::string> paths);
+    imlui::Future<void> stageAll();
+    imlui::Future<void> unstageAll();
+    imlui::Future<std::string> makeCommit(std::string message);
+    imlui::Future<std::string> preparedMessage();
+
 private:
     std::shared_ptr<Source> m_source;
 };
@@ -39,7 +46,7 @@ module :private;
 namespace git {
 
 void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
-    type.doc("The repository the app shows, read only. Every call answers with a future, which fails with a message.")
+    type.doc("The repository the app shows. Every call answers with a future, which fails with a message.")
         .method("info", &Viewer::info)
         .doc("The repository and where its HEAD is.")
         .method("log", &Viewer::log, {"query"})
@@ -53,7 +60,20 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("workDiff", &Viewer::workDiff, {"path", "staged"})
         .doc("What is staged in a file, or what isn't yet.")
         .method("refs", &Viewer::refs)
-        .doc("Branches, remote branches and tags.");
+        .doc("Branches, remote branches and tags.")
+        .method("stage", &Viewer::stage, {"paths"})
+        .doc("Stages files as they are on the disk, which also says that a conflict is resolved. The calls that change "
+             "the repository wait for each other, and one that has begun is finished, also when the app quits.")
+        .method("unstage", &Viewer::unstage, {"paths"})
+        .doc("Puts files back in the index as they were committed.")
+        .method("stageAll", &Viewer::stageAll)
+        .doc("Stages all but the files in conflict.")
+        .method("unstageAll", &Viewer::unstageAll)
+        .doc("Leaves nothing staged.")
+        .method("makeCommit", &Viewer::makeCommit, {"message"})
+        .doc("Commits what is staged; answers with the new commit's short id.")
+        .method("preparedMessage", &Viewer::preparedMessage)
+        .doc("The message git has ready for the next commit, as for a merge; an empty one without.");
 }
 
 imlui::Future<Info> Viewer::info() {
@@ -80,6 +100,27 @@ imlui::Future<Diff> Viewer::workDiff(std::string path, bool staged) {
 }
 imlui::Future<std::vector<Ref>> Viewer::refs() {
     return runAsync([source = m_source](std::stop_token stop) { return source->refs(stop); });
+}
+
+imlui::Future<void> Viewer::stage(std::vector<std::string> paths) {
+    return runAsync([source = m_source, paths = std::move(paths)](std::stop_token stop) { source->stage(paths, stop); });
+}
+imlui::Future<void> Viewer::unstage(std::vector<std::string> paths) {
+    return runAsync([source = m_source, paths = std::move(paths)](std::stop_token stop) { source->unstage(paths, stop); });
+}
+imlui::Future<void> Viewer::stageAll() {
+    return runAsync([source = m_source](std::stop_token stop) { source->stageAll(stop); });
+}
+imlui::Future<void> Viewer::unstageAll() {
+    return runAsync([source = m_source](std::stop_token stop) { source->unstageAll(stop); });
+}
+imlui::Future<std::string> Viewer::makeCommit(std::string message) {
+    return runAsync([source = m_source, message = std::move(message)](std::stop_token stop) {
+        return source->makeCommit(message, stop);
+    });
+}
+imlui::Future<std::string> Viewer::preparedMessage() {
+    return runAsync([source = m_source](std::stop_token stop) { return source->preparedMessage(stop); });
 }
 
 } // namespace git

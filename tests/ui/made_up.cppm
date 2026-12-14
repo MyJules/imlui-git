@@ -1,5 +1,5 @@
-// A repository that isn't there: the same commits, changes and branches every time, and answers a test can hold back or
-// make fail (`fake`).
+// A repository that isn't there: the same commits, changes and branches every time, which can be staged and committed,
+// and answers a test can hold back or make fail (`fake`).
 export module made_up;
 
 import std;
@@ -14,7 +14,7 @@ enum class Kind { Full, Empty, Broken, Clean, Detached, Orphan };
 
 class Repository final : public git::Source {
 public:
-    explicit Repository(Kind kind) : m_kind{kind} {}
+    explicit Repository(Kind kind);
 
     git::Info info(std::stop_token stop) override;
     std::vector<git::Commit> log(const git::LogQuery& query, std::stop_token stop) override;
@@ -23,13 +23,23 @@ public:
     std::vector<git::WorkFile> status(std::stop_token stop) override;
     git::Diff workDiff(const std::string& path, bool staged, std::stop_token stop) override;
     std::vector<git::Ref> refs(std::stop_token stop) override;
+    void stage(const std::vector<std::string>& paths, std::stop_token stop) override;
+    void unstage(const std::vector<std::string>& paths, std::stop_token stop) override;
+    void stageAll(std::stop_token stop) override;
+    void unstageAll(std::stop_token stop) override;
+    std::string makeCommit(const std::string& message, std::stop_token stop) override;
+    std::string preparedMessage(std::stop_token stop) override;
 
 private:
     friend class Fake;
     /// Notes the call, then waits while it is held and fails if it is to.
     void answer(const std::string& call, std::stop_token stop);
     /// The commit HEAD is at.
-    int head() const { return m_kind == Kind::Detached ? 9 : -m_newer; }
+    int head() const { return (m_kind == Kind::Detached ? 9 : 0) - m_newer; }
+    /// Whether HEAD is a branch whose first commit was made here, or isn't yet.
+    bool fresh() const { return m_kind == Kind::Empty || m_kind == Kind::Orphan; }
+    void stageFile(git::WorkFile& file);
+    void unstageFile(git::WorkFile& file);
     /// Commit `n` as it is now, with the label of HEAD.
     git::Commit commitNow(int n) const;
 
@@ -38,8 +48,12 @@ private:
     std::condition_variable_any m_released;
     std::vector<std::string> m_calls;
     std::optional<std::string> m_held, m_failing; ///< the calls that start with it
-    int m_newer = 0;                              ///< commits made since the start
-    bool m_changed = false;
+    std::string m_failure;
+    int m_newer = 0;                      ///< commits made since the start
+    std::map<int, std::string> m_messages; ///< of those made here
+    std::vector<git::WorkFile> m_files;
+    std::set<std::string> m_marked; ///< those with conflict markers
+    bool m_merging = false;
 };
 
 /// The Lua global `fake`: what a test does to the repository.
@@ -51,10 +65,12 @@ public:
     std::vector<std::string> calls();
     void hold(std::string start);
     void release();
-    void fail(std::string start);
+    void fail(std::string start, std::optional<std::string> message);
     void mend();
     void addCommits(int count);
     void changeFiles();
+    void startMerge();
+    void removeMarkers();
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -178,13 +194,30 @@ git::Diff diffOf(const std::string& what, int lines) {
 
 } // namespace
 
+Repository::Repository(Kind kind) : m_kind{kind} {
+    if (kind == Kind::Clean) return;
+    using enum git::Change;
+    m_files = {{"src/app/window.cppm", "", Modified, Modified},
+               {"src/merge/both.cppm", "", {}, Conflicted},
+               {"src/new_page.cppm", "", Added, {}},
+               {"src/search/finder.cppm", "src/find.cppm", Renamed, Modified},
+               {"docs/notes.md", "", {}, Modified},
+               {"tests/old_test.cpp", "", {}, Deleted},
+               {"scratch.txt", "", {}, Untracked},
+               {"zażółć gęślą.txt", "", {}, Untracked}};
+    m_marked = {"src/merge/both.cppm"};
+}
+
 git::Commit Repository::commitNow(int n) const {
     git::Commit c = commitAt(n);
+    if (const auto message = m_messages.find(n); message != m_messages.end())
+        c.subject = message->second.substr(0, message->second.find('\n'));
+    if (fresh() && n == -1) c.parents.clear();
     if (n == head()) {
         if (m_kind == Kind::Detached)
             c.labels.insert(c.labels.begin(), {git::RefKind::Head, "HEAD"});
         else
-            c.labels.insert(c.labels.begin(), {git::RefKind::Branch, "main"});
+            c.labels.insert(c.labels.begin(), {git::RefKind::Branch, m_kind == Kind::Orphan ? "fresh" : "main"});
     }
     return c;
 }
@@ -195,33 +228,36 @@ void Repository::answer(const std::string& call, std::stop_token stop) {
     m_released.wait(lock, stop, [&] { return !m_held || !call.starts_with(*m_held); });
     if (stop.stop_requested()) throw std::runtime_error{"stopped"};
     if (m_kind == Kind::Broken) throw std::runtime_error{"fatal: not a git repository (or any of the parent directories): .git"};
-    if (m_failing && call.starts_with(*m_failing)) throw std::runtime_error{"fatal: the index file is locked"};
+    if (m_failing && call.starts_with(*m_failing)) throw std::runtime_error{m_failure};
 }
 
 git::Info Repository::info(std::stop_token stop) {
     answer("info", stop);
-    git::Info info{"/work/sample", "sample", "", "", ""};
+    git::Info info;
+    info.root = "/work/sample";
+    info.name = "sample";
+    info.merging = m_merging;
     if (m_kind == Kind::Detached) {
         info.head = idOf(head());
         return info;
     }
     info.branch = m_kind == Kind::Orphan ? "fresh" : "main";
-    if (m_kind == Kind::Empty || m_kind == Kind::Orphan) return info;
-    info.head = idOf(head());
+    if (!fresh() || m_newer > 0) info.head = idOf(head());
+    if (fresh()) return info;
     info.upstream = "origin/main";
-    info.ahead = 2;
+    info.ahead = 2 + m_newer;
     info.behind = 1;
     return info;
 }
 
 std::vector<git::Commit> Repository::log(const git::LogQuery& query, std::stop_token stop) {
     answer(std::format("log {} '{}' {}+{}", query.ref, query.search, query.skip, query.count), stop);
-    if (m_kind == Kind::Empty || (m_kind == Kind::Orphan && query.ref.empty())) return {};
+    const int end = fresh() && query.ref.empty() ? 0 : historyLength;
     const std::string search = lower(query.search);
     const int first = query.ref == "" ? head() : query.ref == "feature/search" ? 5 : 9;
     std::vector<git::Commit> found;
     int skip = query.skip;
-    for (int i = first; i < historyLength && std::ssize(found) < query.count; ++i) {
+    for (int i = first; i < end && std::ssize(found) < query.count; ++i) {
         git::Commit c = commitNow(i);
         if (!lower(c.subject + "\n" + c.author).contains(search)) continue;
         if (skip-- > 0) continue;
@@ -234,6 +270,10 @@ git::CommitDetails Repository::commit(const std::string& id, std::stop_token sto
     const int n = numberOf(id);
     answer(std::format("commit {}", n), stop);
     git::CommitDetails d{commitNow(n), "", filesOf(n)};
+    if (const auto message = m_messages.find(n); message != m_messages.end()) {
+        const std::size_t line = message->second.find("\n\n");
+        if (line != std::string::npos) d.body = message->second.substr(line + 2);
+    }
     if (n == 2)
         d.body = "The watcher told of a change before the file was whole, so half of it\n"
                  "was read; it waits until nothing more comes now.\n\n"
@@ -260,18 +300,8 @@ git::Diff Repository::commitDiff(const std::string& id, const std::string& path,
 
 std::vector<git::WorkFile> Repository::status(std::stop_token stop) {
     answer("status", stop);
-    using enum git::Change;
-    if (m_kind == Kind::Clean) return {};
-    std::vector<git::WorkFile> files{{"src/app/window.cppm", "", Modified, Modified},
-                                     {"src/merge/both.cppm", "", {}, Conflicted},
-                                     {"src/new_page.cppm", "", Added, {}},
-                                     {"src/search/finder.cppm", "src/find.cppm", Renamed, Modified},
-                                     {"docs/notes.md", "", {}, Modified},
-                                     {"tests/old_test.cpp", "", {}, Deleted},
-                                     {"scratch.txt", "", {}, Untracked},
-                                     {"zażółć gęślą.txt", "", {}, Untracked}};
-    if (m_changed) files.insert(files.begin(), {"a_first.txt", "", Added, {}});
-    return files;
+    const std::scoped_lock lock{m_mutex};
+    return m_files;
 }
 
 git::Diff Repository::workDiff(const std::string& path, bool staged, std::stop_token stop) {
@@ -281,8 +311,11 @@ git::Diff Repository::workDiff(const std::string& path, bool staged, std::stop_t
 
 std::vector<git::Ref> Repository::refs(std::stop_token stop) {
     answer("refs", stop);
-    if (m_kind == Kind::Empty) return {};
     using enum git::RefKind;
+    if (m_kind == Kind::Empty) {
+        if (m_newer == 0) return {};
+        return {{Branch, "main", idOf(head()), true, "", 0, 0, now, commitNow(head()).subject}};
+    }
     const auto ref = [](git::RefKind kind, std::string name, int commit, bool current = false, std::string upstream = "",
                         int ahead = 0, int behind = 0) {
         return git::Ref{kind, std::move(name), idOf(commit), current, std::move(upstream), ahead, behind, timeOf(commit),
@@ -290,7 +323,7 @@ std::vector<git::Ref> Repository::refs(std::stop_token stop) {
     };
     const bool onBranch = m_kind != Kind::Detached && m_kind != Kind::Orphan;
     std::vector<git::Ref> refs{
-        ref(Branch, "main", 0, onBranch, "origin/main", 2, 1),
+        ref(Branch, "main", onBranch ? head() : 0, onBranch, "origin/main", 2 + (onBranch ? m_newer : 0), 1),
         ref(Branch, "feature/search", 5, false, "origin/feature/search", 0, 12),
         ref(Branch, "fix/a-branch-with-a-name-that-goes-on-and-on-much-longer-than-any-column", 30),
         ref(Branch, "release", 9, false, "origin/release"),
@@ -299,7 +332,81 @@ std::vector<git::Ref> Repository::refs(std::stop_token stop) {
         ref(Tag, "v2.4.0", 9)};
     for (int i = 49; i < historyLength; i += 40)
         refs.push_back(ref(Tag, std::format("v2.{}.0-{}", 4 - i / 100, i), i));
+    if (onBranch && m_newer > 0) refs.front().subject = commitNow(head()).subject;
     return refs;
+}
+
+void Repository::stageFile(git::WorkFile& file) {
+    using enum git::Change;
+    if (!file.unstaged) return;
+    if (!file.staged) file.staged = file.unstaged == Untracked ? Added : file.unstaged == Conflicted ? Modified : file.unstaged;
+    file.unstaged.reset();
+}
+
+void Repository::unstageFile(git::WorkFile& file) {
+    using enum git::Change;
+    if (!file.staged) return;
+    if (file.staged == Added || file.staged == Renamed)
+        file.unstaged = Untracked;
+    else if (!file.unstaged)
+        file.unstaged = file.staged;
+    file.staged.reset();
+}
+
+void Repository::stage(const std::vector<std::string>& paths, std::stop_token stop) {
+    answer(std::format("stage {:n:s}", paths), stop);
+    const std::scoped_lock lock{m_mutex};
+    for (git::WorkFile& file : m_files) {
+        if (!std::ranges::contains(paths, file.path)) continue;
+        if (file.unstaged == git::Change::Conflicted && m_marked.contains(file.path))
+            throw std::runtime_error{file.path + " still has conflict markers"};
+        stageFile(file);
+    }
+}
+
+void Repository::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
+    answer(std::format("unstage {:n:s}", paths), stop);
+    const std::scoped_lock lock{m_mutex};
+    std::vector<git::WorkFile> gone;
+    for (git::WorkFile& file : m_files) {
+        if (!std::ranges::contains(paths, file.path)) continue;
+        unstageFile(file);
+        if (std::ranges::contains(paths, file.oldPath)) gone.push_back({file.oldPath, "", {}, git::Change::Deleted});
+        file.oldPath.clear();
+    }
+    m_files.append_range(gone);
+}
+
+void Repository::stageAll(std::stop_token stop) {
+    answer("stageAll", stop);
+    const std::scoped_lock lock{m_mutex};
+    for (git::WorkFile& file : m_files)
+        if (file.unstaged != git::Change::Conflicted) stageFile(file);
+}
+
+void Repository::unstageAll(std::stop_token stop) {
+    answer("unstageAll", stop);
+    const std::scoped_lock lock{m_mutex};
+    for (git::WorkFile& file : m_files)
+        unstageFile(file);
+}
+
+std::string Repository::makeCommit(const std::string& message, std::stop_token stop) {
+    answer("makeCommit " + message, stop);
+    const std::scoped_lock lock{m_mutex};
+    m_messages[-++m_newer + (m_kind == Kind::Detached ? 9 : 0)] = message;
+    m_merging = false;
+    for (git::WorkFile& file : m_files) {
+        file.staged.reset();
+        file.oldPath.clear();
+    }
+    std::erase_if(m_files, [](const git::WorkFile& file) { return !file.unstaged; });
+    return commitAt(head()).shortId;
+}
+
+std::string Repository::preparedMessage(std::stop_token stop) {
+    answer("preparedMessage", stop);
+    return m_merging ? "Merge branch 'topic'\n\nIts two commits belong together.\n" : "";
 }
 
 void Fake::declare(imlui::TypeBuilder<Fake>& type) {
@@ -309,11 +416,15 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("hold", &Fake::hold, {"start"})
         .doc("Keeps back the answers of these calls.")
         .method("release", &Fake::release)
-        .method("fail", &Fake::fail, {"start"})
-        .doc("Makes these calls fail.")
+        .method("fail", &Fake::fail, {"start", "message"})
+        .doc("Makes these calls fail, with a message of git's without one.")
         .method("mend", &Fake::mend)
         .method("addCommits", &Fake::addCommits, {"count"})
-        .method("changeFiles", &Fake::changeFiles);
+        .method("changeFiles", &Fake::changeFiles)
+        .method("startMerge", &Fake::startMerge)
+        .doc("The file in conflict is from a merge, whose message git has prepared.")
+        .method("removeMarkers", &Fake::removeMarkers)
+        .doc("As an editor does that resolves the conflicts.");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -331,9 +442,10 @@ void Fake::release() {
     }
     m_repository->m_released.notify_all();
 }
-void Fake::fail(std::string start) {
+void Fake::fail(std::string start, std::optional<std::string> message) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_failing = std::move(start);
+    m_repository->m_failure = message.value_or("fatal: the index file is locked");
 }
 void Fake::mend() {
     const std::scoped_lock lock{m_repository->m_mutex};
@@ -345,7 +457,15 @@ void Fake::addCommits(int count) {
 }
 void Fake::changeFiles() {
     const std::scoped_lock lock{m_repository->m_mutex};
-    m_repository->m_changed = true;
+    m_repository->m_files.insert(m_repository->m_files.begin(), {"a_first.txt", "", git::Change::Added, {}});
+}
+void Fake::startMerge() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_merging = true;
+}
+void Fake::removeMarkers() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_marked.clear();
 }
 
 } // namespace made_up
