@@ -487,16 +487,20 @@ PushPlan GitProgram::pushPlan(std::stop_token stop) {
     const std::string &pushRemote = fields[0], &push = fields[1], &remote = fields[2], &ref = fields[3];
 
     const std::string tracked = std::format("refs/remotes/{}/", pushRemote);
-    if (!remote.empty() && remote != "." && ref.starts_with(heads)) {
-        // push.default and the like may name another branch than the upstream.
-        const bool other = !pushRemote.empty() && push.starts_with(tracked);
+    // push.default and the like may name another branch than the upstream.
+    const bool other = !pushRemote.empty() && push.starts_with(tracked);
+    const bool follows = !remote.empty() && remote != "." && ref.starts_with(heads);
+    // As git, not to an upstream of another name by itself: a branch made from origin/main has that one.
+    const std::string usually = setting("push.default", stop);
+    const bool sameName = follows && ref.substr(heads.size()) == plan.branch;
+    if (follows && (other || sameName || usually == "upstream" || usually == "tracking")) {
         plan.remote = other ? pushRemote : remote;
         plan.target = other ? push.substr(tracked.size()) : ref.substr(heads.size());
     } else {
         plan.publish = true;
         plan.target = plan.branch;
         std::string usual = firstLine(run({"config", "--get", "remote.pushDefault"}, stop).out);
-        if (!std::ranges::contains(plan.remotes, usual)) usual = "origin";
+        if (!std::ranges::contains(plan.remotes, usual)) usual = follows ? remote : "origin";
         plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
     }
     const std::string there = std::format("refs/remotes/{}/{}", plan.remote, plan.target);

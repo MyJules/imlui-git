@@ -280,7 +280,11 @@ void testPublish() {
     r.here.git({"config", "--unset", "remote.pushDefault"});
     r.here.git({"switch", "-q", "-c", "fix", "--track", "origin/main"});
     r.commit("a", "3\n", "Fix");
-    same(source.pushPlan({}).target, "main", "the upstream's name");
+    plan = source.pushPlan({});
+    check(plan.publish && plan.target == "fix" && plan.remote == "origin", "not to main: it only began there");
+    r.here.git({"config", "push.default", "upstream"});
+    plan = source.pushPlan({});
+    check(!plan.publish && plan.target == "main", "unless the user wants that");
     r.here.git({"config", "push.default", "current"});
     plan = source.pushPlan({});
     check(plan.target == "fix" && plan.remote == "origin" && !plan.publish, "or its own, as the user wants");
