@@ -15,6 +15,7 @@ return {
         "lib/cursor.lua",
         "lib/deleting.lua",
         "lib/diff.lua",
+        "lib/diff_place.lua",
         "lib/format.lua",
         "lib/grouped.lua",
         "lib/help.lua",

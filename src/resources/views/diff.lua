@@ -19,7 +19,7 @@ return function(d)
 
     -- Both numbers where there is room, else the one the line has.
     local function numbers(line)
-        local digits = math.max(3, #tostring(d.diff.highest or 0))
+        local digits = math.max(3, #tostring(d.diff.highest))
         local form = "%" .. digits .. "s "
         local old, new = line.oldLine or "", line.newLine or ""
         if line.kind == "hunk" or line.kind == "note" then old, new = "", "" end

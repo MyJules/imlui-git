@@ -431,7 +431,7 @@ test("a pick that ends leaves the user where they went meanwhile", function(t)
     fake:release()
     steps.settle(t)
     expect(at(t)):eq("+added below")
-    expect(changes.diff.markedFrom):eq(changes.diff.cursor.index)
+    expect(changes.diff.marking.from):eq(changes.diff.cursor.index)
     expect(taken(t)):eq("+added below")
 end)
 
