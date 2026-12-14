@@ -25,7 +25,7 @@ return Row {
         local info = repo.info.value
         if not info then return { { repo.info.error and " No repository" or "", bold = true } } end
         local name = " " .. cells.clean(info.name) .. "  "
-        local detached = info.branch == "" and "detached at " or ""
+        local detached = info.rebasing and "rebasing " or info.branch == "" and "detached at " or ""
         local apart = info.upstream ~= "" and format.apart(info) or ""
         local room = look.columns() - TABS - cells.width(name .. detached .. apart) - 2
         return {

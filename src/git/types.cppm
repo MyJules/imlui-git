@@ -20,6 +20,9 @@ struct Info {
     std::string upstream; ///< "origin/main"; "" without one
     int ahead = 0, behind = 0;
     bool merging = false; ///< a merge waits for its commit
+    bool rebasing = false; ///< a rebase waits: for resolved conflicts, or for what it was told to stop for
+    std::string rebased;   ///< the branch it is of; "" without one. `branch` is "" meanwhile
+    int step = 0, steps = 0; ///< where it is: the 2nd commit of 5
     int stashes = 0;      ///< 0 too where git is older than 2.35
     std::vector<std::string> remotes;
     bool operator==(const Info&) const = default;
@@ -165,7 +168,7 @@ enum class PullResult {
     Rebased,
     Diverged,       ///< both sides have commits, and the way was Ask: nothing was done
     Conflicts,      ///< a merge with conflicts, left to be resolved
-    RebaseConflicts ///< a rebase with conflicts, undone
+    RebaseConflicts ///< a rebase that waits for them to be resolved
 };
 
 struct Pulled {
@@ -174,6 +177,13 @@ struct Pulled {
     std::vector<std::string> files;  ///< in conflict
     PullWay usual = PullWay::Merge;  ///< what the user's config says
     bool operator==(const Pulled&) const = default;
+};
+
+/// How far the checked out branch and another one are apart.
+struct Distance {
+    int ours = 0, theirs = 0; ///< commits only it has, and only the other one
+    int pushed = 0;           ///< of ours those a remote has already, as far as is known
+    bool operator==(const Distance&) const = default;
 };
 
 /// What a push would do.
@@ -248,7 +258,15 @@ export template <> struct imlui::LuaFields<git::Info> {
         imlui::field("branch", &git::Info::branch),     imlui::field("head", &git::Info::head),
         imlui::field("upstream", &git::Info::upstream), imlui::field("ahead", &git::Info::ahead),
         imlui::field("behind", &git::Info::behind),     imlui::field("merging", &git::Info::merging),
-        imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes)};
+        imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes),
+        imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
+        imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps)};
+};
+export template <> struct imlui::LuaFields<git::Distance> {
+    static constexpr std::string_view name = "GitDistance";
+    static constexpr std::tuple fields{imlui::field("ours", &git::Distance::ours),
+                                       imlui::field("theirs", &git::Distance::theirs),
+                                       imlui::field("pushed", &git::Distance::pushed)};
 };
 export template <> struct imlui::LuaFields<git::Unstashed> {
     static constexpr std::string_view name = "GitUnstashed";

@@ -22,11 +22,17 @@ return {
                 cells.path(item, function() return look.width("changes", "files") end, 4),
             })
         end,
-        title = function() return repo.isMerging() and "Changes, in a merge" or "Changes" end,
+        title = function()
+            if repo.isRebasing() then
+                return ("Changes, in a rebase: commit %d of %d"):format(repo.info.value.step, repo.info.value.steps)
+            end
+            return repo.isMerging() and "Changes, in a merge" or "Changes"
+        end,
         note = function() return work.doing() ~= "" and not work.isTalking() and work.doing() .. "..." or "" end,
         message = function()
             if #changes.rows() > 0 then return nil end
             if repo.isMerging() then return "The merge changes no files", "C commits it." end
+            if repo.isRebasing() then return "Nothing is changed", "c continues the rebase." end
             return "Nothing to commit", "The work tree is clean."
         end,
     },

@@ -39,6 +39,11 @@ public:
     void fetch(bool all, const Progress& progress, std::stop_token stop) override;
     Pulled integrate(PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
+    Distance distance(RefKind kind, const std::string& name, std::stop_token stop) override;
+    Pulled mergeIn(RefKind kind, const std::string& name, std::stop_token stop) override;
+    Pulled rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) override;
+    Pulled continueRebase(bool skip, std::stop_token stop) override;
+    void abortRebase(std::stop_token stop) override;
     PushPlan pushPlan(std::stop_token stop) override;
     void push(const PushPlan& plan, const Progress& progress, std::stop_token stop) override;
     std::string switchTo(RefKind kind, const std::string& name, std::stop_token stop) override;
@@ -55,7 +60,9 @@ private:
     auto changing(const std::stop_token& stop, Change change);
     /// Runs git to its end, whatever happens to the app.
     /// `apart`: wrap::runToEnd()'s, for an output that is read by this program.
-    wrap::Output write(Arguments arguments, std::string_view input = {}, bool apart = false);
+    /// `extra`: variables it gets too.
+    wrap::Output write(Arguments arguments, std::string_view input = {}, bool apart = false,
+                       const wrap::Environment& extra = {});
     /// The same; throws what it says went wrong.
     void writeOrThrow(Arguments arguments, std::string_view input = {});
 
@@ -91,8 +98,15 @@ private:
     std::string branch(const std::stop_token& stop = {});
     /// What for-each-ref prints of a branch; "" for one without commits.
     std::string fieldsOf(const std::string& branch, std::string_view format, const std::stop_token& stop = {});
-    Pulled merge(Pulled pulled, bool fastForward);
-    Pulled rebase(Pulled pulled, bool keepMerges);
+    /// A ref's whole name; throws when there is none.
+    std::string fullName(RefKind kind, const std::string& name);
+    /// Throws when another commit can't be brought into the checked out branch now. Returns that one's name.
+    std::string branchToChange();
+    /// Whether a branch without commits of its own may just move forward, by the user's config.
+    bool movesForward(std::string forward = {});
+    /// `command`: for messages, what one types for it.
+    Pulled merge(Pulled pulled, const std::string& other, bool fastForward, std::string_view command);
+    Pulled rebase(Pulled pulled, const std::string& other, bool keepMerges, std::string_view command);
 
     const wrap::Environment m_environment;
     std::mutex m_changing;
@@ -188,6 +202,10 @@ std::string firstLine(std::string_view text) { return std::string{text.substr(0,
 
 constexpr std::string_view heads = "refs/heads/";
 
+std::string_view prefixOf(RefKind kind) {
+    return kind == RefKind::Remote ? "refs/remotes/" : kind == RefKind::Tag ? "refs/tags/" : heads;
+}
+
 /// What tells a long text from another one.
 std::string digest(std::string_view text) {
     return std::format("{:x} {:x}", text.size(), std::hash<std::string_view>{}(text));
@@ -223,12 +241,18 @@ std::string GitProgram::finish(const std::function<void()>& waits) {
     return std::exchange(m_lost, {});
 }
 
-wrap::Output GitProgram::write(Arguments arguments, std::string_view input, bool apart) {
+wrap::Output GitProgram::write(Arguments arguments, std::string_view input, bool apart,
+                               const wrap::Environment& extra) {
     const Repository at = repository({});
+    wrap::Environment environment = m_environment;
+    for (const auto& [name, value] : extra) {
+        std::erase_if(environment, [&](const auto& variable) { return variable.first == name; });
+        environment.emplace_back(name, value);
+    }
     return wrap::runToEnd({.file = at.git,
                            .arguments = std::move(arguments),
                            .folder = at.root,
-                           .environment = m_environment,
+                           .environment = std::move(environment),
                            .read = {},
                            .readError = {}},
                           input, apart);
@@ -568,6 +592,10 @@ Signs GitProgram::signs(std::stop_token stop) {
     std::error_code ec;
     for (const char* state : {"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"})
         if (fs::exists(at.own / state, ec)) history += state;
+    for (const char* step : {"rebase-merge/msgnum", "rebase-apply/next"}) {
+        std::ifstream file{at.own / step, std::ios::binary};
+        history.append(std::istreambuf_iterator{file}, {});
+    }
 
     // What changes in a file that is listed already.
     const Disk disk{at.root};
@@ -745,9 +773,7 @@ void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop)
 
 Pulled GitProgram::integrate(PullWay way, std::stop_token stop) {
     return changing(stop, [&] {
-        const std::string name = branch();
-        if (merging({})) throw std::runtime_error{"A merge isn't finished: commit it first, or abort it"};
-        if (rebasing()) throw std::runtime_error{"A rebase isn't finished: continue it in a terminal"};
+        const std::string name = branchToChange();
         const std::string upstream = "@{upstream}";
         if (!exists(upstream)) throw std::runtime_error{name + " has no upstream, or it is gone"};
 
@@ -760,26 +786,74 @@ Pulled GitProgram::integrate(PullWay way, std::stop_token stop) {
         pulled.ahead = hasCommits ? count({upstream + "..HEAD"}) : 0;
         if (pulled.behind == 0) return pulled;
         if (pulled.ahead == 0) {
-            std::string forward = setting("pull.ff");
-            if (forward.empty()) forward = setting("merge.ff");
-            return merge(std::move(pulled), !hasCommits || pulled.usual == PullWay::Rebase || !isOff(forward));
+            const bool forward = !hasCommits || pulled.usual == PullWay::Rebase || movesForward(setting("pull.ff"));
+            return merge(std::move(pulled), upstream, forward, "git pull");
         }
         if (way == PullWay::Ask) {
             pulled.result = PullResult::Diverged;
             return pulled;
         }
-        return way == PullWay::Merge ? merge(std::move(pulled), false)
-                                     : rebase(std::move(pulled), rebases == "merges" || rebases == "m");
+        return way == PullWay::Merge ? merge(std::move(pulled), upstream, false, "git pull")
+                                     : rebase(std::move(pulled), upstream, rebases == "merges" || rebases == "m",
+                                              "git pull --rebase");
     });
 }
 
-Pulled GitProgram::merge(Pulled pulled, bool fastForward) {
+std::string GitProgram::branchToChange() {
+    if (merging({})) throw std::runtime_error{"A merge isn't finished: commit it first, or abort it"};
+    if (rebasing()) throw std::runtime_error{"A rebase isn't finished: continue it first, or abort it"};
+    return branch();
+}
+
+bool GitProgram::movesForward(std::string forward) {
+    if (forward.empty()) forward = setting("merge.ff");
+    return !isOff(forward);
+}
+
+Distance GitProgram::distance(RefKind kind, const std::string& name, std::stop_token stop) {
+    const std::string other = fullName(kind, name);
+    if (!exists("HEAD", stop)) throw std::runtime_error{"There is no commit yet"};
+    return {.ours = count({other + "..HEAD"}, stop),
+            .theirs = count({"HEAD.." + other}, stop),
+            .pushed = count({other + "..HEAD"}, stop) - count({"HEAD", "--not", other, "--remotes"}, stop)};
+}
+
+Pulled GitProgram::mergeIn(RefKind kind, const std::string& name, std::stop_token stop) {
+    return changing(stop, [&] {
+        branchToChange();
+        const std::string other = fullName(kind, name);
+        const Distance apart = distance(kind, name, {});
+        Pulled pulled;
+        pulled.ahead = apart.ours;
+        pulled.behind = apart.theirs;
+        if (apart.theirs == 0) return pulled;
+        // The message has the name as it is given: the short one, unless something else has that too.
+        const std::string called = firstLine(text({"rev-parse", "--abbrev-ref", other}, {}));
+        return merge(std::move(pulled), called, apart.ours == 0 && movesForward(), "git merge");
+    });
+}
+
+Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) {
+    return changing(stop, [&] {
+        branchToChange();
+        const std::string other = fullName(kind, name);
+        const Distance apart = distance(kind, name, {});
+        Pulled pulled;
+        pulled.ahead = apart.ours;
+        pulled.behind = apart.theirs;
+        if (apart.theirs == 0) return pulled;
+        if (apart.ours == 0) return merge(std::move(pulled), other, true, "git merge");
+        return rebase(std::move(pulled), other, false, "git rebase");
+    });
+}
+
+Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForward, std::string_view command) {
     // What isn't committed is neither stashed nor overwritten, ignored files included.
     const wrap::Output output = write({"merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "--no-autostash",
-                                       "--no-overwrite-ignore", "@{upstream}"});
+                                       "--no-overwrite-ignore", other});
     if (output.exitCode != 0) {
         if (merging({})) pulled.files = shownConflicts();
-        if (pulled.files.empty()) throw std::runtime_error{failureText(output.out, "git pull")};
+        if (pulled.files.empty()) throw std::runtime_error{failureText(output.out, command)};
     }
     pulled.result = !pulled.files.empty() ? PullResult::Conflicts
                     : fastForward         ? PullResult::FastForward
@@ -787,27 +861,53 @@ Pulled GitProgram::merge(Pulled pulled, bool fastForward) {
     return pulled;
 }
 
-Pulled GitProgram::rebase(Pulled pulled, bool keepMerges) {
+Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerges, std::string_view command) {
     Arguments arguments{"rebase", "--no-autostash"};
     if (keepMerges) arguments.emplace_back("--rebase-merges");
-    arguments.emplace_back("@{upstream}");
+    arguments.push_back(other);
     const wrap::Output output = write(std::move(arguments));
     pulled.result = PullResult::Rebased;
     if (output.exitCode == 0) return pulled;
 
-    const std::string reason = failureText(output.out, "git pull --rebase");
+    const std::string reason = failureText(output.out, command);
     if (!rebasing()) {
         std::vector<std::string> changed;
         for (const WorkFile& file : workFiles("no", {}))
             changed.push_back(file.path);
         if (!output.out.contains("cannot rebase") || changed.empty()) throw std::runtime_error{reason};
-        throw std::runtime_error{listed("A rebase needs these to be committed first:", changed)};
+        throw std::runtime_error{listed("A rebase needs these to be committed or stashed first:", changed)};
     }
     pulled.files = shownConflicts();
-    writeOrThrow({"rebase", "--abort"});
-    if (pulled.files.empty()) throw std::runtime_error{reason + "\n\nThe rebase was undone: all is as before."};
     pulled.result = PullResult::RebaseConflicts;
-    return pulled;
+    if (!pulled.files.empty()) return pulled;
+    writeOrThrow({"rebase", "--abort"});
+    throw std::runtime_error{reason + "\n\nThe rebase was undone: all is as before."};
+}
+
+Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
+    return changing(stop, [&] {
+        if (!rebasing()) throw std::runtime_error{"There is no rebase to go on with"};
+        if (const auto files = conflicts(); !skip && !files.empty())
+            throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+        // The messages stay as they are: git takes this for an editor that changes nothing, without running it.
+        const wrap::Output output = write({"rebase", skip ? "--skip" : "--continue"}, {}, false, {{"GIT_EDITOR", ":"}});
+        Pulled pulled;
+        pulled.result = PullResult::Rebased;
+        // It also stops, as for no error, where the user's own list of steps says so.
+        if (output.exitCode == 0 && !rebasing()) return pulled;
+        pulled.files = shownConflicts();
+        pulled.result = PullResult::RebaseConflicts;
+        if (output.exitCode != 0 && pulled.files.empty())
+            throw std::runtime_error{failureText(output.out, "git rebase --continue")};
+        return pulled;
+    });
+}
+
+void GitProgram::abortRebase(std::stop_token stop) {
+    changing(stop, [&] {
+        if (!rebasing()) throw std::runtime_error{"There is no rebase to abort"};
+        writeOrThrow({"rebase", "--abort"});
+    });
 }
 
 void GitProgram::abortMerge(std::stop_token stop) {
@@ -871,13 +971,18 @@ void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_
 
 // Branches
 
+std::string GitProgram::fullName(RefKind kind, const std::string& name) {
+    std::string full = firstLine(
+        run({"rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", name}, {}).out);
+    if (!full.starts_with(prefixOf(kind)))
+        throw std::runtime_error{std::format("There is no {} {}", kind == RefKind::Tag ? "tag" : "branch", name)};
+    return full;
+}
+
 std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::stop_token stop) {
     return changing(stop, [&] {
-        const std::string_view prefix = kind == RefKind::Remote ? "refs/remotes/" : heads;
-        const std::string full = firstLine(
-            run({"rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", name}, {}).out);
-        if (!full.starts_with(prefix)) throw std::runtime_error{"There is no branch " + name};
-        std::string local = full.substr(prefix.size());
+        const std::string full = fullName(kind, name);
+        std::string local = full.substr(prefixOf(kind).size());
         Arguments arguments{"switch", "--no-guess", "--no-overwrite-ignore"};
         if (kind == RefKind::Remote) {
             std::size_t remote = local.find('/');

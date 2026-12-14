@@ -77,6 +77,16 @@ public:
     /// Brings in what was fetched of the branch's upstream.
     virtual Pulled integrate(PullWay way, std::stop_token stop) = 0;
     virtual void abortMerge(std::stop_token stop) = 0;
+    /// How far the checked out branch and another branch or tag are apart.
+    [[nodiscard]] virtual Distance distance(RefKind kind, const std::string& name, std::stop_token stop) = 0;
+    /// Brings another branch's commits into the checked out one. Without commits of its own that one just moves forward.
+    virtual Pulled mergeIn(RefKind kind, const std::string& name, std::stop_token stop) = 0;
+    /// Makes the checked out branch's commits again on top of another branch.
+    virtual Pulled rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) = 0;
+    /// Goes on with a rebase whose conflicts are resolved and staged, or, with `skip`, without the commit it is at.
+    virtual Pulled continueRebase(bool skip, std::stop_token stop) = 0;
+    /// All is as before the rebase then.
+    virtual void abortRebase(std::stop_token stop) = 0;
     [[nodiscard]] virtual PushPlan pushPlan(std::stop_token stop) = 0;
     /// The branch `plan` names, and nothing else.
     virtual void push(const PushPlan& plan, const Progress& progress, std::stop_token stop) = 0;

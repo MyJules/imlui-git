@@ -49,7 +49,7 @@ end
 --- Why the last commit can't be amended, nil if it can.
 function M.amendObstacle()
     if repo.isEmpty() then return "There is no commit to amend yet." end
-    if repo.isMerging() then return "Finish the merge first: commit it or abort it." end
+    if repo.unfinished() then return repo.unfinished() end
     return changes.count("Conflicts") > 0 and CONFLICT or nil
 end
 

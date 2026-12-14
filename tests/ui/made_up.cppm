@@ -45,6 +45,11 @@ public:
     void fetch(bool all, const git::Progress& progress, std::stop_token stop) override;
     git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
+    git::Distance distance(git::RefKind kind, const std::string& name, std::stop_token stop) override;
+    git::Pulled mergeIn(git::RefKind kind, const std::string& name, std::stop_token stop) override;
+    git::Pulled rebaseOnto(git::RefKind kind, const std::string& name, std::stop_token stop) override;
+    git::Pulled continueRebase(bool skip, std::stop_token stop) override;
+    void abortRebase(std::stop_token stop) override;
     git::PushPlan pushPlan(std::stop_token stop) override;
     void push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) override;
     std::string switchTo(git::RefKind kind, const std::string& name, std::stop_token stop) override;
@@ -101,6 +106,10 @@ private:
     std::set<std::string> m_marked; ///< those with conflict markers
     std::set<std::string> m_apart;  ///< submodules and other repositories
     bool m_merging = false;
+    int m_step = 0; ///< of a rebase that waits, of two
+    git::Distance m_distance{.ours = 2, .theirs = 3, .pushed = 0};
+    /// What `pulled` with conflicts leaves.
+    void leaveConflicts(const git::Pulled& pulled);
     std::string m_branch; ///< HEAD's, once it was switched to
     git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
     int m_ahead = 2, m_behind = 1;
@@ -130,6 +139,7 @@ public:
     void makeStashesClash();
     void removeMarkers();
     void setPull(git::Pulled pulled);
+    void setDistance(git::Distance distance);
     void setRemotes(std::vector<std::string> names, bool hasUpstream);
 
 private:
@@ -311,6 +321,14 @@ git::Info Repository::info(std::stop_token stop) {
     info.root = "/work/sample";
     info.name = "sample";
     info.merging = m_merging;
+    if (m_step > 0) {
+        info.head = idOf(head());
+        info.rebasing = true;
+        info.rebased = "main";
+        info.step = m_step;
+        info.steps = 2;
+        return info;
+    }
     {
         const std::scoped_lock lock{m_mutex};
         info.stashes = static_cast<int>(m_stashes.size());
@@ -612,7 +630,7 @@ void Repository::commitStaged() {
 }
 
 git::Signs Repository::signsNow() const {
-    git::Signs all{std::format("{} {} {} {} {} {} {}", m_newer, ahead(), m_behind, m_branch, m_merging, m_stashed,
+    git::Signs all{std::format("{} {} {} {} {} {} {} {}", m_newer, ahead(), m_behind, m_branch, m_merging, m_step, m_stashed,
                                m_stashes.size()),
                    std::format("{}", m_edits)};
     const auto number = [](std::optional<git::Change> change) { return change ? static_cast<int>(*change) : -1; };
@@ -730,14 +748,66 @@ git::Pulled Repository::integrate(git::PullWay way, std::stop_token stop) {
         pulled.result = pulled.files.empty() ? Merged : Conflicts;
     if (pulled.result == Diverged && way == git::PullWay::Rebase)
         pulled.result = pulled.files.empty() ? Rebased : RebaseConflicts;
-    if (pulled.result == Conflicts) {
-        m_merging = true;
-        m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
-        m_marked = {"src/merge/both.cppm"};
-    } else if (pulled.result != Diverged && pulled.result != RebaseConflicts) {
+    if (pulled.result == Conflicts || pulled.result == RebaseConflicts)
+        leaveConflicts(pulled);
+    else if (pulled.result != Diverged)
         m_behind = 0;
-    }
     return pulled;
+}
+
+void Repository::leaveConflicts(const git::Pulled& pulled) {
+    m_merging = pulled.result == git::PullResult::Conflicts;
+    if (!m_merging) m_step = 1;
+    m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
+    m_marked = {"src/merge/both.cppm"};
+}
+
+git::Distance Repository::distance(git::RefKind, const std::string& name, std::stop_token stop) {
+    answer("distance " + name, stop);
+    const std::scoped_lock lock{m_mutex};
+    return m_distance;
+}
+
+git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, std::stop_token stop) {
+    answer("mergeIn " + name, stop);
+    const std::scoped_lock lock{m_mutex};
+    git::Pulled pulled = m_pull;
+    pulled.result = pulled.files.empty() ? git::PullResult::Merged : git::PullResult::Conflicts;
+    if (!pulled.files.empty()) leaveConflicts(pulled);
+    return pulled;
+}
+
+git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, std::stop_token stop) {
+    answer("rebaseOnto " + name, stop);
+    const std::scoped_lock lock{m_mutex};
+    git::Pulled pulled = m_pull;
+    pulled.result = pulled.files.empty() ? git::PullResult::Rebased : git::PullResult::RebaseConflicts;
+    if (!pulled.files.empty()) leaveConflicts(pulled);
+    return pulled;
+}
+
+git::Pulled Repository::continueRebase(bool skip, std::stop_token stop) {
+    answer(skip ? "continueRebase skip" : "continueRebase", stop);
+    const std::scoped_lock lock{m_mutex};
+    git::Pulled pulled = m_pull;
+    if (m_step == 1) { // the second one has conflicts too
+        pulled.result = git::PullResult::RebaseConflicts;
+        leaveConflicts(pulled);
+        m_step = 2;
+        return pulled;
+    }
+    pulled.result = git::PullResult::Rebased;
+    pulled.files.clear();
+    m_step = 0;
+    m_files.clear();
+    return pulled;
+}
+
+void Repository::abortRebase(std::stop_token stop) {
+    answer("abortRebase", stop);
+    const std::scoped_lock lock{m_mutex};
+    m_step = 0;
+    m_files.clear();
 }
 
 void Repository::abortMerge(std::stop_token stop) {
@@ -812,6 +882,8 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("As an editor does that resolves the conflicts.")
         .method("setPull", &Fake::setPull, {"pulled"})
         .doc("What the next pulls come to. With files, a merge or a rebase has conflicts.")
+        .method("setDistance", &Fake::setDistance, {"distance"})
+        .doc("How far each other branch is from the checked out one.")
         .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"});
 }
 
@@ -884,6 +956,10 @@ void Fake::startMerge() {
 void Fake::makeStashesClash() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_clashing = true;
+}
+void Fake::setDistance(git::Distance distance) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_distance = distance;
 }
 void Fake::setPull(git::Pulled pulled) {
     const std::scoped_lock lock{m_repository->m_mutex};

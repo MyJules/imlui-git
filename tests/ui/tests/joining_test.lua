@@ -1,0 +1,159 @@
+-- Merging a branch and rebasing onto one, and a rebase that waits.
+local app = require "lib.app"
+local steps = require "steps"
+local s = app.state
+
+-- The calls that changed something since the last time.
+local function made()
+    local out = {}
+    for _, call in ipairs(fake:calls()) do
+        if call:find("^mergeIn") or call:find("[rR]ebase") or call:find("^makeCommit") then out[#out + 1] = call end
+    end
+    return table.concat(out, "; ")
+end
+
+-- On feature/search in the branches, with no changes.
+local function open(t, columns, rows)
+    steps.start(t, columns or 110, rows or 30)
+    fake:setFiles({}, {})
+    steps.press(t, "F5")
+    steps.press(t, "F4")
+    steps.press(t, "Down")
+    made()
+end
+
+local function rebaseWithConflicts(t)
+    open(t)
+    fake:setPull { result = "diverged", ahead = 2, behind = 3, files = { "src/merge/both.cppm" }, usual = "merge" }
+    steps.press(t, "B")
+    steps.press(t, "Enter")
+    expect(made()):eq("rebaseOnto feature/search")
+end
+
+test("m merges the selected branch after a question, with one Enter", function(t)
+    open(t)
+    steps.says(t, "m merge  b rebase onto")
+    steps.press(t, "M")
+    steps.says(t, "Merge into main?")
+    steps.says(t, "3 commits of feature/search. They come into main with a merge commit.")
+    steps.press(t, "Escape")
+    expect(made()):eq("")
+    steps.press(t, "M")
+    steps.press(t, "Enter")
+    expect(made()):eq("mergeIn feature/search")
+    steps.says(t, "Merged feature/search into main")
+    expect(s.view):eq("branches")
+end)
+
+test("not the branch itself, nor one that has nothing new", function(t)
+    open(t)
+    fake:setDistance { ours = 2, theirs = 0, pushed = 0 }
+    steps.press(t, "M")
+    steps.says(t, "main has all of feature/search already")
+    expect(s.box):eq("")
+    steps.press(t, "Up")
+    steps.saysNot(t, "m merge")
+    steps.press(t, "M", "B")
+    expect(s.box):eq("")
+end)
+
+test("a branch that just moves forward is said to", function(t)
+    open(t)
+    fake:setDistance { ours = 0, theirs = 1, pushed = 0 }
+    steps.press(t, "M")
+    steps.says(t, "1 commit of feature/search. main has none of its own")
+    steps.press(t, "Escape")
+    steps.press(t, "B")
+    steps.says(t, "it just moves forward by 1 commit of")
+end)
+
+test("b rebases, and Enter alone doesn't when commits are pushed already", function(t)
+    open(t)
+    steps.press(t, "B")
+    steps.says(t, "Rebase main?")
+    steps.says(t, "2 commits of main are made again, on top of feature/search.")
+    steps.saysNot(t, "pushed already")
+    steps.press(t, "Enter")
+    expect(made()):eq("rebaseOnto feature/search")
+    steps.says(t, "Rebased main onto feature/search")
+    fake:setDistance { ours = 2, theirs = 3, pushed = 1 }
+    steps.press(t, "B")
+    steps.says(t, "1 of them is pushed already.")
+    steps.press(t, "Enter")
+    expect(made()):eq("")
+    fake:setDistance { ours = 2, theirs = 3, pushed = 2 }
+    steps.press(t, "B")
+    steps.says(t, "They are pushed already.")
+end)
+
+test("a merge's conflicts are shown in Changes", function(t)
+    open(t)
+    fake:setPull { result = "diverged", ahead = 2, behind = 3, files = { "src/merge/both.cppm" }, usual = "merge" }
+    steps.press(t, "M")
+    steps.press(t, "Enter")
+    steps.says(t, "Changes, in a merge")
+    expect(steps.current(t)):contains("both.cppm")
+    steps.press(t, "F4")
+    steps.press(t, "Down", "B")
+    steps.says(t, "Finish the merge first")
+end)
+
+test("a rebase stops at conflicts, and c goes on once they are resolved", function(t)
+    rebaseWithConflicts(t)
+    steps.says(t, "Changes, in a rebase: commit 1 of 2")
+    steps.says(t, "The rebase has conflicts in 1 file.")
+    expect(steps.line(t, 1)):contains("rebasing main")
+    steps.says(t, "x abort rebase")
+    steps.saysNot(t, "c continue")
+    steps.press(t, "C")
+    steps.says(t, "A conflict is left")
+    expect(made()):eq("")
+
+    fake:removeMarkers()
+    steps.press(t, "Space")
+    steps.says(t, "c continue rebase")
+    steps.press(t, "Z")
+    steps.says(t, "Finish the rebase first")
+    steps.press(t, "Shift+A")
+    expect(s.box):eq("")
+    steps.press(t, "C")
+    expect(made()):eq("continueRebase")
+    steps.says(t, "commit 2 of 2")
+    fake:removeMarkers()
+    steps.press(t, "Space")
+    steps.press(t, "C")
+    steps.says(t, "The rebase is done")
+    steps.saysNot(t, "in a rebase")
+    steps.saysNot(t, "x abort")
+end)
+
+test("X leaves a commit out and x ends the rebase, if that is meant", function(t)
+    rebaseWithConflicts(t)
+    steps.says(t, "X skip commit")
+    steps.press(t, "Shift+X")
+    steps.says(t, "Leave this commit out?")
+    steps.press(t, "Enter") -- Cancel
+    expect(made()):eq("")
+    steps.press(t, "Shift+X")
+    steps.press(t, "Tab", "Enter")
+    expect(made()):eq("continueRebase skip")
+    steps.says(t, "commit 2 of 2")
+    steps.press(t, "X")
+    steps.says(t, "Abort the rebase?")
+    steps.press(t, "Tab", "Enter")
+    expect(made()):eq("abortRebase")
+    steps.says(t, "The rebase was aborted")
+    steps.saysNot(t, "in a rebase")
+end)
+
+test("git's words show when it didn't work, and small screens have room for all of it", function(t)
+    open(t, 60, 16)
+    fake:fail("rebaseOnto", "A rebase needs these to be committed or stashed first:\n  a.txt")
+    fake:setDistance { ours = 2, theirs = 3, pushed = 2 }
+    steps.press(t, "B")
+    steps.says(t, "never forces a push.")
+    steps.says(t, "Cancel     Rebase")
+    steps.press(t, "Tab", "Enter")
+    steps.says(t, "Git couldn't rebase main")
+    steps.says(t, "a.txt")
+end)

@@ -132,7 +132,7 @@ function M.file()
     if not row or not row.path or staging.isMoving(row) or work.isTaken() then return end
     if row.change == "conflicted" then
         return say(("%s is in conflict: resolve it%s"):format(row.path,
-            repo.isMerging() and ", or abort the merge with x" or " in an editor, then mark it with Space"))
+            repo.unfinished() and (", or abort the %s with x"):format(repo.isMerging() and "merge" or "rebase") or " in an editor, then mark it with Space"))
     end
     git:revertPlan(staging.pathsOf(row), row.staged):next(function(plan) askAbout(row, plan) end,
         function(text) say(tostring(text)) end)

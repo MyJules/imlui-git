@@ -5,6 +5,7 @@ local changes = require "lib.changes"
 local commits = require "lib.commits"
 local branches = require "lib.branches"
 local help = require "lib.help"
+local joining = require "lib.joining"
 local long_text = require "views.long_text"
 local look = require "lib.look"
 local new_branch = require "lib.new_branch"
@@ -28,6 +29,10 @@ local function inChanges() return s.view == "changes" and notTyping() end
 local function inStashes() return stashing.isListed() and notTyping() end
 local function inBranches() return s.view == "branches" end
 
+local function commit()
+    if repo.isRebasing() then joining.continue() else writing.open() end
+end
+
 -- The help's parts, in its order.
 local ANYWHERE, MOVING, CHANGES, STASHES, REMOTE, BRANCHES = "Anywhere", "Moving", "Changes", "Stashes", "Remote", "Branches"
 
@@ -43,15 +48,18 @@ local KEYS = {
     { { "A" }, staging.toggleAll, inChanges, help = { CHANGES, "a", "Stage everything, or unstage it all; in the diff only its file" } },
     { { "R" }, reverting.file, inChanges, help = { CHANGES, "r", "Revert the file to what is staged, or a staged one to the last commit; delete an untracked one. It asks first" } },
     { { "Shift+R" }, reverting.all, inChanges, help = { CHANGES, "R", "Revert all that isn't staged; when nothing is left there, all that is" } },
-    { { "C" }, writing.open, inChanges, help = { CHANGES, "c", "Commit what is staged" } },
+    { { "C" }, commit, inChanges, help = { CHANGES, "c", "Commit what is staged; in a rebase: continue it" } },
     { { "Shift+A" }, writing.amend, inChanges, help = { CHANGES, "A", "Amend the last commit: its message, or with what is staged" } },
-    { { "X" }, remote.abortMerge, inChanges, help = { CHANGES, "x", "Abort a merge" } },
+    { { "X" }, joining.abort, inChanges, help = { CHANGES, "x", "Abort a merge or a rebase. It asks first" } },
+    { { "Shift+X" }, joining.skip, inChanges, help = { CHANGES, "X", "In a rebase: leave out the commit it is at. It asks first" } },
     { { "Z" }, stashing.open, inChanges, help = { STASHES, "z", "In Changes: put aside what isn't committed" } },
     { { "Shift+Z" }, stashing.list, notTyping, help = { STASHES, "Z", "The stashes; Enter shows what is in one" } },
     { { "Space" }, stashing.pop, inStashes, help = { STASHES, "Space", "Bring the stash back into the files" } },
     { { "A" }, stashing.apply, inStashes, help = { STASHES, "a", "Bring it back and keep it" } },
     { { "D" }, stashing.drop, inStashes, help = { STASHES, "d", "Delete it. It asks first" } },
     { { "S" }, branches.switch, inBranches, help = { BRANCHES, "s", "Switch to the branch" } },
+    { { "M" }, joining.merge, inBranches, help = { BRANCHES, "m", "Merge the branch into the one you are on" } },
+    { { "B" }, joining.rebase, inBranches, help = { BRANCHES, "b", "Rebase the one you are on onto the branch" } },
     { { "N" }, new_branch.open, notTyping, help = { BRANCHES, "n", "New branch, from the selected branch or commit" } },
     { { "F" }, remote.fetch, notTyping, help = { REMOTE, "f", "Fetch" } },
     { { "P" }, remote.pull, notTyping, help = { REMOTE, "p", "Pull" } },
@@ -143,7 +151,12 @@ function M.hints()
     local picks = inChanges() and inDiff()
     if inChanges() and free then add("Space", picking.verb(), picking.toggle) end
     local function addCommit()
-        if inChanges() and free then add("c", not writing.obstacle() and "commit" or nil, writing.open) end
+        if not inChanges() or not free then return end
+        if repo.isRebasing() then
+            add("c", changes.count("Conflicts") == 0 and "continue rebase" or nil, joining.continue)
+        else
+            add("c", not writing.obstacle() and "commit" or nil, writing.open)
+        end
     end
     if not picks then addCommit() end
     if inStashes() and free and stashing.current() then
@@ -152,7 +165,14 @@ function M.hints()
         add("d", "delete", stashing.drop)
     end
     add("s", free and inBranches() and branches.canSwitch() and "switch" or nil, branches.switch)
-    if free and inChanges() and repo.isMerging() then add("x", "abort merge", remote.abortMerge) end
+    if free and inBranches() and joining.canStart() then
+        add("m", "merge", joining.merge)
+        add("b", "rebase onto", joining.rebase)
+    end
+    if free and inChanges() then
+        add("x", joining.abortVerb(), joining.abort)
+        add("X", repo.isRebasing() and "skip commit" or nil, joining.skip)
+    end
     local ownFirst = s.view ~= "commits" and look.columns() < 64 -- else they wouldn't fit
     if ownFirst then add("Ctrl+Q", "quit", quit) end
     add("Enter", actions.enterHint(), actions.open)

@@ -179,6 +179,18 @@ std::string pathText(const fs::path& path) {
     return imlui::platform::repairUtf8(std::string{text.begin(), text.end()});
 }
 
+/// The first word of a file of git's own, "" without one.
+std::string wordIn(const fs::path& file) {
+    std::string word;
+    std::ifstream{file, std::ios::binary} >> word;
+    return word;
+}
+int numberIn(const fs::path& file) {
+    int number = 0;
+    std::ifstream{file, std::ios::binary} >> number;
+    return number;
+}
+
 std::string commitName(const std::string& id) { return (id.empty() ? "HEAD" : id) + "^{commit}"; }
 
 DiffLine noteLine(std::string text) {
@@ -309,6 +321,20 @@ Info GitReader::info(std::stop_token stop) {
     info.root = pathText(root);
     info.name = root.has_filename() ? pathText(root.filename()) : info.root;
     info.merging = merging(stop);
+    info.rebasing = rebasing(stop);
+    if (info.rebasing) {
+        const fs::path own = repository(stop).own;
+        std::string name = wordIn(own / "rebase-merge" / "head-name");
+        info.step = numberIn(own / "rebase-merge" / "msgnum");
+        info.steps = numberIn(own / "rebase-merge" / "end");
+        if (name.empty()) { // by the older way, --apply
+            name = wordIn(own / "rebase-apply" / "head-name");
+            info.step = numberIn(own / "rebase-apply" / "next");
+            info.steps = numberIn(own / "rebase-apply" / "last");
+        }
+        if (constexpr std::string_view heads = "refs/heads/"; name.starts_with(heads))
+            info.rebased = cleanText(name.substr(heads.size()));
+    }
     info.remotes = remotes(stop);
     return info;
 }
@@ -321,7 +347,9 @@ bool GitReader::merging(const std::stop_token& stop) {
 bool GitReader::rebasing(const std::stop_token& stop) {
     const fs::path own = repository(stop).own;
     std::error_code ec;
-    return fs::exists(own / "rebase-merge", ec) || fs::exists(own / "rebase-apply", ec);
+    // `git am` uses the second one too.
+    return fs::exists(own / "rebase-merge", ec) ||
+           (fs::exists(own / "rebase-apply", ec) && !fs::exists(own / "rebase-apply" / "applying", ec));
 }
 
 bool GitReader::exists(const std::string& revision, const std::stop_token& stop) {
@@ -527,7 +555,7 @@ std::string GitReader::commitToAmend(const std::stop_token& stop) {
         // Fine where git has stopped for just that. In a conflict the last commit isn't the one it has stopped at.
         std::string edited;
         std::ifstream{repository(stop).own / "rebase-merge" / "amend"} >> edited;
-        if (edited != head) throw std::runtime_error{"A rebase isn't finished: continue it in a terminal"};
+        if (edited != head) throw std::runtime_error{"A rebase isn't finished: continue it first, or abort it"};
     }
     return head;
 }

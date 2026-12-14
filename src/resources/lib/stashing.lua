@@ -28,7 +28,7 @@ end
 function M.obstacle()
     if #changes.rows() == 0 then return "Nothing to stash: the work tree is clean." end
     if repo.isEmpty() then return "Nothing can be stashed before the first commit." end
-    if repo.isMerging() then return "Finish the merge first: commit it or abort it." end
+    if repo.unfinished() then return repo.unfinished() end
     return changes.count("Conflicts") > 0 and "A conflict is left: resolve it in an editor, then mark it with Space." or nil
 end
 

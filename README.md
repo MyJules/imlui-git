@@ -1,10 +1,11 @@
 # imlui git, in a terminal
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
-committed yet. It stages files or parts of them, reverts, commits and amends, fetches, pulls and pushes, and switches
-and makes branches, and it stashes. It never forces a push or deletes a branch. Only reverting files, aborting a merge
-and deleting a stash lose work, and all of them ask first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no
-window, SDL or GPU code (`BACKENDS tui`).
+committed yet. It stages files or parts of them, reverts, commits, amends and stashes, fetches, pulls and pushes, and
+switches, makes, merges and rebases branches. It never forces a push or deletes a branch. What loses work asks first:
+reverting files, deleting a stash, and aborting a merge or a rebase or leaving out one of its commits. An
+[imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
+(`BACKENDS tui`).
 
 ```sh
 imlui_git             # the repository around the current folder
@@ -30,7 +31,8 @@ imlui_git ~/code/app  # the one around this folder
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one couldn't be pushed |
-| x | In Changes, during a merge: abort it |
+| x | In Changes, during a merge or a rebase: abort it. It asks first |
+| c, X (Shift+x) | In Changes, during a rebase: continue it; go on without the commit it is at, which asks first |
 | z | In Changes: stash what isn't committed, with a message or without; untracked files too, if that is ticked |
 | Z (Shift+z) | The stashes, in the place of the commits: Enter shows the files of one and their diffs, Esc goes back |
 | Space, a, d | In the stashes: bring it back into the files; bring it back and keep it; delete it, which asks first |
@@ -38,6 +40,8 @@ imlui_git ~/code/app  # the one around this folder
 | p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
 | P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where |
 | s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
+| m | In Branches: merge the branch into the one you are on. It says first what comes in |
+| b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones couldn't be |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
 | ? or F1 | Help: all the keys |
 | F5 | Reload now, keeping the place |
@@ -64,7 +68,8 @@ overwrite a change or an untracked file, nothing happens and the app says which.
 isn't deleted: do that with d once they are resolved. In a merge nothing can be stashed, as git would forget the merge.
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
-c. A rebase with conflicts is undone at once, and everything is as it was.
+c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
+the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too.
 
 ## Clone, build and run
 

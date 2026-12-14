@@ -172,7 +172,7 @@ void testDiverged() {
 
     r.here.write("a", "dirty\n");
     const std::string dirty = errorOf([&] { (void)source.integrate(PullWay::Rebase, {}); });
-    same(dirty, "A rebase needs these to be committed first:\n  a", "a rebase with changes");
+    same(dirty, "A rebase needs these to be committed or stashed first:\n  a", "a rebase with changes");
     r.here.git({"checkout", "-q", "a"});
     check(source.integrate(PullWay::Rebase, {}).result == PullResult::Rebased, "rebased");
     same(subjects(r.here), "Ours,Theirs,One", "on top of theirs");
@@ -206,8 +206,14 @@ void testConflicts() {
     const auto rebased = source.integrate(PullWay::Rebase, {});
     check(rebased.result == PullResult::RebaseConflicts && rebased.files == std::vector{"a"s},
           "a rebase with conflicts");
+    const git::Info waits = source.info({});
+    check(waits.rebasing && waits.rebased == "main" && waits.branch.empty() && waits.step == 1 && waits.steps == 1,
+          "which waits");
+    check(errorOf([&] { (void)source.integrate(PullWay::Merge, {}); }).contains("A rebase isn't finished"), "no other");
+    source.abortRebase({});
     check(r.here.git({"rev-parse", "HEAD"}) == before && source.status({}).empty() && source.info({}).branch == "main",
-          "is undone");
+          "aborted");
+    same(errorOf([&] { source.abortRebase({}); }), "There is no rebase to abort", "there is none any more");
 
     check(source.integrate(PullWay::Merge, {}).result == PullResult::Conflicts, "merged once more");
     r.here.write("a", "both\n");

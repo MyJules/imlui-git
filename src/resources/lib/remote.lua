@@ -1,7 +1,7 @@
 -- Fetching, pulling and pushing.
 local app = require "lib.app"
-local changes = require "lib.changes"
 local format = require "lib.format"
+local joining = require "lib.joining"
 local problem = require "lib.problem"
 local question = require "lib.question"
 local repo = require "lib.repo"
@@ -57,16 +57,8 @@ local function integrated(result)
         snackbar(("Merged %s from %s"):format(theirs, upstream))
     elseif result.result == "rebased" then
         snackbar(("Rebased onto %s"):format(upstream))
-    elseif result.result == "conflicts" then
-        changes.show()
-        app.state.changes = "files"
-        changes.cursor.to(1) -- the conflicts are first
-        snackbar(("The merge has conflicts in %s. Resolve them in an editor, mark each with Space, then c commits.")
-            :format(format.count(#result.files, "file")), { duration = 12000 })
-    elseif result.result == "rebaseConflicts" then
-        problem.show("The rebase was undone", ("It has conflicts in %s:\n  %s\n\nEverything is as it was before. "
-            .. "Pull again and choose Merge: there you can resolve them."):format(
-            format.count(#result.files, "file"), table.concat(result.files, "\n  ")))
+    elseif result.result == "conflicts" or result.result == "rebaseConflicts" then
+        joining.showConflicts(result)
     else
         local function by(way) return function() integrate(way) end end
         question.ask {
@@ -92,9 +84,10 @@ function M.pull()
     if work.isTaken() or noRemote() then return end
     local info = repo.info.value
     if not info then return end
+    local unfinished = repo.unfinished()
+    if unfinished then return say(unfinished) end
     if info.branch == "" then return say "HEAD is on no branch, so there is nothing to pull into" end
     if info.upstream == "" then return say(info.branch .. " has no upstream to pull from: Shift+P publishes it") end
-    if info.merging then return say "Finish the merge first: commit it or abort it" end
     work.run {
         doing = "Pulling", talks = true,
         ask = async(function()
@@ -143,22 +136,6 @@ function M.push()
             first = 1,
         }
     end, function(text) say(tostring(text)) end)
-end
-
---- Undoes a merge that isn't committed, if that is meant.
-function M.abortMerge()
-    if work.isTaken() or not repo.isMerging() then return end
-    question.ask {
-        title = "Abort the merge?",
-        text = "Its files go back to how they were before it. What you changed, resolved or staged in them since then "
-            .. "is lost. Your commits stay.",
-        answers = { { text = "Abort the merge", run = function()
-            work.run {
-                doing = "Aborting the merge", ask = function() return git:abortMerge() end,
-                done = function() snackbar "The merge was aborted" end, failed = failed "Git couldn't abort the merge",
-            }
-        end } },
-    }
 end
 
 return M

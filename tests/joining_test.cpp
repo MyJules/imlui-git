@@ -1,0 +1,168 @@
+// Merging branches and rebasing onto them, with the conflicts that come of it.
+import std;
+
+import git.git_program;
+import git.types;
+import git_testing;
+import wrap.process;
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace git_testing;
+using namespace std::string_literals;
+using enum git::RefKind;
+
+/// main with the commits One, Main 1 and Main 2, and topic with One, Topic 1 and Topic 2. With `clash` all of them write
+/// `a`, else each a file of its own.
+struct Forked : Repo {
+    explicit Forked(bool clash) : Repo{"forked"} {
+        write("a", "one\n");
+        commit("One");
+        git({"branch", "topic"});
+        for (const std::string branch : {"topic", "main"}) {
+            git({"switch", "-q", branch});
+            for (const char* n : {"1", "2"}) {
+                write(clash ? "a" : branch + n, branch + n + "\n");
+                commit((branch == "main" ? "Main "s : "Topic "s) + n);
+            }
+        }
+    }
+    std::string history() {
+        std::string out = git({"log", "--format=%s", "--topo-order"});
+        std::ranges::replace(out, '\n', ',');
+        return out;
+    }
+};
+
+std::string draw(const git::Pulled& pulled) {
+    constexpr std::array names{"up to date", "forward",   "merged",          "rebased",
+                               "diverged",   "conflicts", "rebase conflicts"};
+    std::string out = names[static_cast<std::size_t>(pulled.result)];
+    for (const std::string& file : pulled.files)
+        out += " " + file;
+    return out;
+}
+
+void testMerge() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.git({"update-ref", "refs/remotes/origin/main", "main~1"});
+    check(source.distance(Branch, "topic", {}) == git::Distance{2, 2, 1}, "how far apart");
+    same(errorOf([&] { (void)source.distance(Branch, "nothing", {}); }), "There is no branch nothing", "no branch");
+    same(errorOf([&] { (void)source.mergeIn(Tag, "topic", {}); }), "There is no tag topic", "nor a tag");
+    repo.write("a", "not committed\n");
+    same(draw(source.mergeIn(Branch, "topic", {})), "merged", "merged");
+    same(repo.git({"log", "-1", "--format=%s"}), "Merge branch 'topic'", "with a commit");
+    same(repo.git({"status", "--short"}), " M a", "beside what isn't committed");
+    same(draw(source.mergeIn(Branch, "topic", {})), "up to date", "once");
+    repo.git({"checkout", "-q", "a"});
+
+    repo.git({"switch", "-q", "topic"});
+    repo.write("main1", "in the way\n");
+    check(errorOf([&] { (void)source.mergeIn(Branch, "main", {}); }).contains("main1"), "an untracked file in the way");
+    same(read(repo, "main1"), "in the way\n", "stays");
+    fs::remove(repo.folder.path / "main1");
+    same(draw(source.mergeIn(Branch, "main", {})), "forward", "nothing of its own");
+    same(repo.git({"rev-parse", "main"}), repo.git({"rev-parse", "topic"}), "the same commit");
+    repo.git({"reset", "-q", "--hard", "HEAD^2"});
+    repo.git({"config", "merge.ff", "false"});
+    same(draw(source.mergeIn(Branch, "main", {})), "merged", "or with a commit, where the user wants that");
+    repo.git({"switch", "-q", "--detach"});
+    same(errorOf([&] { (void)source.mergeIn(Branch, "main", {}); }), "HEAD is on no branch", "no branch");
+}
+
+void testMergeConflicts() {
+    Forked repo{true};
+    auto source = repo.source();
+    same(draw(source.mergeIn(Branch, "topic", {})), "conflicts a", "conflicts");
+    check(errorOf([&] { (void)source.mergeIn(Branch, "topic", {}); }).starts_with("A merge isn't finished") &&
+              errorOf([&] { (void)source.rebaseOnto(Branch, "topic", {}); }).starts_with("A merge isn't finished"),
+          "one at a time");
+    repo.write("a", "both\n");
+    source.stage({"a"}, {});
+    source.makeCommit(source.preparedMessage({}), {});
+    same(repo.git({"log", "-1", "--format=%s"}), "Merge branch 'topic'", "resolved");
+}
+
+void testRebase() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.write("a", "not committed\n");
+    same(errorOf([&] { (void)source.rebaseOnto(Branch, "topic", {}); }),
+         "A rebase needs these to be committed or stashed first:\n  a", "with changes");
+    repo.git({"checkout", "-q", "a"});
+    same(draw(source.rebaseOnto(Branch, "topic", {})), "rebased", "rebased");
+    same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "on top");
+    same(source.info({}).branch, "main", "still on it");
+    same(draw(source.rebaseOnto(Branch, "topic", {})), "up to date", "once");
+    repo.git({"switch", "-q", "topic"});
+    same(draw(source.rebaseOnto(Branch, "main", {})), "forward", "nothing of its own");
+    same(errorOf([&] { (void)source.continueRebase(false, {}); }), "There is no rebase to go on with", "none");
+}
+
+void testRebaseConflicts() {
+    Forked repo{true};
+    auto source = repo.source();
+    const std::string before = repo.git({"rev-parse", "main"});
+    same(draw(source.rebaseOnto(Branch, "topic", {})), "rebase conflicts a", "conflicts");
+    git::Info info = source.info({});
+    check(info.rebasing && info.rebased == "main" && info.step == 1 && info.steps == 2, "at the first commit");
+    check(errorOf([&] { (void)source.continueRebase(false, {}); }).starts_with("There are unresolved conflicts:"),
+          "not resolved yet");
+    const git::Signs signs = source.signs({});
+    source.abortRebase({});
+    info = source.info({});
+    check(!info.rebasing && info.branch == "main" && info.head == before && status(repo).empty(), "all as before");
+    check(source.signs({}).history != signs.history, "which shows");
+
+    (void)source.rebaseOnto(Branch, "topic", {});
+    repo.write("a", "resolved\n");
+    source.stage({"a"}, {});
+    repo.write("a", "and changed again\n");
+    check(!errorOf([&] { (void)source.continueRebase(false, {}); }).empty() && source.info({}).step == 1,
+          "a change that isn't staged stops it");
+    same(read(repo, "a"), "and changed again\n", "and stays");
+    source.stage({"a"}, {});
+    same(draw(source.continueRebase(false, {})), "rebase conflicts a", "the next one");
+    same(source.info({}).step, 2, "is the second");
+    repo.write("a", "main2\n");
+    source.stage({"a"}, {});
+    same(draw(source.continueRebase(false, {})), "rebased", "done");
+    same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "both are there");
+    same(repo.git({"log", "-2", "--format=%B"}), "Main 2\n\nMain 1", "with their messages alone");
+    check(source.info({}).branch == "main" && status(repo).empty(), "on the branch");
+
+    // Without one of them.
+    repo.git({"reset", "-q", "--hard", before});
+    (void)source.rebaseOnto(Branch, "topic", {});
+    same(draw(source.continueRebase(true, {})), "rebase conflicts a", "skipped, and the next one has conflicts");
+    repo.write("a", "topic2\n"); // as it is there already: nothing is left of the commit
+    source.stage({"a"}, {});
+    same(draw(source.continueRebase(false, {})), "rebased", "an empty one");
+    same(repo.history(), "Topic 2,Topic 1,One", "isn't made");
+}
+
+/// One that was started in a terminal, and stops where the user wanted it to.
+void testOthersRebase() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.write(".git/edit.sh", "sed -i '1s/pick/edit/' \"$1\"\n");
+    (void)runGit(repo.folder.path, {"rebase", "-i", "topic"}, {{"GIT_SEQUENCE_EDITOR", "sh .git/edit.sh"}});
+    const git::Info info = source.info({});
+    check(info.rebasing && info.rebased == "main" && info.step == 1 && info.steps == 2, "it is shown");
+    same(draw(source.continueRebase(false, {})), "rebased", "and goes on");
+    same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "to the end");
+}
+
+} // namespace
+
+int main() {
+    if (!startGitTests()) return 1;
+    const std::pair<std::string_view, void (*)()> tests[] = {{"merge", testMerge},
+                                                             {"merge conflicts", testMergeConflicts},
+                                                             {"rebase", testRebase},
+                                                             {"rebase conflicts", testRebaseConflicts},
+                                                             {"another's rebase", testOthersRebase}};
+    return runTests(tests);
+}
