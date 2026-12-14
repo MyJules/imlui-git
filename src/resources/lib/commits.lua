@@ -104,8 +104,8 @@ M.nextPage = loader.new {
 --- The commits of a branch or a tag; "": HEAD's, where they were left.
 function M.showRef(name)
     if s.ref == "" then headPlace = currentId() or searchPlace end
-    returnTo = name == "" and headPlace or nil
     s.ref, s.search = name, ""
+    returnTo = name == "" and M.page.valueKey ~= pageKey() and headPlace or nil
     app.toPart("commits", "list")
 end
 
