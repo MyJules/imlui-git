@@ -13,8 +13,8 @@ using namespace git_testing;
 using namespace std::string_literals;
 using enum git::RefKind;
 
-/// main with the commits One, Main 1 and Main 2, and topic with One, Topic 1 and Topic 2. With `clash` all of them write
-/// `a`, else each a file of its own.
+/// main with the commits One, Main 1 and Main 2, and topic with One, Topic 1 and Topic 2. With `clash` all of them
+/// write `a`, else each a file of its own.
 struct Forked : Repo {
     explicit Forked(bool clash) : Repo{"forked"} {
         write("a", "one\n");

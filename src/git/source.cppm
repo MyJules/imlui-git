@@ -31,8 +31,8 @@ public:
     /// Throws when there is none, or a merge has to be committed first.
     [[nodiscard]] virtual LastCommit lastCommit(std::stop_token stop) = 0;
 
-    // These change the repository, one at a time: the others wait. `stop` ends one that waits, or that talks to a remote.
-    // Any other one is finished once it has begun, also when the app quits.
+    // These change the repository, one at a time: the others wait. `stop` ends one that waits, or that talks to a
+    // remote. Any other one is finished once it has begun, also when the app quits.
 
     /// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
     virtual void stage(const std::vector<std::string>& paths, std::stop_token stop) = 0;

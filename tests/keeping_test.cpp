@@ -164,8 +164,7 @@ void testLaterCommits() {
         repo.git({"config", "pull.rebase", rebases});
         repo.git({"branch", "-q", "--set-upstream-to=topic"});
         auto source = repo.source();
-        repo.expect(true, std::format("pull.rebase={}", rebases),
-                    [&] { (void)source.integrate(PullWay::Rebase, {}); });
+        repo.expect(true, std::format("pull.rebase={}", rebases), [&] { (void)source.integrate(PullWay::Rebase, {}); });
         check(repo.git({"log", "--format=%p", "-1"}).contains(' ') == (rebases == "merges"s), "as it is set");
     }
 }
@@ -282,7 +281,7 @@ int main() {
     testArrivals();
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {
-        {"merge", testMergeKeeps},          {"rebase", testRebaseKeeps},     {"pull", testPullKeeps},
+        {"merge", testMergeKeeps},           {"rebase", testRebaseKeeps},     {"pull", testPullKeeps},
         {"later commits", testLaterCommits}, {"continue", testContinueKeeps}, {"abort merge", testAbortMergeKeeps},
         {"unstash", testUnstashKeeps}};
     return runTests(tests);

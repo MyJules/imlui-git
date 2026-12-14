@@ -33,8 +33,8 @@ public:
         return change();
     }
 
-    /// After the app has ended: waits for the change that is being made, and for those that wait. Calls `waits` if there
-    /// are any. Returns what nobody was told.
+    /// After the app has ended: waits for the change that is being made, and for those that wait. Calls `waits` if
+    /// there are any. Returns what nobody was told.
     std::string finish(const std::function<void()>& waits);
 
 private:

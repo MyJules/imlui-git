@@ -82,7 +82,6 @@ constexpr std::size_t maxError = 64 * 1024;
 constexpr std::size_t pipeChunk = 64 * 1024;
 constexpr int killedCode = 128 + 9; ///< what a killed program's exit code is: SIGKILL is 9
 
-
 void takeOutput(const Program& program, Output& output, std::string_view bytes) {
     if (program.read)
         output.enough = !program.read(bytes);
@@ -198,16 +197,15 @@ struct Pipe {
     Pipe() {
         static std::atomic<unsigned> made = 0;
         const std::wstring name = std::format(L"\\\\.\\pipe\\imlui_git.{}.{}", GetCurrentProcessId(), ++made);
-        HANDLE ours =
-            CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                             PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0,
-                             static_cast<DWORD>(pipeChunk), 0, nullptr);
+        HANDLE ours = CreateNamedPipeW(
+            name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, static_cast<DWORD>(pipeChunk), 0, nullptr);
         if (ours == INVALID_HANDLE_VALUE) fail("Can't make a pipe");
         read.reset(ours);
         SECURITY_ATTRIBUTES inherited{
             .nLength = sizeof(SECURITY_ATTRIBUTES), .lpSecurityDescriptor = nullptr, .bInheritHandle = TRUE};
-        HANDLE theirs = CreateFileW(name.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, &inherited, OPEN_EXISTING, 0,
-                                    nullptr);
+        HANDLE theirs =
+            CreateFileW(name.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, &inherited, OPEN_EXISTING, 0, nullptr);
         if (theirs == INVALID_HANDLE_VALUE) fail("Can't make a pipe");
         write.reset(theirs);
     }

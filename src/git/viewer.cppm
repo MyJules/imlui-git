@@ -82,7 +82,8 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("info", &Viewer::info)
         .doc("The repository and where its HEAD is.")
         .method("log", &Viewer::log, {"query"})
-        .doc("Commits, the newest first: `git:log { search = \"fix\", skip = 200 }`; with `stashes = true` the stashes.")
+        .doc(
+            "Commits, the newest first: `git:log { search = \"fix\", skip = 200 }`; with `stashes = true` the stashes.")
         .method("commit", &Viewer::commit, {"id"})
         .doc("A commit's message and files.")
         .method("commitDiff", &Viewer::commitDiff, {"id", "path"})
@@ -141,7 +142,8 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("distance", &Viewer::distance, {"kind", "name"})
         .doc("How many commits only the checked out branch has, and how many only another branch or a tag.")
         .method("mergeIn", &Viewer::mergeIn, {"kind", "name", "into"})
-        .doc("Merges a branch into the checked out one: `git:mergeIn(\"branch\", \"topic\", { branch = \"main\", id = id "
+        .doc("Merges a branch into the checked out one: `git:mergeIn(\"branch\", \"topic\", { branch = \"main\", id = "
+             "id "
              "})`. Fails when another branch or commit than `into` is checked out by now.")
         .method("rebaseOnto", &Viewer::rebaseOnto, {"kind", "name", "rebased"})
         .doc("Makes the checked out branch's commits again on top of another branch. Fails when another branch or "
@@ -326,10 +328,8 @@ imlui::Future<int> Viewer::onlyIn(RefKind kind, std::string name) {
     });
 }
 imlui::Future<void> Viewer::deleteBranch(RefKind kind, std::string name, std::string id) {
-    return runAsync([source = m_source, kind, name = std::move(name), id = std::move(id),
-                     progress = tellProgress()](std::stop_token stop) {
-        source->deleteBranch(kind, name, id, progress, stop);
-    });
+    return runAsync([source = m_source, kind, name = std::move(name), id = std::move(id), progress = tellProgress()](
+                        std::stop_token stop) { source->deleteBranch(kind, name, id, progress, stop); });
 }
 
 } // namespace git

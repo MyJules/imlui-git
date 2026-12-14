@@ -174,9 +174,9 @@ void testPathTexts() {
     same(git::shownPath("caf\xE9/\xE6\x97x"), "caf\\351/\\346\\227x", "bytes that are no character");
     same(git::shownPath("back\\slash\\3\\08"), "back\\slash\\3\\08", "a backslash");
     same(git::shownPath("caf\\351"), "caf\\134351", "one that looks like such a byte");
-    const std::vector<std::string> names{"caf\xE9", "caf\xE8", "caf\\351",      "caf\\134351",  "caf\xEF\xBF\xBD",
-                                         "a",       "\\",      "\\\xE9",        "\\3\xE9",      "\\35\xE9",
-                                         "\xE9",    "\xFF\\3", "\\\\351\xC3",   "\xC3\xA9\xC3", "\\1341\\377"};
+    const std::vector<std::string> names{"caf\xE9", "caf\xE8", "caf\\351",    "caf\\134351",  "caf\xEF\xBF\xBD",
+                                         "a",       "\\",      "\\\xE9",      "\\3\xE9",      "\\35\xE9",
+                                         "\xE9",    "\xFF\\3", "\\\\351\xC3", "\xC3\xA9\xC3", "\\1341\\377"};
     std::set<std::string> texts;
     for (const std::string& name : names) {
         const std::string text = git::shownPath(name);
@@ -658,9 +658,9 @@ void testProcess() {
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
     wrap::Program slow{.file = gitFile,
-                             .arguments = {"-c", "alias.slow=!echo started; sleep 60; touch finished", "slow"},
-                             .folder = folder.path,
-                             .environment = testEnvironment};
+                       .arguments = {"-c", "alias.slow=!echo started; sleep 60; touch finished", "slow"},
+                       .folder = folder.path,
+                       .environment = testEnvironment};
     std::stop_source stop;
     slow.read = [&](std::string_view) {
         stop.request_stop();
@@ -674,11 +674,7 @@ void testProcess() {
     same(errorOf([&] { (void)wrap::run(enough, {}); }), "from read", "an exception goes through");
     check(Clock::now() - start < std::chrono::seconds{30}, "none was waited for");
     check(errorOf([&] {
-              (void)wrap::run({.file = folder.path / "none.exe",
-                               .arguments = {},
-                               .folder = {},
-                               .environment = {}},
-                              {});
+              (void)wrap::run({.file = folder.path / "none.exe", .arguments = {}, .folder = {}, .environment = {}}, {});
           }).contains("none.exe"),
           "a program that isn't there");
 
@@ -698,9 +694,10 @@ void testLeftRunning() {
     };
     const auto isThere = [&](std::string_view name) { return fs::exists(folder.path / name); };
     // It goes on until the test lets it, or for a minute.
-    const auto output = wrap::run(program("(for i in $(seq 600); do [ -e go ] && break; sleep 0.1; done; touch stays) & "
-                                          "head -c 3000000 /dev/zero; echo end >&2"),
-                                  {});
+    const auto output =
+        wrap::run(program("(for i in $(seq 600); do [ -e go ] && break; sleep 0.1; done; touch stays) & "
+                          "head -c 3000000 /dev/zero; echo end >&2"),
+                  {});
     check(!isThere("stays"), "isn't waited for");
     check(output.out.size() == 3'000'000 && output.err == "end\n" && output.exitCode == 0, "nothing is lost");
 
@@ -808,9 +805,10 @@ int main(int, char** arguments) {
 
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {
-        {"process", testProcess}, {"left running", testLeftRunning}, {"empty", testEmpty},       {"history", testHistory},     {"upstream", testUpstream},
-        {"changes", testChanges}, {"conflict", testConflict}, {"submodule", testSubmodule}, {"text", testText},
-        {"errors", testErrors},   {"hostile", testHostile},   {"other kinds", testOtherKinds}, {"together", testTogether},   {"old git", testOldGit},
-        {"elsewhere", testFilesElsewhere}};
+        {"process", testProcess},   {"left running", testLeftRunning}, {"empty", testEmpty},
+        {"history", testHistory},   {"upstream", testUpstream},        {"changes", testChanges},
+        {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
+        {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
+        {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere}};
     return runTests(tests);
 }

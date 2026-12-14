@@ -60,7 +60,10 @@ void ChangedText::add(std::string_view patch, bool staged) {
             continue;
         }
         const char sign = line.front();
-        m_lines.push_back({sign == '+' ? Added : sign == '-' ? Deleted : sign == '\\' ? Note : Context,
+        m_lines.push_back({sign == '+'    ? Added
+                           : sign == '-'  ? Deleted
+                           : sign == '\\' ? Note
+                                          : Context,
                            std::string{line.substr(1)}, 1, staged});
     }
 }
@@ -91,7 +94,9 @@ std::pair<git::Diff, std::vector<std::size_t>> ChangedText::lines(bool staged) c
             shown = inOld || inNew;
             if (!shown) continue;
             changes = changes || inOld != inNew;
-            diff.lines.push_back({inOld && inNew ? Context : inOld ? Deleted : Added,
+            diff.lines.push_back({inOld && inNew ? Context
+                                  : inOld        ? Deleted
+                                                 : Added,
                                   inOld ? std::optional{old++} : std::nullopt,
                                   inNew ? std::optional{now++} : std::nullopt, line.text});
             places.push_back(i);

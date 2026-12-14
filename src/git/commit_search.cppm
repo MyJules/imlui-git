@@ -60,7 +60,9 @@ bool CommitSearch::read(std::string_view bytes) {
         const std::string_view record = buffer.substr(start, zero - start);
         start = m_scanned;
         Commit commit = std::move(parseLog(record).front()); // the message follows
-        if (!holds(cleanText(record.substr(record.rfind('\0') + 1))) && !holds(std::format("{} <{}>", commit.author, commit.email))) continue;
+        if (!holds(cleanText(record.substr(record.rfind('\0') + 1))) &&
+            !holds(std::format("{} <{}>", commit.author, commit.email)))
+            continue;
         if (m_skip > 0)
             --m_skip;
         else

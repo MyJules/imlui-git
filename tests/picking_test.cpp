@@ -49,7 +49,8 @@ void testOrder() {
     const std::string patch = "@@ -1,4 +1,5 @@\n top\n-a\n-b\n+x\n+y\n+z\n end\n";
     const auto both = [&](const std::vector<std::string>& picked) {
         const std::vector<int> lines = places(git::parseDiff(patch), picked);
-        std::string out = git::pickLines(old, patch, lines, git::Section::Unstaged) + "| " + git::pickLines(old, patch, lines, git::Section::Staged);
+        std::string out = git::pickLines(old, patch, lines, git::Section::Unstaged) + "| " +
+                          git::pickLines(old, patch, lines, git::Section::Staged);
         std::ranges::replace(out, '\n', ' ');
         return out;
     };
@@ -582,7 +583,8 @@ void testRandom() {
             if (picked.empty()) continue;
             const std::vector<int> lines{picked.begin(), picked.end()};
             for (const bool staged : {false, true})
-                same(git::pickLines(before, patch, lines, git::sectionOf(staged)), model(before, after, diff, picked, staged),
+                same(git::pickLines(before, patch, lines, git::sectionOf(staged)),
+                     model(before, after, diff, picked, staged),
                      std::format("{}, staged {}, {}", patch, staged, lines));
         }
     }

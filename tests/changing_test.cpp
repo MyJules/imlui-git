@@ -364,12 +364,10 @@ void testFinishing() {
     }};
     gate.waitForHook();
     {
-        const std::jthread stages{[&] {
-            same(errorOf([&] { source.stageAll(stop.get_token()); }), "Stopped", "what waits ends");
-        }};
-        const std::jthread commits{[&] {
-            same(errorOf([&] { source.makeCommit("Żółć", stop.get_token()); }), "Stopped", "a commit too");
-        }};
+        const std::jthread stages{
+            [&] { same(errorOf([&] { source.stageAll(stop.get_token()); }), "Stopped", "what waits ends"); }};
+        const std::jthread commits{
+            [&] { same(errorOf([&] { source.makeCommit("Żółć", stop.get_token()); }), "Stopped", "a commit too"); }};
         std::this_thread::sleep_for(500ms);
         stop.request_stop();
     }

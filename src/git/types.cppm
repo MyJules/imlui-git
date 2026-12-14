@@ -22,11 +22,11 @@ struct Info {
     std::string head;     ///< HEAD's commit id; "" before the first commit
     std::string upstream; ///< "origin/main"; "" without one
     int ahead = 0, behind = 0;
-    bool merging = false; ///< a merge waits for its commit
-    bool rebasing = false; ///< a rebase waits: for resolved conflicts, or for what it was told to stop for
-    std::string rebased;   ///< the branch it is of; "" without one. `branch` is "" meanwhile
+    bool merging = false;    ///< a merge waits for its commit
+    bool rebasing = false;   ///< a rebase waits: for resolved conflicts, or for what it was told to stop for
+    std::string rebased;     ///< the branch it is of; "" without one. `branch` is "" meanwhile
     int step = 0, steps = 0; ///< where it is: the 2nd commit of 5
-    int stashes = 0;      ///< 0 too where git is older than 2.35
+    int stashes = 0;         ///< 0 too where git is older than 2.35
     std::vector<std::string> remotes;
     bool operator==(const Info&) const = default;
 };
@@ -129,9 +129,9 @@ struct Ref {
 
 /// Which commits to list.
 struct LogQuery {
-    std::string ref;    ///< a branch, a tag or an id; "": HEAD
-    std::string search; ///< in the message or the author, any case; "": all
-    std::string path;   ///< only commits that changed it; "": all
+    std::string ref;      ///< a branch, a tag or an id; "": HEAD
+    std::string search;   ///< in the message or the author, any case; "": all
+    std::string path;     ///< only commits that changed it; "": all
     bool stashes = false; ///< the stashes instead of a ref's commits: each is one
     int skip = 0;
     int count = 200;
@@ -199,9 +199,9 @@ enum class PullResult {
 
 struct Pulled {
     PullResult result = PullResult::UpToDate;
-    int ahead = 0, behind = 0;       ///< before it
-    std::vector<std::string> files;  ///< in conflict
-    PullWay usual = PullWay::Merge;  ///< what the user's config says
+    int ahead = 0, behind = 0;      ///< before it
+    std::vector<std::string> files; ///< in conflict
+    PullWay usual = PullWay::Merge; ///< what the user's config says
     bool operator==(const Pulled&) const = default;
 };
 
@@ -223,13 +223,13 @@ struct Distance {
 struct PushPlan {
     std::string branch;
     std::string remote;
-    std::string target; ///< the branch's name there
+    std::string target;               ///< the branch's name there
     bool publish = false;             ///< the branch has no upstream yet: the push makes it one
     int commits = 0;                  ///< that the remote doesn't have, as far as is known
     std::vector<std::string> remotes; ///< to publish it to
     std::string id;                   ///< the branch's commit
-    /// Commits only the remote's branch has, as far as is known: with some the push is a forced one, that replaces them.
-    /// None of a branch that is published.
+    /// Commits only the remote's branch has, as far as is known: with some the push is a forced one, that replaces
+    /// them. None of a branch that is published.
     int replaced = 0;
     int foreign = 0;   ///< of those the ones that were never in this branch, as far as its reflog says
     std::string there; ///< the commit the remote's branch is at then
@@ -238,7 +238,8 @@ struct PushPlan {
 
 } // namespace git
 
-export template <> struct imlui::EnumNames<git::PullWay> {
+export template <>
+struct imlui::EnumNames<git::PullWay> {
     static constexpr std::string_view name = "GitPullWay";
     static constexpr std::pair<git::PullWay, std::string_view> values[] = {
         {git::PullWay::Ask, "ask"},
@@ -246,16 +247,21 @@ export template <> struct imlui::EnumNames<git::PullWay> {
         {git::PullWay::Rebase, "rebase"},
     };
 };
-export template <> struct imlui::EnumNames<git::PullResult> {
+export template <>
+struct imlui::EnumNames<git::PullResult> {
     static constexpr std::string_view name = "GitPullResult";
     static constexpr std::pair<git::PullResult, std::string_view> values[] = {
-        {git::PullResult::UpToDate, "upToDate"},   {git::PullResult::FastForward, "fastForward"},
-        {git::PullResult::Merged, "merged"},       {git::PullResult::Rebased, "rebased"},
-        {git::PullResult::Diverged, "diverged"},   {git::PullResult::Conflicts, "conflicts"},
+        {git::PullResult::UpToDate, "upToDate"},
+        {git::PullResult::FastForward, "fastForward"},
+        {git::PullResult::Merged, "merged"},
+        {git::PullResult::Rebased, "rebased"},
+        {git::PullResult::Diverged, "diverged"},
+        {git::PullResult::Conflicts, "conflicts"},
         {git::PullResult::RebaseConflicts, "rebaseConflicts"},
     };
 };
-export template <> struct imlui::EnumNames<git::RevertWay> {
+export template <>
+struct imlui::EnumNames<git::RevertWay> {
     static constexpr std::string_view name = "GitRevertWay";
     static constexpr std::pair<git::RevertWay, std::string_view> values[] = {
         {git::RevertWay::Restore, "restore"},
@@ -264,7 +270,8 @@ export template <> struct imlui::EnumNames<git::RevertWay> {
         {git::RevertWay::Leave, "leave"},
     };
 };
-export template <> struct imlui::EnumNames<git::StashPart> {
+export template <>
+struct imlui::EnumNames<git::StashPart> {
     static constexpr std::string_view name = "GitStashPart";
     static constexpr std::pair<git::StashPart, std::string_view> values[] = {
         {git::StashPart::Everything, "everything"},
@@ -272,7 +279,8 @@ export template <> struct imlui::EnumNames<git::StashPart> {
         {git::StashPart::File, "file"},
     };
 };
-export template <> struct imlui::EnumNames<git::RefKind> {
+export template <>
+struct imlui::EnumNames<git::RefKind> {
     static constexpr std::string_view name = "GitRefKind";
     static constexpr std::pair<git::RefKind, std::string_view> values[] = {
         {git::RefKind::Head, "head"},
@@ -281,7 +289,8 @@ export template <> struct imlui::EnumNames<git::RefKind> {
         {git::RefKind::Tag, "tag"},
     };
 };
-export template <> struct imlui::EnumNames<git::Change> {
+export template <>
+struct imlui::EnumNames<git::Change> {
     static constexpr std::string_view name = "GitChange";
     static constexpr std::pair<git::Change, std::string_view> values[] = {
         {git::Change::Added, "added"},         {git::Change::Modified, "modified"},
@@ -290,7 +299,8 @@ export template <> struct imlui::EnumNames<git::Change> {
         {git::Change::Untracked, "untracked"}, {git::Change::Conflicted, "conflicted"},
     };
 };
-export template <> struct imlui::EnumNames<git::LineKind> {
+export template <>
+struct imlui::EnumNames<git::LineKind> {
     static constexpr std::string_view name = "GitLineKind";
     static constexpr std::pair<git::LineKind, std::string_view> values[] = {
         {git::LineKind::Hunk, "hunk"},       {git::LineKind::Context, "context"}, {git::LineKind::Added, "added"},
@@ -298,7 +308,8 @@ export template <> struct imlui::EnumNames<git::LineKind> {
     };
 };
 
-export template <> struct imlui::LuaFields<git::Info> {
+export template <>
+struct imlui::LuaFields<git::Info> {
     static constexpr std::string_view name = "GitInfo";
     static constexpr std::tuple fields{
         imlui::field("root", &git::Info::root),         imlui::field("name", &git::Info::name),
@@ -309,49 +320,56 @@ export template <> struct imlui::LuaFields<git::Info> {
         imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
         imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps)};
 };
-export template <> struct imlui::LuaFields<git::Checkout> {
+export template <>
+struct imlui::LuaFields<git::Checkout> {
     static constexpr std::string_view name = "GitCheckout";
     static constexpr std::tuple fields{imlui::field("branch", &git::Checkout::branch),
                                        imlui::field("id", &git::Checkout::id)};
 };
-export template <> struct imlui::LuaFields<git::Distance> {
+export template <>
+struct imlui::LuaFields<git::Distance> {
     static constexpr std::string_view name = "GitDistance";
     static constexpr std::tuple fields{imlui::field("ours", &git::Distance::ours),
                                        imlui::field("theirs", &git::Distance::theirs),
                                        imlui::field("pushed", &git::Distance::pushed)};
 };
-export template <> struct imlui::LuaFields<git::StashRequest> {
+export template <>
+struct imlui::LuaFields<git::StashRequest> {
     static constexpr std::string_view name = "GitStashRequest";
-    static constexpr std::tuple fields{imlui::field("part", &git::StashRequest::part),
-                                       imlui::field("path", &git::StashRequest::path),
-                                       imlui::field("untracked", &git::StashRequest::untracked),
-                                       imlui::field("message", &git::StashRequest::message)};
+    static constexpr std::tuple fields{
+        imlui::field("part", &git::StashRequest::part), imlui::field("path", &git::StashRequest::path),
+        imlui::field("untracked", &git::StashRequest::untracked), imlui::field("message", &git::StashRequest::message)};
 };
-export template <> struct imlui::LuaFields<git::Unstashed> {
+export template <>
+struct imlui::LuaFields<git::Unstashed> {
     static constexpr std::string_view name = "GitUnstashed";
     static constexpr std::tuple fields{imlui::field("conflicts", &git::Unstashed::conflicts)};
 };
-export template <> struct imlui::LuaFields<git::Pulled> {
+export template <>
+struct imlui::LuaFields<git::Pulled> {
     static constexpr std::string_view name = "GitPulled";
     static constexpr std::tuple fields{
         imlui::field("result", &git::Pulled::result), imlui::field("ahead", &git::Pulled::ahead),
         imlui::field("behind", &git::Pulled::behind), imlui::field("files", &git::Pulled::files),
         imlui::field("usual", &git::Pulled::usual)};
 };
-export template <> struct imlui::LuaFields<git::RevertFile> {
+export template <>
+struct imlui::LuaFields<git::RevertFile> {
     static constexpr std::string_view name = "GitRevertFile";
     static constexpr std::tuple fields{
-        imlui::field("path", &git::RevertFile::path),     imlui::field("way", &git::RevertFile::way),
-        imlui::field("why", &git::RevertFile::why),       imlui::field("change", &git::RevertFile::change),
-        imlui::field("there", &git::RevertFile::there),   imlui::field("both", &git::RevertFile::both),
+        imlui::field("path", &git::RevertFile::path),   imlui::field("way", &git::RevertFile::way),
+        imlui::field("why", &git::RevertFile::why),     imlui::field("change", &git::RevertFile::change),
+        imlui::field("there", &git::RevertFile::there), imlui::field("both", &git::RevertFile::both),
         imlui::field("stamp", &git::RevertFile::stamp)};
 };
-export template <> struct imlui::LuaFields<git::RevertPlan> {
+export template <>
+struct imlui::LuaFields<git::RevertPlan> {
     static constexpr std::string_view name = "GitRevertPlan";
     static constexpr std::tuple fields{imlui::field("staged", &git::RevertPlan::staged),
                                        imlui::field("files", &git::RevertPlan::files)};
 };
-export template <> struct imlui::LuaFields<git::PushPlan> {
+export template <>
+struct imlui::LuaFields<git::PushPlan> {
     static constexpr std::string_view name = "GitPushPlan";
     static constexpr std::tuple fields{
         imlui::field("branch", &git::PushPlan::branch),   imlui::field("remote", &git::PushPlan::remote),
@@ -360,11 +378,14 @@ export template <> struct imlui::LuaFields<git::PushPlan> {
         imlui::field("id", &git::PushPlan::id),           imlui::field("replaced", &git::PushPlan::replaced),
         imlui::field("foreign", &git::PushPlan::foreign), imlui::field("there", &git::PushPlan::there)};
 };
-export template <> struct imlui::LuaFields<git::Label> {
+export template <>
+struct imlui::LuaFields<git::Label> {
     static constexpr std::string_view name = "GitLabel";
-    static constexpr std::tuple fields{imlui::field("kind", &git::Label::kind), imlui::field("name", &git::Label::name)};
+    static constexpr std::tuple fields{imlui::field("kind", &git::Label::kind),
+                                       imlui::field("name", &git::Label::name)};
 };
-export template <> struct imlui::LuaFields<git::Commit> {
+export template <>
+struct imlui::LuaFields<git::Commit> {
     static constexpr std::string_view name = "GitCommit";
     static constexpr std::tuple fields{
         imlui::field("id", &git::Commit::id),           imlui::field("shortId", &git::Commit::shortId),
@@ -372,62 +393,73 @@ export template <> struct imlui::LuaFields<git::Commit> {
         imlui::field("time", &git::Commit::time),       imlui::field("subject", &git::Commit::subject),
         imlui::field("parents", &git::Commit::parents), imlui::field("labels", &git::Commit::labels)};
 };
-export template <> struct imlui::LuaFields<git::CommitFile> {
+export template <>
+struct imlui::LuaFields<git::CommitFile> {
     static constexpr std::string_view name = "GitCommitFile";
     static constexpr std::tuple fields{
-        imlui::field("path", &git::CommitFile::path),     imlui::field("oldPath", &git::CommitFile::oldPath),
-        imlui::field("change", &git::CommitFile::change), imlui::field("added", &git::CommitFile::added),
+        imlui::field("path", &git::CommitFile::path),       imlui::field("oldPath", &git::CommitFile::oldPath),
+        imlui::field("change", &git::CommitFile::change),   imlui::field("added", &git::CommitFile::added),
         imlui::field("deleted", &git::CommitFile::deleted), imlui::field("binary", &git::CommitFile::binary)};
 };
-export template <> struct imlui::LuaFields<git::CommitDetails> {
+export template <>
+struct imlui::LuaFields<git::CommitDetails> {
     static constexpr std::string_view name = "GitCommitDetails";
     static constexpr std::tuple fields{imlui::field("commit", &git::CommitDetails::commit),
                                        imlui::field("body", &git::CommitDetails::body),
                                        imlui::field("files", &git::CommitDetails::files)};
 };
-export template <> struct imlui::LuaFields<git::WorkFile> {
+export template <>
+struct imlui::LuaFields<git::WorkFile> {
     static constexpr std::string_view name = "GitWorkFile";
     static constexpr std::tuple fields{
         imlui::field("path", &git::WorkFile::path), imlui::field("oldPath", &git::WorkFile::oldPath),
         imlui::field("staged", &git::WorkFile::staged), imlui::field("unstaged", &git::WorkFile::unstaged)};
 };
-export template <> struct imlui::LuaFields<git::DiffLine> {
+export template <>
+struct imlui::LuaFields<git::DiffLine> {
     static constexpr std::string_view name = "GitDiffLine";
     static constexpr std::tuple fields{
         imlui::field("kind", &git::DiffLine::kind), imlui::field("oldLine", &git::DiffLine::oldLine),
         imlui::field("newLine", &git::DiffLine::newLine), imlui::field("text", &git::DiffLine::text)};
 };
-export template <> struct imlui::LuaFields<git::Diff> {
+export template <>
+struct imlui::LuaFields<git::Diff> {
     static constexpr std::string_view name = "GitDiff";
-    static constexpr std::tuple fields{imlui::field("lines", &git::Diff::lines),
-                                       imlui::field("binary", &git::Diff::binary),
-                                       imlui::field("truncated", &git::Diff::truncated),
-                                       imlui::field("stamp", &git::Diff::stamp)};
+    static constexpr std::tuple fields{
+        imlui::field("lines", &git::Diff::lines), imlui::field("binary", &git::Diff::binary),
+        imlui::field("truncated", &git::Diff::truncated), imlui::field("stamp", &git::Diff::stamp)};
 };
-export template <> struct imlui::LuaFields<git::LastCommit> {
+export template <>
+struct imlui::LuaFields<git::LastCommit> {
     static constexpr std::string_view name = "GitLastCommit";
     static constexpr std::tuple fields{
         imlui::field("id", &git::LastCommit::id), imlui::field("shortId", &git::LastCommit::shortId),
         imlui::field("message", &git::LastCommit::message), imlui::field("pushed", &git::LastCommit::pushed)};
 };
-export template <> struct imlui::LuaFields<git::Signs> {
+export template <>
+struct imlui::LuaFields<git::Signs> {
     static constexpr std::string_view name = "GitSigns";
     static constexpr std::tuple fields{imlui::field("history", &git::Signs::history),
                                        imlui::field("files", &git::Signs::files)};
 };
-export template <> struct imlui::LuaFields<git::Ref> {
+export template <>
+struct imlui::LuaFields<git::Ref> {
     static constexpr std::string_view name = "GitRef";
-    static constexpr std::tuple fields{
-        imlui::field("kind", &git::Ref::kind),         imlui::field("name", &git::Ref::name),
-        imlui::field("id", &git::Ref::id),             imlui::field("current", &git::Ref::current),
-        imlui::field("upstream", &git::Ref::upstream), imlui::field("ahead", &git::Ref::ahead),
-        imlui::field("behind", &git::Ref::behind),     imlui::field("time", &git::Ref::time),
-        imlui::field("subject", &git::Ref::subject)};
+    static constexpr std::tuple fields{imlui::field("kind", &git::Ref::kind),
+                                       imlui::field("name", &git::Ref::name),
+                                       imlui::field("id", &git::Ref::id),
+                                       imlui::field("current", &git::Ref::current),
+                                       imlui::field("upstream", &git::Ref::upstream),
+                                       imlui::field("ahead", &git::Ref::ahead),
+                                       imlui::field("behind", &git::Ref::behind),
+                                       imlui::field("time", &git::Ref::time),
+                                       imlui::field("subject", &git::Ref::subject)};
 };
-export template <> struct imlui::LuaFields<git::LogQuery> {
+export template <>
+struct imlui::LuaFields<git::LogQuery> {
     static constexpr std::string_view name = "GitLogQuery";
     static constexpr std::tuple fields{
-        imlui::field("ref", &git::LogQuery::ref), imlui::field("search", &git::LogQuery::search),
-        imlui::field("path", &git::LogQuery::path), imlui::field("skip", &git::LogQuery::skip),
+        imlui::field("ref", &git::LogQuery::ref),     imlui::field("search", &git::LogQuery::search),
+        imlui::field("path", &git::LogQuery::path),   imlui::field("skip", &git::LogQuery::skip),
         imlui::field("count", &git::LogQuery::count), imlui::field("stashes", &git::LogQuery::stashes)};
 };

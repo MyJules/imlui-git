@@ -41,18 +41,18 @@ std::string stashFile(git::GitProgram& source, const std::string& path, const st
 
 using Files = std::map<std::string, std::string>; ///< by path
 
-/// What there is of each path: its changes, its entry in the index and its bytes on the disk. Not of the `without` ones.
+/// What there is of each path: its changes, its entry in the index and its bytes on the disk. Not of the `without`
+/// ones.
 Files all(Repo& repo, const std::set<std::string>& without = {}) {
     Files out;
     const auto each = [&](const std::string& text, auto take) {
         for (const auto part : std::views::split(text, '\0'))
             if (!part.empty()) take(std::string{std::string_view{part}});
     };
-    each(repo.git({"ls-files", "--stage", "-z"}),
-         [&](const std::string& entry) {
-             const std::size_t tab = entry.find('\t');
-             out[entry.substr(tab + 1)] += entry.substr(0, tab);
-         });
+    each(repo.git({"ls-files", "--stage", "-z"}), [&](const std::string& entry) {
+        const std::size_t tab = entry.find('\t');
+        out[entry.substr(tab + 1)] += entry.substr(0, tab);
+    });
     each(repo.git({"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignored"}),
          [&](const std::string& entry) {
              std::size_t at = 2; // of the path: `? path`, or `1 ` and seven more words
@@ -235,12 +235,12 @@ void testStaged() {
          refused + "  dir/added too" + mixed + "\n  staged-gone" + mixed + "\n  to/new2" + mixed + "\n  undone" + mixed,
          "those changed since in another way than their text, or back");
     sameFiles(all(repo), start, "nothing happened");
-        same(stashes(source).size(), 0uz, "no stash");
+    same(stashes(source).size(), 0uz, "no stash");
     repo.git({"add", "dir", "staged-gone", "to", "undone"});
 
-    const std::set<std::string> part{"staged",      "both",   "added",    "dir", "dir/added too", "bin",       "deleted",
-                                     "staged-gone", "to",     "to/new",   "to/new2",       "from",      "from/old",
-                                     "from/old2",   "undone"};
+    const std::set<std::string> part{"staged",  "both",    "added",       "dir",       "dir/added too",
+                                     "bin",     "deleted", "staged-gone", "to",        "to/new",
+                                     "to/new2", "from",    "from/old",    "from/old2", "undone"};
     const auto before = all(repo), others = all(repo, part);
     same(stashStaged(source, "Żółty"), "", "stashed");
     sameFiles(all(repo, part), others, "what isn't staged is as it was");
@@ -350,8 +350,8 @@ void testBesideChanges() {
     stash(source, "", true);
     repo.write("a", lines(1, 20) + "mine\n");
     same(unstash(source, true), "", "in other lines");
-    same(read(repo, "a") + read(repo, "b") + read(repo, "new"),
-         "stashed\n" + lines(1, 20) + "mine\nstashed\nstashed\n", "all is there");
+    same(read(repo, "a") + read(repo, "b") + read(repo, "new"), "stashed\n" + lines(1, 20) + "mine\nstashed\nstashed\n",
+         "all is there");
     repo.git({"checkout", "-q", "b"});
     fs::remove(repo.folder.path / "new");
 
@@ -375,7 +375,8 @@ void testPartsLeftAlone() {
     repo.write("secret", "1\n");
     repo.write("hidden", "1\n");
     repo.commit("First");
-    const auto refuses = [&](const std::function<std::string()>& call, const std::string& error, std::string_view what) {
+    const auto refuses = [&](const std::function<std::string()>& call, const std::string& error,
+                             std::string_view what) {
         const auto before = all(repo);
         same(call(), error, what);
         sameFiles(all(repo), before, "nothing happened");
@@ -393,7 +394,8 @@ void testPartsLeftAlone() {
     repo.write("lost", "1\n");
     repo.git({"add", "lost"});
     fs::remove(repo.folder.path / "lost");
-    refuses([&] { return stashFile(source, "lost"); }, alone + "lost: only git has it, the file is gone", "a lost file");
+    refuses([&] { return stashFile(source, "lost"); }, alone + "lost: only git has it, the file is gone",
+            "a lost file");
     repo.git({"reset", "-q"});
 
     repo.write("hidden", "2\n");
@@ -487,8 +489,8 @@ void testOddFiles() {
     repo.write("b", "2\n");
     repo.git({"add", "-A"});
     const auto before = all(repo);
-    for (const auto& [path, why] : {std::pair{"a", "a: something else is in its place"},
-                                    {"b/c", "b/c: something else is in its place"}})
+    for (const auto& [path, why] :
+         {std::pair{"a", "a: something else is in its place"}, {"b/c", "b/c: something else is in its place"}})
         same(stashFile(source, path), std::format("This can't be stashed alone:\n  {}", why), "not without the other");
     sameFiles(all(repo), before, "nothing happened");
     stagedThereAndBack("a folder in a file's place, and a file in a folder's");
@@ -676,7 +678,9 @@ void testAtRandom() {
             const std::size_t at = upTo(static_cast<unsigned>(text.size()));
             switch (upTo(3)) {
             case 0: text[at] += " changed " + std::to_string(upTo(100)); break;
-            case 1: text.insert(text.begin() + static_cast<std::ptrdiff_t>(at), "more " + std::to_string(upTo(100))); break;
+            case 1:
+                text.insert(text.begin() + static_cast<std::ptrdiff_t>(at), "more " + std::to_string(upTo(100)));
+                break;
             default: text.erase(text.begin() + static_cast<std::ptrdiff_t>(at)); break;
             }
             std::string out;
@@ -708,8 +712,14 @@ void testAtRandom() {
         if (staged)
             check(repo.git({"diff", "--cached", "--name-only"}).empty(), about("nothing is staged"));
         else
-            sameFiles(all(repo, {name}), [&] { Files others = before; others.erase(name); return others; }(),
-                      about("the others stay"));
+            sameFiles(
+                all(repo, {name}),
+                [&] {
+                    Files others = before;
+                    others.erase(name);
+                    return others;
+                }(),
+                about("the others stay"));
         same(unstash(source, true), "", about("it comes back"));
         sameFiles(all(repo), before, about("as it was"));
 

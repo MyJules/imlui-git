@@ -114,12 +114,14 @@ void testLongTalk() {
     const std::string upload = git::textOf(r.here.folder.path / ".git/upload.sh");
     r.here.git({"config", "remote.origin.uploadpack", "sh '" + upload + "'"});
     const auto says = [&](std::string_view script) { std::ofstream{upload, std::ios::binary} << script << "\n"; };
-    for (const std::string_view line : {R"(Receiving objects:  50%% (%d/99)\r)", R"( * [new branch] %d -> origin/b\n)"}) {
+    for (const std::string_view line :
+         {R"(Receiving objects:  50%% (%d/99)\r)", R"( * [new branch] %d -> origin/b\n)"}) {
         says(std::format("i=0; while [ $i -lt 5000 ]; do i=$((i + 1)); printf '{}' $i$i$i$i; done >&2\n"
                          "echo 'fatal: the disk is full' >&2; exit 1",
                          line));
         const std::string error = errorOf([&] { source.fetch(true, quiet, {}); });
-        check(error.contains("the disk is full"), "the reason: " + error.substr(error.size() - std::min(error.size(), 200uz)));
+        check(error.contains("the disk is full"),
+              "the reason: " + error.substr(error.size() - std::min(error.size(), 200uz)));
         check(!error.contains("Receiving"), "without the progress");
     }
 }
@@ -348,8 +350,9 @@ void testForcePush() {
     plan = source.pushPlan({});
     check(plan.replaced == 1 && plan.foreign == 0, "what isn't fetched isn't known");
     const std::string refused = push(plan);
-    check(refused.starts_with("origin/main has changed on the remote since it was last fetched, so nothing was pushed."),
-          "what nobody was asked about: " + refused);
+    check(
+        refused.starts_with("origin/main has changed on the remote since it was last fetched, so nothing was pushed."),
+        "what nobody was asked about: " + refused);
     check(there().starts_with("Theirs\nLater\n"), "stays");
     source.fetch(true, quiet, {});
     check(push(plan).contains("nothing was pushed"), "also when it is fetched since the question");
@@ -394,7 +397,8 @@ void testForcePush() {
     r.here.git({"commit", "-q", "--amend", "-m", "Again"});
     r.here.git({"config", "push.default", "simple"});
     plan = source.pushPlan({});
-    check(plan.publish && plan.replaced == 0 && plan.there.empty(), "published under its own name: nothing is replaced");
+    check(plan.publish && plan.replaced == 0 && plan.there.empty(),
+          "published under its own name: nothing is replaced");
 }
 
 void testPublish() {
@@ -623,10 +627,18 @@ void testDelete() {
 
 int main() {
     if (!startGitTests()) return 1;
-    const std::pair<std::string_view, void (*)()> tests[] = {
-        {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged}, {"long talk", testLongTalk},
-        {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
-        {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate},
-        {"delete", testDelete},        {"force push", testForcePush}, {"leaving", testHookLeavesSomething}};
+    const std::pair<std::string_view, void (*)()> tests[] = {{"fetch", testFetch},
+                                                             {"pull", testPull},
+                                                             {"diverged", testDiverged},
+                                                             {"long talk", testLongTalk},
+                                                             {"conflicts", testConflicts},
+                                                             {"push", testPush},
+                                                             {"publish", testPublish},
+                                                             {"signing in", testSigningIn},
+                                                             {"switch", testSwitch},
+                                                             {"create", testCreate},
+                                                             {"delete", testDelete},
+                                                             {"force push", testForcePush},
+                                                             {"leaving", testHookLeavesSomething}};
     return runTests(tests);
 }

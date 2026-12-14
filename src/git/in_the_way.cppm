@@ -13,7 +13,7 @@ export namespace git {
 
 /// What commits bring into the files.
 struct Arrivals {
-    std::vector<std::string> paths;                            ///< added or changed; a submodule ends with a slash
+    std::vector<std::string> paths;                           ///< added or changed; a submodule ends with a slash
     std::vector<std::pair<std::string, std::string>> renames; ///< from, to
 };
 
