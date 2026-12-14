@@ -660,9 +660,7 @@ void testProcess() {
     const wrap::Program slow{.file = gitFile,
                              .arguments = {"-c", "alias.slow=!echo started; sleep 60; touch finished", "slow"},
                              .folder = folder.path,
-                             .environment = testEnvironment,
-                             .read = {},
-                             .readError = {}};
+                             .environment = testEnvironment};
     std::stop_source stop;
     {
         const std::jthread later{[&] {
@@ -681,9 +679,7 @@ void testProcess() {
               (void)wrap::run({.file = folder.path / "none.exe",
                                .arguments = {},
                                .folder = {},
-                               .environment = {},
-                               .read = {},
-                               .readError = {}},
+                               .environment = {}},
                               {});
           }).contains("none.exe"),
           "a program that isn't there");
@@ -701,9 +697,7 @@ void testLeftRunning() {
         return wrap::Program{.file = gitFile,
                              .arguments = {"-c", "alias.run=!" + script, "run"},
                              .folder = folder.path,
-                             .environment = testEnvironment,
-                             .read = {},
-                             .readError = {}};
+                             .environment = testEnvironment};
     };
     const auto isThere = [&](std::string_view name) { return fs::exists(folder.path / name); };
     const auto start = Clock::now();

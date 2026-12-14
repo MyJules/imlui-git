@@ -42,9 +42,15 @@ struct Program {
     std::filesystem::path folder;       ///< where it runs
     Environment environment;            ///< all of it
     /// Gets the output as it comes; false: that is enough, the program is killed. Without one it goes to Output::out.
-    std::function<bool(std::string_view)> read;
+    std::function<bool(std::string_view)> read{};
     /// Gets the error output as it comes, besides Output::err.
-    std::function<void(std::string_view)> readError;
+    std::function<void(std::string_view)> readError{};
+};
+
+/// Where a program's error output goes.
+enum class Errors {
+    Together, ///< to Output::out, in order with the other one
+    Apart     ///< to Output::err
 };
 
 struct Output {
@@ -61,8 +67,8 @@ struct Output {
 Output run(const Program& program, const std::stop_token& stop);
 
 /// Runs `program` with `input`, and waits for it alone, not for what it started. Nothing ends it early: it goes on when
-/// this process ends. Output::out has both of its outputs in order, unless `apart` sends the errors to Output::err.
-Output runToEnd(const Program& program, std::string_view input, bool apart = false);
+/// this process ends.
+Output runToEnd(const Program& program, std::string_view input, Errors errors = Errors::Together);
 
 } // namespace wrap
 
@@ -570,8 +576,9 @@ Output run(const Program& program, const std::stop_token& stop) {
     return output;
 }
 
-Output runToEnd(const Program& program, std::string_view input, bool apart) {
+Output runToEnd(const Program& program, std::string_view input, Errors errors) {
     checkArguments(program);
+    const bool apart = errors == Errors::Apart;
     const Handle in = temporaryFile(), out = temporaryFile(), err = apart ? temporaryFile() : Handle{};
     DWORD count = 0;
     if (!WriteFile(in.get(), input.data(), static_cast<DWORD>(input.size()), &count, nullptr))
@@ -678,9 +685,10 @@ Output run(const Program& program, const std::stop_token& stop) {
     return output;
 }
 
-Output runToEnd(const Program& program, std::string_view input, bool apart) {
+Output runToEnd(const Program& program, std::string_view input, Errors errors) {
     checkArguments(program);
-    const File in = temporaryFile(input), out = temporaryFile(), err = temporaryFile();
+    const bool apart = errors == Errors::Apart;
+    const File in = temporaryFile(input), out = temporaryFile(), err = apart ? temporaryFile() : File{};
     SpawnSetup setup{program.folder};
     setup.use(::fileno(in.get()), STDIN_FILENO);
     setup.use(::fileno(out.get()), STDOUT_FILENO);
@@ -695,7 +703,7 @@ Output runToEnd(const Program& program, std::string_view input, bool apart) {
             text.append(buffer.data(), count);
     };
     read(out, output.out);
-    read(err, output.err);
+    if (apart) read(err, output.err);
     return output;
 }
 

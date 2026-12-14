@@ -53,9 +53,7 @@ void testRunToEnd() {
         return wrap::Program{.file = gitFile,
                              .arguments = {"-c", "alias.x=!" + script, "x"},
                              .folder = folder.path,
-                             .environment = testEnvironment,
-                             .read = {},
-                             .readError = {}};
+                             .environment = testEnvironment};
     };
     const std::string text = "ünï\n" + std::string(200'000, 'x') + "\n\n";
     same(wrap::runToEnd(program("cat"), text).out, text, "its input");

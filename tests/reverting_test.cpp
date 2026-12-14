@@ -219,9 +219,7 @@ void testRevertInTheWay() {
     const auto link = wrap::run({.file = R"(C:\Windows\System32\cmd.exe)",
                                  .arguments = {"/d", "/c", "mklink", "/J", "folder", outside.path.string()},
                                  .folder = repo.folder.path,
-                                 .environment = testEnvironment,
-                                 .read = {},
-                                 .readError = {}},
+                                 .environment = testEnvironment},
                                 {});
     check(link.exitCode == 0, "a junction: " + link.out + link.err);
 #else

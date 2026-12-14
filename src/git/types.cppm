@@ -11,6 +11,9 @@ enum class RefKind { Head /* only while it is detached */, Branch, Remote, Tag }
 enum class Change { Added, Modified, Deleted, Renamed, Copied, TypeChanged, Untracked, Conflicted };
 enum class LineKind { Hunk, Context, Added, Deleted, Note };
 
+/// Told how far a long call is ("Receiving objects: 42%"), from any thread.
+using Progress = std::function<void(std::string)>;
+
 /// The repository and where its HEAD is.
 struct Info {
     std::string root;     ///< its work tree's folder

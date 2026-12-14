@@ -7,9 +7,6 @@ import git.types;
 
 export namespace git {
 
-/// How far a long call is ("Receiving objects: 42%"), told from any thread.
-using Progress = std::function<void(std::string)>;
-
 /// Every call is on a worker thread, several at once, and may take long: it returns early once `stop` is requested.
 /// Failures throw std::runtime_error with a message for the user.
 class Source {

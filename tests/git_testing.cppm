@@ -108,9 +108,7 @@ export {
         return wrap::run({.file = gitFile,
                           .arguments = std::move(arguments),
                           .folder = folder,
-                          .environment = std::move(environment),
-                          .read = {},
-                          .readError = {}},
+                          .environment = std::move(environment)},
                          {});
     }
 

@@ -7,6 +7,7 @@ export namespace git {
 
 /// Drops `prefix` from the front of `text`; false when it doesn't start so.
 bool takePrefix(std::string_view& text, std::string_view prefix);
+[[nodiscard]] std::string firstLine(std::string_view text);
 
 /// Takes pieces off the front of a text.
 class TextReader {
@@ -36,6 +37,8 @@ bool takePrefix(std::string_view& text, std::string_view prefix) {
     text.remove_prefix(prefix.size());
     return true;
 }
+
+std::string firstLine(std::string_view text) { return std::string{text.substr(0, text.find('\n'))}; }
 
 std::string_view TextReader::until(char end) {
     const std::size_t at = m_rest.find(end);
