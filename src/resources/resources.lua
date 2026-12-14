@@ -18,6 +18,7 @@ return {
         "lib/keys.lua",
         "lib/loader.lua",
         "lib/look.lua",
+        "lib/message.lua",
         "lib/repo.lua",
         "views/branches.lua",
         "views/cells.lua",

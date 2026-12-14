@@ -7,12 +7,14 @@ local keys = require "lib.keys"
 local loader = require "lib.loader"
 local look = require "lib.look"
 local actions = require "lib.actions"
+local commit = require "lib.commit"
 local repo = require "lib.repo"
 
 keys.bind()
 
 local shown = ""
 onFrame(function() -- after the keys: what they changed is asked for at once
+    commit.fit()
     loader.updateAll()
     local now = app.state.view .. ("%d %d"):format(windowSize())
     if now ~= shown then
@@ -47,6 +49,8 @@ return ApplicationWindow {
     padding = 0, spacing = 0, scrollable = false,
     Column {
         height = "fill", spacing = 0,
+        -- A press that nothing takes takes the keys from the search field.
+        onPressedChanged = function(_, pressed) if pressed then app.state.searching = false end end,
         require "views.header",
         gap(),
         Loader { item = function() return views[app.state.view] end },

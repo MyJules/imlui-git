@@ -6,11 +6,12 @@ local diff = require "lib.diff"
 local format = require "lib.format"
 local loader = require "lib.loader"
 local look = require "lib.look"
+local message = require "lib.message"
 
 local M = {}
 
 -- { text, title? }, { label, text or labels, oneLine? }, { total } or { file }
-local function rowsOf(details)
+local function rowsOf(details, width)
     local commit, rows = details.commit, {}
     local function add(row) rows[#rows + 1] = row end
     add { text = commit.subject, title = true }
@@ -27,7 +28,7 @@ local function rowsOf(details)
     add { text = "" }
     local body = details.body:gsub("%s+$", "")
     if body ~= "" then
-        for line in (body .. "\n"):gmatch("(.-)\r?\n") do add { text = line } end
+        for _, line in ipairs(message(body, width)) do add { text = line } end
         add { text = "" }
     end
     local added, deleted = 0, 0
@@ -37,31 +38,65 @@ local function rowsOf(details)
     return rows
 end
 
-local rows = {}
+local rows, width = {}, 0
+
+-- Makes the rows again, for another width or what F5 brought: the selected file stays the one, wherever it is now.
+local function rebuild()
+    local was, index = M.cursor.item(), M.cursor.index
+    rows = rowsOf(M.details.value, width)
+    local now = rows[index]
+    local file = was and was.file and was.file.path
+    if not now or file and not (now.file and now.file.path == file) then
+        M.cursor.find(function(row) return row.file and row.file.path == file end, index)
+    end
+end
+
+-- While the list has the keys, the message shows its start; moving brings the file into view.
+local function showStart()
+    if app.state.commits == "list" and M.cursor.list then M.cursor.list:positionViewAtBeginning() end
+end
+
+--- The message's lines for the pane's width: every frame.
+function M.fit()
+    local now = look.width("commits", "commit") - 2 -- the mark, and as much at the end
+    if now == width then return end
+    width = now
+    if not M.details.value then return end
+    rebuild()
+    showStart()
+end
 M.details = loader.new {
     key = function()
-        local commit = look.shows("commits", "commit") and commits.current()
+        local commit = (look.shows("commits", "commit") or look.shows("commits", "diff")) and commits.current()
         return commit and commit.id or nil
     end,
     wait = function() return app.state.commits == "list" and diff.MOVING or 0 end,
     ask = function() return git:commit(commits.current().id) end,
     done = function(details, again)
-        rows = rowsOf(details)
-        if again then return end
+        if again then return rebuild() end
+        rows = rowsOf(details, width)
         M.toFiles()
-        -- The message shows first; moving brings the file into view.
-        if app.state.commits == "list" and M.cursor.list then M.cursor.list:positionViewAtBeginning() end
+        showStart()
     end,
 }
 function M.rows() return rows end
 M.cursor = cursor.row(M.rows)
 
-function M.hasFiles() return M.details.value ~= nil and #M.details.value.files > 0 end
+-- Whether what there is, is of the selected commit: the one before still shows while the next one is read.
+local function isRead()
+    local commit = commits.current()
+    return commit ~= nil and M.details.valueKey == commit.id
+end
+
+--- Whether the selected commit's files aren't known yet.
+function M.isUnread() return commits.current() ~= nil and not isRead() and not M.details.error end
+
+function M.hasFiles() return isRead() and #M.details.value.files > 0 end
 function M.toFiles() M.cursor.find(function(row) return row.file end, 1) end
 
---- The selected file, or nil. Not one of the commit before, which still shows while the next one is read.
+--- The selected file, or nil.
 function M.file()
-    local row = M.details.key == M.details.valueKey and M.cursor.item()
+    local row = isRead() and M.cursor.item()
     return row and row.file or nil
 end
 

@@ -1,5 +1,6 @@
 -- A part of a view: its title, then a list, or a message in its place.
 local app = require "lib.app"
+local cells = require "lib.cells"
 local look = require "lib.look"
 
 local s = app.state
@@ -11,23 +12,32 @@ local function problem(loader, source)
     if source and source.pending and source.key ~= source.valueKey then return loading(source) end
     if loader.shows() then return nil end
     if loader.error then return "Git didn't answer", loader.error .. "\nF5 asks again." end
-    return loading(loader)
+    if loader.pending then return loading(loader) end
 end
 
---- A pane. p.view, p.part; p.loader; p.source: the loader of what that one needs first; p.title() and p.note(): the title's text and what is at its end;
---- p.message(): a title and a text to show instead of the list, or nil; p.instead(): the same, whatever git answered; p.model(), p.delegate, p.itemHeight: the
---- list's; p.cursor: what the arrows move; p.header: another element for the title's line, p.titleShows() when it isn't.
+--- A pane. p.view, p.part; p.loader; p.source: the loader of what that one needs first; p.title() and p.note(): the
+--- title's text and what is at its end;
+--- p.message(): a title and a text to show instead of the list, or nil; p.model(), p.delegate, p.itemHeight: the list's;
+--- p.cursor: what the arrows move; p.header: another element for the title's line, p.titleShows() when it isn't.
 return function(p)
     local function hasKeys() return s.view == p.view and s[p.view] == p.part and not s.searching end
     local message = { title = nil, text = nil }
+
+    -- Wrapped here: a Text that wraps can't center its lines.
+    local function messageLines()
+        local lines, columns = {}, look.width(p.view, p.part) - 4
+        for line in (message.text or ""):gmatch("[^\n]+") do
+            local wrapped = cells.wrap(line, columns)
+            table.move(wrapped, 1, #wrapped, #lines + 1, lines)
+        end
+        return lines
+    end
 
     local list = ListView {
         id = p.view .. "_" .. p.part, height = "fill", spacing = 0, itemHeight = p.itemHeight,
         model = p.model, delegate = p.delegate,
         visible = function()
-            local title, text
-            if p.instead then title, text = p.instead() end
-            if not title then title, text = problem(p.loader, p.source) end
+            local title, text = problem(p.loader, p.source)
             if not title and p.message then title, text = p.message() end
             message.title, message.text = title, text
             return title == nil
@@ -53,10 +63,9 @@ return function(p)
         Column {
             height = "fill", spacing = 0, justify = "center", align = "center", visible = function() return message.title ~= nil end,
             Text { text = function() return message.title or "" end, style = "titleMedium" },
-            Text { text = function() return message.text or "" end, color = "onSurfaceVariant", wrap = true, align = "center",
-                   width = function() return (look.width(p.view, p.part) - 4) * 8 end },
+            Repeater { model = messageLines, delegate = function(line) return Text { line, color = "onSurfaceVariant" } end },
         },
-        Text { text = function() return p.loader.error or "" end, color = "error", width = "fill",
+        Text { text = function() return " " .. (p.loader.error or "") end, color = "error", width = "fill",
                visible = function() return p.loader.error ~= nil and p.loader.shows() end },
     }
 end

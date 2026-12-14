@@ -2,8 +2,7 @@
 local M = {}
 
 local CHARACTER = "[\0-\x7F\xC2-\xFD][\x80-\xBF]*"
-local TAB = 4
-local LONGEST = 4000 -- bytes of a line worth showing: a minified file is one line
+M.TAB = 4
 
 local widths = {}
 local function widthOf(character)
@@ -23,17 +22,14 @@ function M.width(text)
     return width
 end
 
---- A file's line as it can be shown: tabs as spaces, nothing that isn't a character.
+--- A line as it can be shown: tabs as spaces, control characters as a sign for one.
 function M.clean(text)
-    if #text > LONGEST then text = text:sub(1, LONGEST):gsub("[\xC2-\xFD][\x80-\xBF]*$", "") end
-    if not utf8.len(text) then text = text:gsub("[\x80-\xFF]", "\u{FFFD}") end
-    text = text:gsub("\r$", "")
     if not text:find("%c") then return text end
     local out, column = {}, 0
     for character in text:gmatch(CHARACTER) do
         local shown = character
         if character == "\t" then
-            shown = (" "):rep(TAB - column % TAB)
+            shown = (" "):rep(M.TAB - column % M.TAB)
         elseif character:find("%c") then
             shown = "\u{FFFD}"
         end
@@ -55,16 +51,40 @@ function M.from(text, columns)
     return (" "):rep(column - columns) .. text:sub(at) -- half of a wide one
 end
 
---- `text`, or the start of it and an ellipsis.
-function M.firstPart(text, columns)
-    if M.width(text) <= columns then return text end
-    local out, width = {}, 1
+-- How many bytes of `text` fit in `columns`.
+local function fitting(text, columns)
+    if not text:sub(1, columns):find("[\x80-\xFF]") then return math.min(#text, columns) end
+    local bytes, width = 0, 0
     for character in text:gmatch(CHARACTER) do
         width = width + widthOf(character)
         if width > columns then break end
-        out[#out + 1] = character
+        bytes = bytes + #character
     end
-    return table.concat(out) .. "\u{2026}"
+    return bytes
+end
+
+--- `text`, or the start of it and an ellipsis.
+function M.firstPart(text, columns)
+    if M.width(text) <= columns then return text end
+    return text:sub(1, fitting(text, columns - 1)) .. "\u{2026}"
+end
+
+--- `text` as lines of at most `columns`, broken between words where that is possible. `hang`: spaces that the lines
+--- after the first start with.
+function M.wrap(text, columns, hang)
+    columns = math.max(2, columns) -- a wide character
+    if not hang or #hang > columns // 2 then hang = "" end
+    local lines = {}
+    while true do
+        local bytes = fitting(text, columns)
+        if bytes == #text then break end
+        local line, next = text:sub(1, bytes), text:match("^" .. CHARACTER, bytes + 1)
+        if next ~= " " and widthOf(next) < 2 then line = line:match("^(.*%S)%s") or line end
+        lines[#lines + 1] = line
+        text = hang .. text:sub(#line + 1):gsub("^%s+", "")
+    end
+    lines[#lines + 1] = text
+    return lines
 end
 
 --- `text`, or an ellipsis and the end of it: of a path, the name says most.

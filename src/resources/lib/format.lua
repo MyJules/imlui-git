@@ -12,7 +12,10 @@ function M.ago(time)
     return "now"
 end
 
-function M.date(time) return os.date("%Y-%m-%d %H:%M", time) .. ", " .. M.ago(time) end
+function M.date(time)
+    local known, date = pcall(os.date, "%Y-%m-%d %H:%M", time) -- a commit may have a year the system has no date for
+    return (known and date or "@" .. time) .. ", " .. M.ago(time)
+end
 
 --- A count with its noun: "1 file", "12 files".
 function M.count(n, noun) return ("%d %s%s"):format(n, noun, n == 1 and "" or "s") end
