@@ -1,4 +1,4 @@
 [submodule "vendor/imlui"]
 	path = vendor/imlui
-	url = E:/MY/Modules/imlui
+	url = https://github.com/MyJules/imlui.git
 	branch = master

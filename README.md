@@ -4,7 +4,7 @@ A git repository in a terminal: its commits, their files and diffs, the branches
 committed yet. It stages files or parts of them, reverts, commits, amends and stashes, fetches, pulls and pushes, and
 switches, makes, merges, rebases and deletes branches. What loses work asks first: reverting files, deleting a stash or a
 branch, replacing commits on a remote, and aborting a merge or a rebase or leaving out one of its commits. An
-[imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
+[imlui](https://github.com/MyJules/imlui) app made for the terminal alone, so the program has no window, SDL or GPU code
 (`BACKENDS tui`).
 
 ```sh
@@ -96,8 +96,10 @@ since the question, nothing is pushed. Publishing a branch never replaces anythi
 It needs `git` 2.31 or newer in `PATH`, and says so when it finds an older one.
 
 ```sh
-git clone --recursive <imlui-git URL>     # or, after a plain clone: git submodule update --init
-cmake --preset clang-debug                # on Linux: clang-linux-debug
+# after a plain clone: git submodule update --init
+git clone --recursive https://github.com/MyJules/imlui-git.git
+cd imlui-git
+cmake --preset clang-debug    # on Linux: clang-linux-debug
 cmake --build --preset clang-debug
 build/clang-debug/bin/imlui_git
 ```
@@ -153,3 +155,7 @@ temporary folder, and the UI tests (`tests/ui/tests/`).
 - A change of a file's line ends alone shows the same text removed and added.
 - With `core.ignorecase=false` on Windows a name in other letters is taken for another file, also by a revert.
 - macOS is untested.
+
+## License
+
+[MIT](LICENSE).
