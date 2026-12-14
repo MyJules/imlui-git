@@ -16,21 +16,21 @@ imlui_git ~/code/app  # the one around this folder
 | Key | Does |
 |---|---|
 | F2, F3, F4 | Commits, Changes, Branches |
-| Up, Down (K, J), Page Up, Page Down, Home, End | Move |
+| Up, Down (k, j), Page Up, Page Down, Home, End | Move |
 | Enter | Go deeper: commit, files, diff; a branch's commits |
 | Esc | One step back; end the search; back to HEAD; stop a fetch or a push |
 | Tab, Shift+Tab | Next or previous part |
-| Left, Right (H, L) | Scroll a diff sideways |
+| Left, Right (h, l) | Scroll a diff sideways |
 | / | Search the commits |
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved |
-| A | In Changes: stage everything but the conflicts; when nothing is left, unstage everything |
-| C | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
-| X | In Changes, during a merge: abort it |
-| F | Fetch from all remotes |
-| P | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
-| Shift+P | Push the branch to its upstream, or publish it. It says first what goes where |
-| S | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
-| N | In Commits and Branches: make a branch at the selected one, and switch to it |
+| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything |
+| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
+| x | In Changes, during a merge: abort it |
+| f | Fetch from all remotes |
+| p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
+| P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where |
+| s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
+| n | In Commits and Branches: make a branch at the selected one, and switch to it |
 | F5 | Reload, keeping the place |
 | F6 | Light or dark |
 | Ctrl+Q | Quit |
@@ -39,7 +39,7 @@ With the mouse, a click selects, a second click opens and the wheel scrolls. A c
 the key does.
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
-C. A rebase with conflicts is undone at once, and everything is as it was.
+c. A rebase with conflicts is undone at once, and everything is as it was.
 
 ## Clone, build and run
 

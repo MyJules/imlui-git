@@ -86,12 +86,13 @@ function M.bind()
     end)
 end
 
---- The keys worth saying now, the most useful ones first: { key, what, run }s.
+--- The keys worth saying now, the most useful ones first: { key, what, run }s. Letters as they are typed: in a terminal
+--- a capital is another key.
 function M.hints()
     local out = {}
     local function add(key, what, run) if what then out[#out + 1] = { key = key, what = what, run = run } end end
     if s.box ~= "" then
-        add("Enter", ({ commit = "commit", branch = "create" })[s.box])
+        add("Enter", ({ commit = "commit (Summary)", branch = "create" })[s.box])
         add("Tab", s.box ~= "problem" and "next" or nil)
         add("Esc", "close")
         add("Ctrl+Q", "quit", quit)
@@ -109,24 +110,24 @@ function M.hints()
     add("\u{2191}\u{2193}", inDiff() and "scroll" or "move")
     if inChanges() and free then
         add("Space", staging.verb(), staging.toggle)
-        add("C", not writing.obstacle() and "commit" or nil, writing.open)
+        add("c", not writing.obstacle() and "commit" or nil, writing.open)
     end
-    add("S", free and inBranches() and branches.canSwitch() and "switch" or nil, branches.switch)
-    if free and inChanges() and repo.isMerging() then add("X", "abort merge", remote.abortMerge) end
+    add("s", free and inBranches() and branches.canSwitch() and "switch" or nil, branches.switch)
+    if free and inChanges() and repo.isMerging() then add("x", "abort merge", remote.abortMerge) end
     local ownFirst = s.view ~= "commits" and look.columns() < 64 -- else they wouldn't fit
     if ownFirst then add("Ctrl+Q", "quit", quit) end
     add("Enter", actions.enterHint(), actions.open)
     if free then add("Esc", actions.backTo(), actions.back) end
     if not ownFirst then add("Ctrl+Q", "quit", quit) end
-    add("A", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
+    add("a", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
     add("\u{2190}\u{2192}", inDiff() and "sideways" or nil)
     if free then
-        add("P", remote.canPull() and "pull" or nil, remote.pull)
+        add("p", remote.canPull() and "pull" or nil, remote.pull)
         add("Shift+P", remote.canPush() and "push" or nil, remote.push)
-        add("F", remote.canFetch() and "fetch" or nil, remote.fetch)
+        add("f", remote.canFetch() and "fetch" or nil, remote.fetch)
     end
     add("/", s.view == "commits" and "search" or nil, actions.search)
-    add("N", free and new_branch.canStart() and "new branch" or nil, new_branch.open)
+    add("n", free and new_branch.canStart() and "new branch" or nil, new_branch.open)
     add("Tab", #app.PARTS[s.view] > 1 and "next part" or nil, function() actions.nextPart(1) end)
     add("F5", "reload", actions.reload)
     add("F6", look.columns() >= 100 and "light or dark" or nil, look.switchTheme)

@@ -61,7 +61,7 @@ local function integrated(result)
         changes.show()
         app.state.changes = "files"
         changes.cursor.index = 1 -- the conflicts are first
-        snackbar(("The merge has conflicts in %s. Resolve them in an editor, mark each with Space, then C commits.")
+        snackbar(("The merge has conflicts in %s. Resolve them in an editor, mark each with Space, then c commits.")
             :format(format.count(#result.files, "file")), { duration = 12000 })
     elseif result.result == "rebaseConflicts" then
         problem.show("The rebase was undone", ("It has conflicts in %s:\n  %s\n\nEverything is as it was before. "

@@ -27,7 +27,7 @@ function M.obstacle()
     end
     if changes.count("Staged") > 0 or repo.isMerging() then return nil end
     if #changes.rows() == 0 then return "Nothing to commit: the work tree is clean." end
-    return "Nothing is staged: Space stages a file, A all of them."
+    return "Nothing is staged: Space stages a file, a all of them."
 end
 
 --- What will be committed: "3 files on main".
