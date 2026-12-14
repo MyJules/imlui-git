@@ -6,7 +6,7 @@ local loader = require "lib.loader"
 ---@field ask fun(): any  does it, and returns its future
 ---@field done? fun(value: any)
 ---@field failed fun(message: string)
----@field dropped? fun(message: string)  it isn't done, as one before it failed. Without this the other's message names it
+---@field dropped? fun(message: string)  it isn't done, as one before it failed. Without this that one's message says so
 ---@field talks? boolean  it begins with a remote
 ---@field movesHead? boolean  HEAD may be another commit or branch after it
 ---@field once? string  a name for what can't be done twice: a second one isn't taken while the first one waits
@@ -29,9 +29,9 @@ local function finish(tell, ...)
     if not told then error(mistake, 0) end -- it is reported, and the other jobs go on
 end
 
--- What waits behind the job at work isn't done when that one fails or is stopped: it was meant for a repository in which
--- that had worked. Takes it away and returns what to add to the message about that job, and a function that tells those
--- who have a message of their own. `why`: "failed".
+-- What waits behind the job at work isn't done when that one fails or is stopped: it was meant for a repository in
+-- which that had worked. Takes those jobs out of the queue. Returns what to add to the message about the job at work,
+-- and a function that calls the `dropped` of those that have one. `why`: "failed".
 local function drop(why)
     local job = queue[1]
     local waiting = table.move(queue, 2, #queue, 1, {})

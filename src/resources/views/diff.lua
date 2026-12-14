@@ -1,5 +1,5 @@
--- A file's diff: the lines' numbers, then the lines, added ones green and deleted ones red. Those longer than the screen
--- move sideways.
+-- A file's diff: the lines' numbers, then the lines, added ones green and deleted ones red. Those that are longer than
+-- the screen move sideways.
 local cells = require "lib.cells"
 local look = require "lib.look"
 local pane = require "views.pane"
@@ -12,8 +12,19 @@ local COLORS = {
     context = function() return "onSurface" end,
 }
 
---- d.view; d.diff: a lib.diff; d.source: the loader of its files; d.file(): the file it is of; d.which(): a word on
---- which of its diffs it is; d.mark(index): for a diff with a current line, the sign at the left of a line.
+-- In columns:
+local BOTH = 70 -- with room for both of a line's numbers
+local NOTE = 17 -- what is left of the title's line for the note at its end
+
+---@class DiffPaneOptions
+---@field view string
+---@field diff Diff
+---@field source Loader  of the files
+---@field file fun(): table?  the one it is of
+---@field which? fun(): string  a word on which of the file's diffs it is
+---@field mark? fun(index: integer): string  the sign at the left of a line. With it one of the lines is the current one
+
+---@param d DiffPaneOptions
 return function(d)
     local function width() return look.width(d.view, "diff") end
 
@@ -23,7 +34,7 @@ return function(d)
         local form = "%" .. digits .. "s "
         local old, new = line.oldLine or "", line.newLine or ""
         if line.kind == "hunk" or line.kind == "note" then old, new = "", "" end
-        if width() < 70 then return form:format(new ~= "" and new or old) end
+        if width() < BOTH then return form:format(new ~= "" and new or old) end
         return form:format(old) .. form:format(new)
     end
 
@@ -50,7 +61,7 @@ return function(d)
         model = d.diff.lines, delegate = diffLine,
         title = function()
             local file = d.file()
-            return file and cells.lastPart(cells.clean(file.path), width() - 17) or "Diff"
+            return file and cells.lastPart(cells.clean(file.path), width() - NOTE) or "Diff"
         end,
         note = function()
             if d.diff.column > 0 then return ("from column %d"):format(d.diff.column + 1) end
@@ -60,7 +71,10 @@ return function(d)
             local diff = shown()
             if not d.file() then return "No file selected", "" end
             if diff and diff.binary then return "A binary file", "There are no lines to show." end
-            if #d.diff.lines() == 0 then return "No lines changed", "Only the file's name or its mode did, or it is empty." end
+            if #d.diff.lines() == 0 then
+                return "No lines changed", "Only the file's name or its mode did, or it is empty."
+            end
+            return nil
         end,
     }
 end

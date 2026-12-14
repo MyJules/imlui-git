@@ -40,7 +40,7 @@ end
 ---@field marking Marking
 ---@field lines fun(): table[]
 ---@field isCurrent fun(): boolean  the lines are those of what is selected now, not of what was before
----@field changes fun(first?: integer, last?: integer): integer  how many added and deleted lines there are, in all or here
+---@field changes fun(first?: integer, last?: integer): integer  how many lines are added or deleted, in all or of these
 ---@field nextChange fun(index: integer, by: integer): integer?  the next such line, with `by` -1 the one before `index`
 
 ---@param o DiffOptions

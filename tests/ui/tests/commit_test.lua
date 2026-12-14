@@ -1,7 +1,7 @@
 -- The box a commit is written in.
 local app = require "lib.app"
-local steps = require "steps"
 local writing = require "lib.writing"
+local steps = require "steps"
 
 local function open(t, columns, rows)
     steps.start(t, columns, rows)

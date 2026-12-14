@@ -114,9 +114,10 @@ local function replacing(plan, target)
     local text = ("%s up, and %d on the remote %s %s."):format(up, plan.replaced, one and "is" or "are",
         none and "deleted" or "replaced")
     if plan.foreign == 0 then
-        return text .. "\n\n" .. (none and (one and "It was in this branch before." or "They were in this branch before.")
-            or one and "That is the old version, from before an amend or a rebase."
-            or "Those are the old versions, from before an amend or a rebase.")
+        text = text .. "\n\n"
+        if none then return text .. (one and "It was" or "They were") .. " in this branch before." end
+        return text .. (one and "That is the old version" or "Those are the old versions")
+            .. ", from before an amend or a rebase."
     end
     local who = plan.foreign < plan.replaced
         and ("%d of them %s"):format(plan.foreign, plan.foreign == 1 and "was" or "were")

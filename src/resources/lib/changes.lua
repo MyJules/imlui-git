@@ -61,7 +61,8 @@ M.status = loader.new {
         if current and not isThere and app.state.changes == "diff" then
             app.state.changes = "files"
             if work.doing() == "" and app.state.view == "changes" then
-                snackbar((current.staged and "%s isn't staged any more" or "%s has no changes left to stage"):format(current.path))
+                local form = current.staged and "%s isn't staged any more" or "%s has no changes left to stage"
+                snackbar(form:format(current.path))
             end
         end
     end,
@@ -75,6 +76,11 @@ function M.count(title)
         if row.header == title then return row.count end
     end
     return 0
+end
+
+--- What to do first while a conflict is left, nil without one.
+function M.conflict()
+    return M.count("Conflicts") > 0 and "A conflict is left: resolve it in an editor, then mark it with Space." or nil
 end
 
 M.diff = diff.new {

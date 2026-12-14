@@ -13,7 +13,7 @@ local function selected()
     if app.state.view == "branches" then
         local row = branches.cursor.item()
         if row and row.ref then return row.ref.id, row.ref.name end
-    elseif app.state.view == "commits" and app.state.ref ~= commits.STASHES then
+    elseif app.state.view == "commits" and not commits.hasStashes() then
         local commit = commits.current()
         if commit then return commit.id, commit.shortId .. " " .. commit.subject end
     end

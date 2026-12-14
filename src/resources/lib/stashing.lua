@@ -31,8 +31,7 @@ end
 function M.obstacle()
     if #changes.rows() == 0 then return "Nothing to stash: the work tree is clean." end
     if repo.isEmpty() then return "Nothing can be stashed before the first commit." end
-    if repo.unfinished() then return repo.unfinished() end
-    return changes.count("Conflicts") > 0 and "A conflict is left: resolve it in an editor, then mark it with Space." or nil
+    return repo.unfinished() or changes.conflict()
 end
 
 function M.hasUntracked() return changes.count("Untracked") > 0 end
@@ -58,8 +57,8 @@ end
 --- Takes `part`. The keys go on to what is left to do, so that Enter stashes.
 function M.choose(part)
     M.part, M.problem = part, ""
-    local next = M.message == "" and stashMessage or stashButton
-    next:focus()
+    local field = M.message == "" and stashMessage or stashButton
+    field:focus()
 end
 
 --- A part as it is called in the box, in at most `columns`.
@@ -133,8 +132,8 @@ function M.make()
 end
 
 --- Whether the stashes are what the Commits view shows.
-function M.isListed() return app.state.view == "commits" and app.state.ref == commits.STASHES end
-function M.list() if not M.isListed() then commits.showRef(commits.STASHES) end end
+function M.isListed() return app.state.view == "commits" and commits.hasStashes() end
+function M.list() if not M.isListed() then commits.showStashes() end end
 
 --- The selected stash, nil for none.
 function M.current() return M.isListed() and commits.current() or nil end
@@ -154,10 +153,11 @@ local function bring(keep)
             if #result.conflicts == 0 then
                 return snackbar((keep and "Brought back, and kept: " or "Brought back: ") .. cells.clean(stash.subject))
             end
+            local files, each = "these files", "each"
+            if #result.conflicts == 1 then files, each = "the file", "it" end
             problem.show("The stash came back with conflicts",
-                ("Resolve %s in an editor, then mark %s with Space. The stash is kept: delete it when you are done.\n\n  %s")
-                    :format(#result.conflicts == 1 and "the file" or "these files", #result.conflicts == 1 and "it" or "each",
-                        table.concat(result.conflicts, "\n  ")))
+                ("Resolve %s in an editor, then mark %s with Space. The stash is kept: delete it when you are done."
+                    .. "\n\n  %s"):format(files, each, table.concat(result.conflicts, "\n  ")))
         end,
         failed = tell.failure("Git couldn't bring the stash back"),
     }
@@ -174,7 +174,8 @@ function M.drop()
     if not stash or work.isTaken() then return end
     question.confirm {
         title = "Delete the stash?",
-        text = cells.clean(stash.subject) .. "\n\nWhat is in it isn't in the files or in a commit. This can't be undone.",
+        text = cells.clean(stash.subject)
+            .. "\n\nWhat is in it isn't in the files or in a commit. This can't be undone.",
         answer = "Delete",
         job = {
             doing = "Deleting the stash", ask = function() return git:dropStash(stash.id) end,

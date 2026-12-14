@@ -42,7 +42,8 @@ local function leftText(left)
     if #left == 0 then return "" end
     local names = {}
     for i = 1, math.min(2, #left) do names[i] = ("%s (%s)"):format(cells.clean(left[i].path), left[i].why) end
-    return (" Left alone: %s%s."):format(table.concat(names, ", "), #left > 2 and (" and %d more"):format(#left - 2) or "")
+    local more = #left > 2 and (" and %d more"):format(#left - 2) or ""
+    return (" Left alone: %s%s."):format(table.concat(names, ", "), more)
 end
 
 -- What happens to a file, as a sentence about `it`.
@@ -86,13 +87,18 @@ local function ending(by, staged, left)
         .. (loses and " This can't be undone." or "")
 end
 
-local function ask(plan, title, text, answer, before, failure)
+-- q.title, q.text, q.answer: as question.confirm()'s; q.before(): what to do first; q.failure: the title of what git
+-- says.
+local function ask(plan, q)
     question.ask {
-        title = title, text = text,
-        answers = { { text = answer, run = function()
+        title = q.title, text = q.text,
+        answers = { { text = q.answer, run = function()
             if work.isTaken() then return end
-            before()
-            work.run { doing = "Reverting", ask = function() return git:revert(plan) end, failed = staging.failed(failure) }
+            if q.before then q.before() end
+            work.run {
+                doing = "Reverting", ask = function() return git:revert(plan) end,
+                failed = staging.failed(q.failure),
+            }
         end } },
     }
 end
@@ -104,12 +110,14 @@ local function askAbout(row, plan)
     local by, n = sorted(plan)
     if n == 0 then
         changes.status.stale = true
-        return tell.why(#by.leave > 0 and leftText(by.leave):sub(2) or "There is nothing to revert in " .. row.path .. " any more")
+        local nothing = ("There is nothing to revert in %s any more"):format(row.path)
+        return tell.why(#by.leave > 0 and leftText(by.leave):sub(2) or nothing)
     end
+    local isFolder = row.path:sub(-1) == "/"
     -- Cut, so that what the question warns of has room.
     local function short(path) return cells.lastPart(cells.clean(path), look.boxRoom() - 2) end
     local name, text = short(row.path), ""
-    if row.path:sub(-1) == "/" then
+    if isFolder then
         text = about(#by.delete, "1 file in it is deleted: git has no copy of it.",
             "%d files in it are deleted: git has no copy of them.") .. " Ignored files stay."
     elseif #plan.files == 1 then
@@ -118,14 +126,19 @@ local function askAbout(row, plan)
         name = short(row.oldPath) .. " \u{2192} " .. name
         for _, file in ipairs(plan.files) do
             if file.way ~= "leave" then
-                text = text .. " " .. lossOf(file, file.path == row.path and "The new file" or "The old one", plan.staged)
+                local it = file.path == row.path and "The new file" or "The old one"
+                text = text .. " " .. lossOf(file, it, plan.staged)
             end
         end
     end
     local deletes = #by.delete == n
-    ask(plan, deletes and (row.path:sub(-1) == "/" and "Delete the folder?" or "Delete the file?") or "Revert the file?",
-        name .. "\n\n" .. (text .. ending(by, plan.staged, by.leave)):sub(2), deletes and "Delete" or "Revert",
-        function() staging.goOn(row) end, "Git couldn't revert all of " .. row.path)
+    ask(plan, {
+        title = not deletes and "Revert the file?" or isFolder and "Delete the folder?" or "Delete the file?",
+        text = name .. "\n\n" .. (text .. ending(by, plan.staged, by.leave)):sub(2),
+        answer = deletes and "Delete" or "Revert",
+        before = function() staging.goOn(row) end,
+        failure = "Git couldn't revert all of " .. row.path,
+    })
 end
 
 --- Puts the selected file back, if that is meant: a staged one as it was committed, another as it is staged.
@@ -133,11 +146,16 @@ function M.file()
     local row = changes.cursor.item()
     if not row or not row.path or staging.isMoving(row) or work.isTaken() then return end
     if row.change == "conflicted" then
-        return tell.why(("%s is in conflict: resolve it%s"):format(row.path,
-            repo.unfinished() and (", or abort the %s with x"):format(repo.isMerging() and "merge" or "rebase") or " in an editor, then mark it with Space"))
+        local way = " in an editor, then mark it with Space"
+        if repo.unfinished() then
+            way = (", or abort the %s with x"):format(repo.isMerging() and "merge" or "rebase")
+        end
+        return tell.why(("%s is in conflict: resolve it%s"):format(row.path, way))
     end
     local function selectedKey() return (changes.cursor.item() or {}).key or "" end
-    question.after(git:revertPlan(staging.pathsOf(row), row.staged), selectedKey, function(plan) askAbout(row, plan) end)
+    question.after(git:revertPlan(staging.pathsOf(row), row.staged), selectedKey, function(plan)
+        askAbout(row, plan)
+    end)
 end
 
 -- `renamed`: the new names of renames, each of which is one file for the user.
@@ -154,13 +172,15 @@ local function askAboutAll(plan, left, renamed)
         text = about(n, "1 file goes back to the last commit: what is staged of it is lost.",
                 "%d files go back to the last commit: what is staged of them is lost.")
             .. about(added, "1 of them isn't in it and is deleted.", "%d of them aren't in it and are deleted.")
-            .. about(count(by.restore, isBoth) + count(by.delete, isBoth), "1 of them has changes that aren't staged, which are lost too.",
+            .. about(count(by.restore, isBoth) + count(by.delete, isBoth),
+                "1 of them has changes that aren't staged, which are lost too.",
                 "%d of them have changes that aren't staged, which are lost too.")
             .. about(count(by.unstage, isThere), "1 of them is ignored and stays on the disk.",
                 "%d of them are ignored and stay on the disk.")
     else
         local edited = count(by.restore, isThere)
-        text = about(edited, "1 file loses its changes that aren't staged.", "%d files lose their changes that aren't staged.")
+        text = about(edited, "1 file loses its changes that aren't staged.",
+                "%d files lose their changes that aren't staged.")
             .. about(#by.restore - edited, "1 deleted file comes back.", "%d deleted files come back.")
             .. about(#by.delete, "1 untracked file is deleted: git has no copy of it.",
                 "%d untracked files are deleted: git has no copy of them.")
@@ -168,8 +188,11 @@ local function askAboutAll(plan, left, renamed)
                 "%d files that were only named to git are forgotten by it.")
             .. (changes.count("Staged") > 0 and " What is staged stays." or "")
     end
-    ask(plan, plan.staged and "Revert all that is staged?" or "Revert all that isn't staged?",
-        (text .. ending(by, plan.staged, left)):sub(2), "Revert all", function() end, "Git couldn't revert all the files")
+    ask(plan, {
+        title = plan.staged and "Revert all that is staged?" or "Revert all that isn't staged?",
+        text = (text .. ending(by, plan.staged, left)):sub(2),
+        answer = "Revert all", failure = "Git couldn't revert all the files",
+    })
 end
 
 --- Puts back all that isn't staged or, when there is no such thing, all that is; if that is meant.

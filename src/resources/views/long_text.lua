@@ -5,8 +5,17 @@ local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 local look = require "lib.look"
 
--- o.box: the box it is in; o.state, o.key: where the text is, "" for nothing; o.columns(), o.rows(): the room for it;
--- o.color: a color role.
+local SETTLING = 4 -- frames in which a list that just showed may move back to where it was
+
+---@class LongTextOptions
+---@field box string  the one it is in
+---@field state table
+---@field key string  state[key]: the text, "" for nothing
+---@field columns fun(): integer  the room for it
+---@field rows fun(): integer
+---@field color? string  a color role
+
+---@param o LongTextOptions
 return function(o)
     local text, columns, lines
     local function all()
@@ -27,9 +36,9 @@ return function(o)
         delegate = function(line) return Text { line, color = o.color } end,
     }
     box.scrolls(o.box, view)
-    -- A text shows from its start whenever the box opens. The list keeps where it was while it was hidden, so it is told once it shows.
+    -- A text shows from its start whenever the box opens. A hidden list can't be moved, so that is done once it shows.
     local frames = 0
-    local function show() frames = 4 end
+    local function show() frames = SETTLING end
     watch(o.state, o.key, show)
     watch(app.state, "box", show)
     onFrame(function()

@@ -20,8 +20,8 @@ local function sameStart(old, new)
     return n
 end
 
--- How many lines up from the end are the same, `most` at most: moved all alike, and on one side only, or they are a part
--- that happens to say the same.
+-- How many lines up from the end are the same, `most` at most. All of them have to have moved alike, and on one side
+-- only: else they are another part that happens to say the same.
 local function sameEnd(old, new, most)
     local n, movedOld, movedNew = 0, nil, nil
     while n < most do
@@ -52,7 +52,11 @@ return function(old, new)
         local line, best, least = old[index], start + 1, math.huge
         for i = start + 1, #new - ending do
             local apart = distance(line, new[i])
-            if line.text ~= new[i].text then apart = apart + FAR elseif line.kind ~= new[i].kind then apart = apart + 0.5 end
+            if line.text ~= new[i].text then
+                apart = apart + FAR
+            elseif line.kind ~= new[i].kind then
+                apart = apart + 0.5 -- only decides between two that are as near
+            end
             if apart < least then best, least = i, apart end
         end
         return math.max(1, math.min(#new, best))

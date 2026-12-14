@@ -38,9 +38,16 @@ local function commit()
     if repo.isRebasing() then joining.continue() else writing.open() end
 end
 
--- The help's parts, each with its keys: the chords for shortcut(); run; when: whether they work now, always without
--- one; inBoxes: they work in a box too; typed, what: the help's line, the keys as they are typed and what they do. The
--- second one of a pair has none.
+---@class Key
+---@field [integer] string  the chords for shortcut()
+---@field run fun()
+---@field when? fun(): any  whether it works now
+---@field inBoxes? boolean  it works in a box too
+---@field typed? string  for the help: the key as it is typed. The second one of a pair has none
+---@field what? string  for the help: what it does
+
+-- The help's parts, each with its keys.
+---@type { title: string, [integer]: Key }[]
 local PARTS = {
     {
         title = "Anywhere",

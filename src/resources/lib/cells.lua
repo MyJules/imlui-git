@@ -80,8 +80,8 @@ function M.wrap(text, columns, hang)
     while true do
         local bytes = fitting(text, columns)
         if bytes == #text then break end
-        local line, next = text:sub(1, bytes), text:match("^" .. CHARACTER, bytes + 1)
-        if next ~= " " and widthOf(next) < 2 then line = line:match("^(.*%S)%s") or line end
+        local line, after = text:sub(1, bytes), text:match("^" .. CHARACTER, bytes + 1)
+        if after ~= " " and widthOf(after) < 2 then line = line:match("^(.*%S)%s") or line end
         lines[#lines + 1] = line
         text = hang .. text:sub(#line + 1):gsub("^%s+", "")
     end

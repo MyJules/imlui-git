@@ -1,7 +1,7 @@
 -- Staging and unstaging parts of a file, in its diff.
 local changes = require "lib.changes"
-local steps = require "steps"
 local work = require "lib.work"
+local steps = require "steps"
 local s = steps.state
 
 local NOTES = [[

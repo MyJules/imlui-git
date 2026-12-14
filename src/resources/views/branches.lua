@@ -1,15 +1,16 @@
 -- Branches, remote branches and tags, each with its last commit.
 local branches = require "lib.branches"
-local pieces = require "views.pieces"
 local format = require "lib.format"
 local look = require "lib.look"
-local pane = require "views.pane"
 local repo = require "lib.repo"
+local pane = require "views.pane"
+local pieces = require "views.pieces"
 local row = require "views.row"
 
 local list = { view = "branches", part = "list", cursor = branches.cursor }
 
-local function wide() return look.columns() >= 76 end
+local SUBJECT = 76 -- columns of a list with room for the last commit's subject
+local function wide() return look.columns() >= SUBJECT end
 
 return {
     pane {
@@ -24,7 +25,7 @@ return {
                        color = ref.current and "primary" or nil, style = ref.current and "titleSmall" or nil },
                 Text { format.apart(ref), width = 9 * look.COLUMN, color = look.tag, visible = ref.kind == "branch" },
                 Text { ref.subject, width = "fill", color = "onSurfaceVariant", visible = wide },
-                Text { text = function() return format.ago(ref.time) end, width = 8 * look.COLUMN, align = "end", color = "onSurfaceVariant" },
+                pieces.ago(ref.time),
             })
         end,
         title = function() return "Branches and tags" end,

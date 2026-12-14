@@ -13,20 +13,40 @@ local function problem(loader, source)
     if loader.shows() then return nil end
     if loader.error then return "Git didn't answer", loader.error .. "\nF5 asks again." end
     if loader.pending then return loading(loader) end
+    return nil
 end
 
---- A pane. p.view, p.part; p.loader; p.source: the loader of what that one needs first; p.title() and p.note(): the
---- title's text and what is at its end;
---- p.message(): a title and a text to show instead of the list, or nil; p.model(), p.delegate, p.itemHeight: the list's;
---- p.cursor: what the arrows move; p.header: another element for the title's line, p.titleShows() when it isn't.
+---@class PaneOptions
+---@field view string
+---@field part string  of `view`, as lib/app.lua has them
+---@field cursor Cursor
+---@field loader Loader  of what the list shows
+---@field source? Loader  of what `loader` needs first
+---@field model fun(): table[]
+---@field delegate fun(item: any, index: integer): any
+---@field itemHeight? number
+---@field title fun(): string
+---@field note fun(): string  what is at the title's end
+---@field message? fun(): string?, string?  a title and a text to show instead of the list, nil for the list
+---@field header? any  an element for the title's line while `titleShows` says no
+---@field titleShows? fun(): boolean
+
+---@param p PaneOptions
 return function(p)
     local function hasKeys() return s.view == p.view and s[p.view] == p.part and not s.searching end
-    local message = { title = nil, text = nil }
+    -- What shows instead of the list: a title and a text, nil for the list.
+    local function message()
+        local title, text = problem(p.loader, p.source)
+        if title or not p.message then return title, text end
+        return p.message()
+    end
+    local function hasMessage() return message() ~= nil end
 
     -- Wrapped here: a Text that wraps can't center its lines.
     local function messageLines()
         local lines, columns = {}, look.width(p.view, p.part) - 4
-        for line in (message.text or ""):gmatch("[^\n]+") do
+        local _, text = message()
+        for line in (text or ""):gmatch("[^\n]+") do
             local wrapped = cells.wrap(line, columns)
             table.move(wrapped, 1, #wrapped, #lines + 1, lines)
         end
@@ -36,12 +56,7 @@ return function(p)
     local list = ListView {
         id = p.view .. "_" .. p.part, height = "fill", spacing = 0, itemHeight = p.itemHeight,
         model = p.model, delegate = p.delegate,
-        visible = function()
-            local title, text = problem(p.loader, p.source)
-            if not title and p.message then title, text = p.message() end
-            message.title, message.text = title, text
-            return title == nil
-        end,
+        visible = function() return not hasMessage() end,
     }
     p.cursor.list = list
 
@@ -61,9 +76,12 @@ return function(p)
         },
         list,
         Column {
-            height = "fill", spacing = 0, justify = "center", align = "center", visible = function() return message.title ~= nil end,
-            Text { text = function() return message.title or "" end, style = "titleMedium" },
-            Repeater { model = messageLines, delegate = function(line) return Text { line, color = "onSurfaceVariant" } end },
+            height = "fill", spacing = 0, justify = "center", align = "center", visible = hasMessage,
+            Text { text = function() return (message()) or "" end, style = "titleMedium" },
+            Repeater {
+                model = messageLines,
+                delegate = function(line) return Text { line, color = "onSurfaceVariant" } end,
+            },
         },
         Text { text = function() return " " .. (p.loader.error or "") end, color = "error", width = "fill",
                visible = function() return p.loader.error ~= nil and p.loader.shows() end },

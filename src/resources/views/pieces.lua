@@ -1,5 +1,6 @@
 -- What the lists' lines are made of.
 local cells = require "lib.cells"
+local format = require "lib.format"
 local look = require "lib.look"
 local repo = require "lib.repo"
 
@@ -10,6 +11,12 @@ local CHANGES = {
     renamed = { "R", look.remote }, copied = { "C", look.remote }, typeChanged = { "T", look.tag },
     untracked = { "?", look.added }, conflicted = { "!", look.deleted },
 }
+
+--- The mark at the left of a list's current line.
+function M.cursor(isCurrent)
+    return Text { text = function() return isCurrent() and "\u{258C}" or "" end, width = look.COLUMN,
+                  color = "primary" }
+end
 
 --- The letter of a change, in its color.
 function M.change(change)
@@ -30,18 +37,26 @@ end
 
 M.COUNTS = 13 -- columns
 
-local function count(sign, n, color)
+-- "+12", or "+123k".
+local function changed(sign, n, color)
     local text = n == 0 and "" or n < 100000 and sign .. n or ("%s%dk"):format(sign, n // 1000)
     return Text { text, width = 6 * look.COLUMN, align = "end", color = color }
 end
 
 --- "+12 -3" in two columns.
 function M.counts(file)
-    if file.binary then return Text { "binary", width = M.COUNTS * look.COLUMN, align = "end", color = "onSurfaceVariant" } end
+    local width = M.COUNTS * look.COLUMN
+    if file.binary then return Text { "binary", width = width, align = "end", color = "onSurfaceVariant" } end
     return Row {
-        spacing = look.COLUMN, width = M.COUNTS * look.COLUMN,
-        count("+", file.added, look.added), count("-", file.deleted, look.deleted),
+        spacing = look.COLUMN, width = width,
+        changed("+", file.added, look.added), changed("-", file.deleted, look.deleted),
     }
+end
+
+--- "5m ago".
+function M.ago(time)
+    return Text { text = function() return format.ago(time) end, width = 8 * look.COLUMN, align = "end",
+                  color = "onSurfaceVariant" }
 end
 
 --- A group's heading: lib/grouped.lua's `header` row.

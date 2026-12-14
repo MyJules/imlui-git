@@ -1,5 +1,5 @@
--- What the app shows: the view, the part of it that has the keys, the branch, the search. What git knows is asked for it
--- (lib/loader.lua).
+-- What the app shows: the view, the part of it that has the keys, the branch, the search. What git knows is read to fit
+-- it (lib/loader.lua).
 local M = {}
 
 -- Each view's parts, each one the details of the one before: Enter goes on to the next, Escape back.
@@ -12,9 +12,9 @@ M.PARTS = {
 local s = state {
     view = "commits",
     commits = "list", changes = "files", branches = "list", -- the part of each view that has the keys
-    ref = "",                       -- whose commits show; "": HEAD's; commits.STASHES
+    ref = "",                       -- whose commits show; "": HEAD's
     search = "", searching = false, -- searching: while it is typed
-    box = "",                       -- the box over it all, "" for none: "commit", "branch", "stash", "question", "problem", "help"
+    box = "", -- the one over it all (lib/box.lua): "commit", "branch", "stash", "question", "problem" or "help"
 }
 M.state = s
 

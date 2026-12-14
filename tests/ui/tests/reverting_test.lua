@@ -1,6 +1,5 @@
 -- Reverting in the list of changes: always asked first.
 local app = require "lib.app"
-local changes = require "lib.changes"
 local question = require "lib.question"
 local steps = require "steps"
 
@@ -75,7 +74,8 @@ test("an untracked file or folder is deleted, and the question says so", functio
 
     fake:setFiles({ { path = "new/", unstaged = "untracked" } }, {})
     steps.press(t, "F5", "R")
-    expectAsked(t, "Delete the folder?", "new/", "2 files in it are deleted: git has no copy of them.", "Ignored files stay.")
+    expectAsked(t, "Delete the folder?", "new/", "2 files in it are deleted: git has no copy of them.",
+        "Ignored files stay.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert not staged: back ; gone new/one, new/two")
     steps.says(t, "Nothing to commit")
@@ -98,7 +98,8 @@ test("a staged file goes back to the last commit, with what isn't staged of it",
 
     steps.press(t, "R")
     expectAsked(t, "Revert the file?", "src/find.cppm → src/search/finder.cppm",
-        "The new file isn't in the last commit, so it is deleted, with what isn't staged. The old one comes back as it was committed.")
+        "The new file isn't in the last commit, so it is deleted, with what isn't staged. "
+            .. "The old one comes back as it was committed.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert staged: back src/find.cppm; gone src/search/finder.cppm")
     expect(steps.section "Staged"):eq("")
@@ -124,7 +125,8 @@ test("Shift+R reverts all that isn't staged, then all that is", function(t)
     open(t, 100, 30)
     steps.says(t, "R revert all")
     steps.press(t, "Shift+R")
-    expectAsked(t, "Revert all that isn't staged?", "3 files lose their changes that aren't staged. 1 deleted file comes back.",
+    expectAsked(t, "Revert all that isn't staged?",
+        "3 files lose their changes that aren't staged. 1 deleted file comes back.",
         "2 untracked files are deleted", "What is staged stays.", "Left alone: src/merge/both.cppm (in conflict).")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert not staged: back src/app/window.cppm, src/search/finder.cppm, docs/notes.md, "
@@ -133,7 +135,8 @@ test("Shift+R reverts all that isn't staged, then all that is", function(t)
     expect(steps.section "Staged"):eq("src/app/window.cppm src/new_page.cppm src/search/finder.cppm")
 
     steps.press(t, "Shift+R")
-    expectAsked(t, "Revert all that is staged?", "3 files go back to the last commit", "1 of them isn't in it and is deleted.")
+    expectAsked(t, "Revert all that is staged?", "3 files go back to the last commit",
+        "1 of them isn't in it and is deleted.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert staged: back src/app/window.cppm, src/find.cppm; gone src/new_page.cppm, "
         .. "src/search/finder.cppm")
@@ -143,7 +146,8 @@ end)
 
 test("submodules and other repositories are left alone", function(t)
     open(t, 100, 30)
-    fake:setFiles({ { path = "library", unstaged = "modified" }, { path = "a.txt", staged = "modified" } }, { "library" })
+    fake:setFiles({ { path = "library", unstaged = "modified" }, { path = "a.txt", staged = "modified" } },
+        { "library" })
     steps.press(t, "F5")
     steps.toFile(t, "Not staged")
     steps.press(t, "R")

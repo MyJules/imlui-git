@@ -40,8 +40,10 @@ end)
 test("the message follows the pane's width", function(t)
     steps.start(t, 60, 24)
     steps.press(t, "DownArrow", "DownArrow", "Enter")
-    steps.says(t, "The watcher told of a change before the file was whole, so\n half of it was read; it waits until nothing more comes\n now.\n")
-    steps.says(t, " - A folder that is renamed while it is read is read again,\n   with what was in it before\n - Short\n")
+    steps.says(t, "The watcher told of a change before the file was whole, so\n half of it was read; it waits until "
+        .. "nothing more comes\n now.\n")
+    steps.says(t, " - A folder that is renamed while it is read is read again,\n   with what was in it before\n"
+        .. " - Short\n")
     local file = steps.current(t)
     expect(file):contains("src/app/window.cppm")
     t:resize(80 * 8, 24 * 16)

@@ -3,8 +3,8 @@ local look = require "lib.look"
 
 local M = {}
 
---- A cursor's find(). What shows stays in its place, also when it was scrolled away from the current row; only at the top
---- the new rows come into view.
+--- A cursor's find(). What shows stays in its place, also when it was scrolled away from the current row; only at the
+--- top the new rows come into view.
 function M.keep(cursor, is, otherwise)
     local list, was = cursor.list, cursor.index
     local rect = list and rectOf(list) -- nil: it isn't on the screen

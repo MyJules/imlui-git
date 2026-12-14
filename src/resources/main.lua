@@ -1,5 +1,6 @@
 -- A git repository in the terminal: its commits, its work tree, its branches. The `git` global is the C++ side
--- (src/git/viewer.cppm). lib/app.lua has what shows, lib/loader.lua asks git for it, lib/work.lua changes the repository.
+-- (src/git/viewer.cppm). lib/app.lua has what shows, lib/loader.lua asks git for it, lib/work.lua changes the
+-- repository.
 ui.app { org = "imlui", app = "imlui-git" } -- the storage folder: before lib/look.lua reads it
 
 local app = require "lib.app"

@@ -37,11 +37,9 @@ local function turnTo(amending)
     other = now
 end
 
-local CONFLICT = "A conflict is left: resolve it in an editor, then mark it with Space."
-
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()
-    if changes.count("Conflicts") > 0 then return CONFLICT end
+    if changes.conflict() then return changes.conflict() end
     if changes.count("Staged") > 0 or repo.isMerging() then return nil end
     if #changes.rows() == 0 then return "Nothing to commit: the work tree is clean." end
     return "Nothing is staged: Space stages a file, a all of them."
@@ -50,8 +48,7 @@ end
 --- Why the last commit can't be amended, nil if it can.
 function M.amendObstacle()
     if repo.isEmpty() then return "There is no commit to amend yet." end
-    if repo.unfinished() then return repo.unfinished() end
-    return changes.count("Conflicts") > 0 and CONFLICT or nil
+    return repo.unfinished() or changes.conflict()
 end
 
 --- What will be committed: "3 files on main".
@@ -64,8 +61,9 @@ function M.what()
         if info.head ~= last.id and not M.committing then
             return "The last commit is another one by now: close this, and A shows it. The text stays."
         end
-        return ("Commit %s on %s%s"):format(last.shortId, info.branch ~= "" and info.branch or "no branch",
-            staged == 0 and ": only its message changes." or (", with %s added."):format(format.count(staged, "staged file")))
+        local how = ": only its message changes."
+        if staged > 0 then how = (", with %s added."):format(format.count(staged, "staged file")) end
+        return ("Commit %s on %s%s"):format(last.shortId, info.branch ~= "" and info.branch or "no branch", how)
     end
     local files = format.count(staged, "file")
     if repo.isMerging() then files = "The merge, " .. files end

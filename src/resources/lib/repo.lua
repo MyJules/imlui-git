@@ -12,8 +12,8 @@ M.info = loader.new {
     end,
 }
 
---- Whether nothing that is about HEAD may start now, which is said then. While it moves, a question would name the branch
---- one was on, and the answer would be done to the next one.
+--- Whether nothing that is about HEAD may start now, which is said then. While it moves, a question would name the
+--- branch one was on, and the answer would be done to the next one.
 function M.isTaken()
     if work.isTaken() then return true end
     local mover = work.headMover()

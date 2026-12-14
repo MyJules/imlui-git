@@ -1,13 +1,13 @@
 -- The work tree: the changed files in groups, and the selected one's diff.
-local pieces = require "views.pieces"
 local changes = require "lib.changes"
-local diff = require "views.diff"
 local look = require "lib.look"
-local pane = require "views.pane"
 local picking = require "lib.picking"
 local repo = require "lib.repo"
-local row = require "views.row"
 local work = require "lib.work"
+local diff = require "views.diff"
+local pane = require "views.pane"
+local pieces = require "views.pieces"
+local row = require "views.row"
 
 local files = { view = "changes", part = "files", cursor = changes.cursor }
 

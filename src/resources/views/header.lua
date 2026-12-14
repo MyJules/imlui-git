@@ -7,7 +7,9 @@ local look = require "lib.look"
 local repo = require "lib.repo"
 
 local s = app.state
-local TABS = 38 -- columns
+-- In columns:
+local TABS = 38
+local UPSTREAM = 80 -- with room for its name
 
 local function tab(key, title, view, open)
     local function on() return s.view == view end
@@ -33,7 +35,8 @@ return Row {
             { detached, color = "onSurfaceVariant" },
             { cells.firstPart(repo.head(), math.max(6, room)), color = "primary", bold = true },
             { apart ~= "" and "  " .. apart or "", color = look.tag() },
-            { info.upstream ~= "" and look.columns() >= 80 and "  " .. info.upstream or "", color = "onSurfaceVariant" },
+            { info.upstream ~= "" and look.columns() >= UPSTREAM and "  " .. info.upstream or "",
+              color = "onSurfaceVariant" },
         }
     end },
     tab("F2", "Commits", "commits", function() app.show("commits") end),

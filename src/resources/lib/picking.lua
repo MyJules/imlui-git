@@ -1,5 +1,5 @@
--- Staging and unstaging parts of a file, from its diff in the Changes view: the block of changed lines at the cursor, the
--- hunk around it, or the lines that were marked.
+-- Staging and unstaging parts of a file, from its diff in the Changes view: the block of changed lines at the cursor,
+-- the hunk around it, or the lines that were marked.
 local app = require "lib.app"
 local changes = require "lib.changes"
 local diff = require "lib.diff"
@@ -19,7 +19,9 @@ function M.endMarking() d.marking.from = nil end
 
 -- Why Space takes the whole file, nil when it doesn't.
 local function whole()
-    if changes.cursor.item().change == "conflicted" then return "This file is in conflict: it is only marked as resolved as a whole" end
+    if changes.cursor.item().change == "conflicted" then
+        return "This file is in conflict: it is only marked as resolved as a whole"
+    end
     if d.changes() == 0 then return "There are no lines to mark" end
     return d.value.stamp == "" and "Lines of this file can't be picked, only all of it" or nil
 end
@@ -102,7 +104,8 @@ function M.verb()
 end
 
 local going = false
--- Whether the last pick isn't done yet, or the diff is still the one before it, whose stamp is worth nothing any more.
+-- Whether the last pick isn't done yet, or the diff wasn't read again since. Git takes lines only from a diff that is
+-- still right, so the next ones have to wait for that.
 local function isGoing()
     if going and work.doing() == "" and not d.stale and not d.pending then going = false end
     return going
@@ -151,7 +154,11 @@ function M.toggle()
     if not staging.verb() or not d.isCurrent() or work.isTaken() or isGoing() or staging.isMoving(row) then return end
     if whole() then return staging.toggle() end
     local word, first, last = picked()
-    if word then pick(row, first, last) elseif d.marking.from then snackbar("None of the marked lines is added or deleted") end
+    if word then
+        pick(row, first, last)
+    elseif d.marking.from then
+        snackbar "None of the marked lines is added or deleted"
+    end
 end
 
 --- Whether lines can be marked now.
@@ -160,8 +167,9 @@ function M.canMark() return inDiff() and staging.verb() ~= nil and d.isCurrent()
 --- Starts marking lines at the cursor, or ends it.
 function M.toggleMarking()
     if d.marking.from then return M.endMarking() end
-    if M.canMark() then d.marking.from = d.cursor.index
-    elseif staging.verb() and d.isCurrent() then snackbar(whole()) end
+    if not inDiff() or not staging.verb() or not d.isCurrent() then return end
+    local why = whole()
+    if why then snackbar(why) else d.marking.from = d.cursor.index end
 end
 
 return M

@@ -1,12 +1,12 @@
 -- Amending the last commit, in the box a commit is written in.
 local app = require "lib.app"
 local commits = require "lib.commits"
-local steps = require "steps"
 local writing = require "lib.writing"
+local steps = require "steps"
 
 local SUMMARY = "修复在窄终端中换行的错误" -- the last commit's
-local BODY = "It was asked for on every frame, which a slow disk made visible.\n\n- The watcher tells when it changed.\n"
-    .. "- Für große Ordner wichtig."
+local BODY = "It was asked for on every frame, which a slow disk made visible.\n\n"
+    .. "- The watcher tells when it changed.\n- Für große Ordner wichtig."
 
 local function open(t, columns, rows)
     steps.start(t, columns, rows)
@@ -132,7 +132,9 @@ test("an open box says that the last commit is another one by now", function(t)
     fake:watch()
     steps.press(t, "Shift+A")
     fake:addCommits(1)
-    t:waitUntil(function() return t:screen():find("The last commit is another one by now", 1, true) end, 8000, "the new commit")
+    t:waitUntil(function()
+        return t:screen():find("The last commit is another one by now", 1, true)
+    end, 8000, "the new commit")
 end)
 
 test("what is typed before the last commit is read is no command", function(t)
@@ -146,7 +148,7 @@ test("what is typed before the last commit is read is no command", function(t)
     t:type("apf")
     fake:release()
     steps.settle(t)
-    for _, call in ipairs(fake:calls()) do expect(call:find("^stage") or call:find("^fetch") or call:find("^amend")):eq(nil) end
+    expect(steps.calls("stage", "fetch", "amend")):eq("")
     expect(writing.summary):eq(SUMMARY)
     steps.press(t, "Escape")
     fake:fail("lastCommit", "no such thing")

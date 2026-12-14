@@ -1,9 +1,9 @@
 -- The box changes are put aside in.
 local box = require "lib.box"
-local dialog = require "views.dialog"
-local long_text = require "views.long_text"
 local look = require "lib.look"
 local stashing = require "lib.stashing"
+local dialog = require "views.dialog"
+local long_text = require "views.long_text"
 
 local MARK = 4 -- columns before a radio button's text
 

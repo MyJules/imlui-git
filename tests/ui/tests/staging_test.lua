@@ -1,5 +1,4 @@
 -- Staging and unstaging in the list of changes.
-local changes = require "lib.changes"
 local steps = require "steps"
 local s = steps.state
 
@@ -17,7 +16,8 @@ test("Space pressed again and again stages one file after the other", function(t
     t:press("Space", "Space", "Space", "Space") -- faster than git
     steps.settle(t)
     expect(steps.section "Not staged"):eq("")
-    expect(writes()):eq("stage src/app/window.cppm; stage src/search/finder.cppm; stage docs/notes.md; stage tests/old_test.cpp")
+    expect(writes()):eq("stage src/app/window.cppm; stage src/search/finder.cppm; stage docs/notes.md; "
+        .. "stage tests/old_test.cpp")
     expect(steps.current(t)):contains("? scratch.txt")
     steps.press(t, "Space", "Space")
     steps.saysNot(t, "Untracked")
@@ -76,7 +76,8 @@ end)
 test("what git says is shown, and what waited isn't done", function(t)
     open(t)
     steps.toFile(t, "Not staged")
-    fake:fail("stage src/search", "Unable to create 'index.lock': File exists.\n\nAnother git process seems to be running.")
+    fake:fail("stage src/search",
+        "Unable to create 'index.lock': File exists.\n\nAnother git process seems to be running.")
     fake:hold("stage")
     t:press("Space", "Space", "Space")
     t:frames(2)

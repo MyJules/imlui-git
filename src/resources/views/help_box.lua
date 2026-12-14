@@ -1,7 +1,7 @@
 -- The help: lib/help.lua's lines, in as many rows as fit.
-local dialog = require "views.dialog"
 local help = require "lib.help"
 local look = require "lib.look"
+local dialog = require "views.dialog"
 
 local list = ListView {
     spacing = 0, itemHeight = look.ROW, model = help.rows,

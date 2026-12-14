@@ -49,8 +49,8 @@ local function place(about)
     return table.concat({ s.box, s.view, s[s.view], tostring(s.searching), about and about() or "" }, "\0")
 end
 
---- Calls ask(value) with the value of `future`, or says why there is none. Not when the user has gone elsewhere by then:
---- the question would take the keys that are meant for something else, and Enter answers it.
+--- Calls ask(value) with the value of `future`, or says why there is none. Not when the user has gone elsewhere by
+--- then: the question would take the keys that are meant for something else, and Enter answers it.
 function M.after(future, about, ask)
     local was = place(about)
     future:next(function(value)

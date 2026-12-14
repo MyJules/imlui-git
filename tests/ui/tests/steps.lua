@@ -1,7 +1,7 @@
 -- Steps the tests share (`local steps = require "steps"`).
 local app = require "lib.app"
-local changes = require "lib.changes"
 local branches = require "lib.branches"
+local changes = require "lib.changes"
 local commit = require "lib.commit"
 local commits = require "lib.commits"
 local repo = require "lib.repo"
@@ -13,7 +13,8 @@ local LOADERS = { repo.info, commits.page, commits.nextPage, commit.details, com
                   branches.refs }
 
 -- What the app asks git once, for a question or a box. The tests' `git` counts those that aren't answered yet.
-local ONCE = { pushPlan = true, distance = true, onlyIn = true, revertPlan = true, lastCommit = true, preparedMessage = true }
+local ONCE = { pushPlan = true, distance = true, onlyIn = true, revertPlan = true, lastCommit = true,
+               preparedMessage = true }
 local awaited = 0
 local real = git
 local function answered() awaited = awaited - 1 end

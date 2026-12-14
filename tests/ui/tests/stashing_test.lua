@@ -190,7 +190,8 @@ test("a part fits in small screens, with a long path and with a problem", functi
         steps.press(t, "Tab")
         steps.press(t, "Down")
         steps.press(t, "Space")
-        fake:fail("stash", "What is staged can't be stashed alone:\n  a: a submodule\n  b: a submodule\n  c: a submodule")
+        fake:fail("stash",
+            "What is staged can't be stashed alone:\n  a: a submodule\n  b: a submodule\n  c: a submodule")
         steps.press(t, "Enter")
         steps.says(t, "What is staged can't be stashed alone:")
         steps.says(t, "Only what is staged")

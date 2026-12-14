@@ -1,8 +1,8 @@
 -- The changes of the repository, one after the other.
 local app = require "lib.app"
 local changes = require "lib.changes"
-local steps = require "steps"
 local work = require "lib.work"
+local steps = require "steps"
 
 local function never(text) error(text) end
 

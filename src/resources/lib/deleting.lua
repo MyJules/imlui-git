@@ -2,6 +2,7 @@
 local app = require "lib.app"
 local branches = require "lib.branches"
 local cells = require "lib.cells"
+local commits = require "lib.commits"
 local format = require "lib.format"
 local question = require "lib.question"
 local tell = require "lib.tell"
@@ -33,7 +34,7 @@ local function deletion(ref, name)
         doing = "Deleting " .. name, talks = ref.kind == "remote",
         ask = function() return git:deleteBranch(ref.kind, ref.name, ref.id) end,
         done = function()
-            if app.state.ref == ref.name then app.state.ref = "" end -- what Commits would show
+            commits.forget(ref.name)
             -- With the commit a deleted branch can be made again.
             tell.long(("Deleted %s. It was at %s"):format(name, ref.id:sub(1, SHORT)))
         end,
@@ -51,11 +52,11 @@ function M.start()
     question.after(git:onlyIn(ref.kind, ref.name), selectedName, function(lost)
         local where = remote and "It is deleted on the remote, for everybody who uses it. Your own branches stay."
             or "Only the branch here is deleted, not one on a remote."
-        local commits = lost == 0 and "Its commits stay: another branch or a tag has them all."
+        local fate = lost == 0 and "Its commits stay: another branch or a tag has them all."
             or ("%s of it %s in no other branch or tag, and %s lost with it."):format(format.count(lost, "commit"),
                 lost == 1 and "is" or "are", lost == 1 and "is" or "are")
         question.confirm {
-            title = ("Delete %s%s?"):format(name, remote and " on the remote" or ""), text = where .. "\n\n" .. commits,
+            title = ("Delete %s%s?"):format(name, remote and " on the remote" or ""), text = where .. "\n\n" .. fate,
             answer = remote and "Delete on the remote" or "Delete", byEnter = not remote and lost == 0,
             job = deletion(ref, name),
         }

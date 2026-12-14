@@ -6,6 +6,7 @@ local cursor = require "lib.cursor"
 local look = require "lib.look"
 
 local KEYS_WIDTH = 16 -- columns
+local FIXED = 7 -- rows of the box beside the lines
 local SCROLL_BAR = 1 -- a line as wide as the list would be cut, and cost it a row for a bar of its own
 
 local M = { parts = {} } -- as lib/keys.lua has them
@@ -35,7 +36,7 @@ function M.rows()
 end
 
 --- How many of them show at once.
-function M.height() return math.max(1, math.min(#M.rows(), look.boxRows() - 7)) end
+function M.height() return math.max(1, math.min(#M.rows(), look.boxRows() - FIXED)) end
 function M.scrolls() return #M.rows() > M.height() end
 
 M.KEYS_WIDTH = KEYS_WIDTH

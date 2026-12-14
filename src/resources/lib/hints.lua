@@ -55,7 +55,7 @@ local function inDiff() return actions.diff() ~= nil end
 
 local function addCommit()
     if repo.isRebasing() then
-        add("c", changes.count("Conflicts") == 0 and "continue rebase", joining.continue)
+        add("c", not changes.conflict() and "continue rebase", joining.continue)
     else
         add("c", not writing.obstacle() and "commit", writing.open)
     end

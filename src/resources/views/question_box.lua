@@ -1,22 +1,17 @@
 -- A question: what is asked, maybe a choice, and the answers.
 local box = require "lib.box"
-local dialog = require "views.dialog"
-local long_text = require "views.long_text"
 local look = require "lib.look"
 local question = require "lib.question"
+local dialog = require "views.dialog"
+local long_text = require "views.long_text"
 
 local FIXED = 7 -- rows of the box beside the text and the choices
 
 local function close() box.close "question" end
 
-local function answer(i)
-    return Button {
-        id = "questionAnswer" .. i,
-        text = function() return question.answers[i] and question.answers[i].text or "" end,
-        visible = function() return question.answers[i] ~= nil end,
-        onClicked = function() question.answer(i) end,
-    }
-end
+local function textOf(i) return function() return question.answers[i] and question.answers[i].text or "" end end
+local function isThere(i) return function() return question.answers[i] ~= nil end end
+local function take(i) return function() question.answer(i) end end
 
 return dialog("question", {
     title = function() return question.title end, spacing = 0,
@@ -29,5 +24,9 @@ return dialog("question", {
                                  onClicked = function() question.chosen = i end }
         end,
     },
-    actions = { Button { "Cancel", id = "questionCancel", variant = "text", onClicked = close }, answer(1), answer(2) },
+    actions = {
+        Button { "Cancel", id = "questionCancel", variant = "text", onClicked = close },
+        Button { id = "questionAnswer1", text = textOf(1), visible = isThere(1), onClicked = take(1) },
+        Button { id = "questionAnswer2", text = textOf(2), visible = isThere(2), onClicked = take(2) },
+    },
 })

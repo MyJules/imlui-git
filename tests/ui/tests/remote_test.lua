@@ -3,7 +3,9 @@ local app = require "lib.app"
 local steps = require "steps"
 
 -- What was asked of git that isn't only reading.
-local function asked() return steps.calls("fetch", "integrate", "push ", "abort", "stage", "makeCommit", "switch", "create") end
+local function asked()
+    return steps.calls("fetch", "integrate", "push ", "abort", "stage", "makeCommit", "switch", "create")
+end
 
 local function begin(t, columns, rows)
     steps.start(t, columns, rows)
@@ -274,7 +276,8 @@ test("git's words show when it didn't work", function(t)
         steps.says(t, "Git couldn't push")
         steps.says(t, "Pull first")
         steps.press(t, "Escape")
-        fake:fail("integrate", "Your changes to these files are in the way:\n" .. ("  a file\n"):rep(30) .. "  the last file")
+        fake:fail("integrate",
+            "Your changes to these files are in the way:\n" .. ("  a file\n"):rep(30) .. "  the last file")
         steps.press(t, "P")
         steps.says(t, "are in the way")
         steps.saysNot(t, "the last file")

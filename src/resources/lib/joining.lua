@@ -20,9 +20,10 @@ function M.showConflicts(result)
     if #result.files == 0 then
         return tell.long("The rebase has stopped: c continues it, x aborts it")
     end
-    local rebase = result.result == "rebaseConflicts"
+    local what, c = "merge", "commits"
+    if result.result == "rebaseConflicts" then what, c = "rebase", "continues" end
     tell.long(("The %s has conflicts in %s. Resolve them in an editor, mark each with Space, then c %s.")
-        :format(rebase and "rebase" or "merge", format.count(#result.files, "file"), rebase and "continues" or "commits"))
+        :format(what, format.count(#result.files, "file"), c))
 end
 
 -- The selected branch or tag, if it is another one.
@@ -129,9 +130,8 @@ end
 --- Goes on with the rebase that waits.
 function M.continue()
     if not repo.isRebasing() or repo.isTaken() then return end
-    if changes.count("Conflicts") > 0 then
-        return tell.why "A conflict is left: resolve it in an editor, then mark it with Space. X leaves this commit out."
-    end
+    local conflict = changes.conflict()
+    if conflict then return tell.why(conflict .. " X leaves this commit out.") end
     work.start(goingOn(false, repo.info.value.step))
 end
 
@@ -141,8 +141,8 @@ function M.skip()
     local step, steps = repo.info.value.step, repo.info.value.steps
     question.confirm {
         title = "Leave this commit out?",
-        text = ("The rebase goes on without commit %d of %d, which it has stopped at: its changes won't be in the branch. "
-            .. "What you resolved or changed for it is lost."):format(step, steps),
+        text = ("The rebase goes on without commit %d of %d, which it has stopped at: its changes won't be in the "
+            .. "branch. What you resolved or changed for it is lost."):format(step, steps),
         answer = "Leave it out", job = goingOn(true, step),
     }
 end
@@ -165,8 +165,9 @@ function M.abort()
     if not what or repo.isTaken() then return end
     question.confirm {
         title = ("Abort the %s?"):format(what),
-        text = (what == "merge" and "Its files" or "The branch and the files") .. " go back to how they were before it. "
-            .. "What you changed, resolved or staged in them since then is lost. Your commits stay.",
+        text = (what == "merge" and "Its files" or "The branch and the files")
+            .. " go back to how they were before it. What you changed, resolved or staged in them since then is lost. "
+            .. "Your commits stay.",
         answer = "Abort the " .. what,
         job = {
             doing = "Aborting the " .. what, movesHead = true, ask = ask,
