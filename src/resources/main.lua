@@ -61,4 +61,5 @@ return ApplicationWindow {
     require "views.branch_box",
     require "views.question_box",
     require "views.problem_box",
+    require "views.help_box",
 }

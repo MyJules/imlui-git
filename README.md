@@ -31,6 +31,7 @@ imlui_git ~/code/app  # the one around this folder
 | P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where |
 | s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
+| ? or F1 | Help: all the keys |
 | F5 | Reload, keeping the place |
 | F6 | Light or dark |
 | Ctrl+Q | Quit |

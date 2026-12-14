@@ -1,9 +1,10 @@
--- Every key of the app: what it does, when, and what the line at the bottom says of it.
+-- Every key of the app: what it does, when, and what the help and the line at the bottom say of it.
 local actions = require "lib.actions"
 local app = require "lib.app"
 local changes = require "lib.changes"
 local commits = require "lib.commits"
 local branches = require "lib.branches"
+local help = require "lib.help"
 local long_text = require "views.long_text"
 local look = require "lib.look"
 local new_branch = require "lib.new_branch"
@@ -23,39 +24,45 @@ local function page(by) return function() actions.cursor().page(by) end end
 local function inChanges() return s.view == "changes" and notTyping() end
 local function inBranches() return s.view == "branches" end
 
--- chords for shortcut(); run; when: whether they work now (always without one).
+-- The help's parts, in its order.
+local ANYWHERE, MOVING, CHANGES, REMOTE, BRANCHES = "Anywhere", "Moving", "Changes", "Remote", "Branches"
+
+-- chords for shortcut(); run; when: whether they work now (always without one); help: the part of it, the keys as they
+-- are typed, what they do.
 local KEYS = {
-    { { "UpArrow", "K" }, move(-1), notTyping },
+    { { "UpArrow", "K" }, move(-1), notTyping, help = { MOVING, "\u{2191} \u{2193}, k j", "Up and down" } },
     { { "DownArrow", "J" }, move(1), notTyping },
-    { { "PageUp" }, page(-1) },
+    { { "PageUp" }, page(-1), help = { MOVING, "PgUp PgDn", "A screen up and down" } },
     { { "PageDown" }, page(1) },
-    { { "Space" }, staging.toggle, inChanges },
-    { { "A" }, staging.toggleAll, inChanges },
-    { { "C" }, writing.open, inChanges },
-    { { "X" }, remote.abortMerge, inChanges },
-    { { "S" }, branches.switch, inBranches },
-    { { "N" }, new_branch.open, notTyping },
-    { { "F" }, remote.fetch, notTyping },
-    { { "P" }, remote.pull, notTyping },
-    { { "Shift+P" }, remote.push, notTyping },
-    { { "Home" }, function() actions.cursor().first() end, notTyping },
+    { { "Space" }, staging.toggle, inChanges, help = { CHANGES, "Space", "Stage or unstage the file, or mark its conflict resolved" } },
+    { { "A" }, staging.toggleAll, inChanges, help = { CHANGES, "a", "Stage everything, or unstage it all" } },
+    { { "C" }, writing.open, inChanges, help = { CHANGES, "c", "Commit what is staged" } },
+    { { "X" }, remote.abortMerge, inChanges, help = { CHANGES, "x", "Abort a merge" } },
+    { { "S" }, branches.switch, inBranches, help = { BRANCHES, "s", "Switch to the branch" } },
+    { { "N" }, new_branch.open, notTyping, help = { BRANCHES, "n", "New branch, from the selected branch or commit" } },
+    { { "F" }, remote.fetch, notTyping, help = { REMOTE, "f", "Fetch" } },
+    { { "P" }, remote.pull, notTyping, help = { REMOTE, "p", "Pull" } },
+    { { "Shift+P" }, remote.push, notTyping, help = { REMOTE, "P", "Push, or publish a new branch" } },
+    { { "Home" }, function() actions.cursor().first() end, notTyping, help = { MOVING, "Home End", "First and last" } },
     { { "End" }, function() actions.cursor().last() end, notTyping },
-    { { "LeftArrow", "H" }, function() actions.sideways(-SIDEWAYS) end, inDiff },
+    { { "LeftArrow", "H" }, function() actions.sideways(-SIDEWAYS) end, inDiff, help = { MOVING, "\u{2190} \u{2192}, h l", "Sideways in a diff" } },
     { { "RightArrow", "L" }, function() actions.sideways(SIDEWAYS) end, inDiff },
-    { { "Enter", "KeypadEnter" }, actions.open },
-    { { "Escape" }, actions.back },
-    { { "Tab" }, function() actions.nextPart(1) end, notTyping },
+    { { "Enter", "KeypadEnter" }, actions.open, help = { MOVING, "Enter", "Deeper: commit, its files, a diff; a branch's commits" } },
+    { { "Escape" }, actions.back, help = { MOVING, "Esc", "One step back; stop a fetch or a push" } },
+    { { "Tab" }, function() actions.nextPart(1) end, notTyping, help = { MOVING, "Tab Shift+Tab", "Next and previous part" } },
     { { "Shift+Tab" }, function() actions.nextPart(-1) end, notTyping },
-    { { "Slash" }, actions.search, notTyping },
-    { { "F2" }, function() app.show("commits") end },
+    { { "Slash" }, actions.search, notTyping, help = { ANYWHERE, "/", "Search the commits" } },
+    { { "F2" }, function() app.show("commits") end, help = { ANYWHERE, "F2 F3 F4", "Commits, Changes, Branches" } },
     { { "F3" }, changes.show },
     { { "F4" }, function() app.show("branches") end },
-    { { "F5" }, actions.reload },
+    { { "F5" }, actions.reload, help = { ANYWHERE, "F5", "Reload" } },
+    { { "Shift+Slash" }, help.show, notTyping, help = { ANYWHERE, "? F1", "This help" } },
+    { { "F1" }, help.show },
 }
 -- These work in a box too.
 local ALWAYS = {
-    { { "F6" }, look.switchTheme },
-    { { "Ctrl+Q" }, quit },
+    { { "F6" }, look.switchTheme, help = { ANYWHERE, "F6", "Light or dark" } },
+    { { "Ctrl+Q" }, quit, help = { ANYWHERE, "Ctrl+Q", "Quit" } },
     { { "PageUp" }, function() long_text.page(-1) end },
     { { "PageDown" }, function() long_text.page(1) end },
 }
@@ -82,8 +89,19 @@ function M.bind()
     -- A box has the keys for itself: what is typed in it is no command, and Tab moves in it.
     watch(s, "box", function(box)
         unbind()
-        unbind = box == "" and bindAll(KEYS) or function() end
+        unbind = bindAll(box == "" and KEYS or box == "help" and help.KEYS or {})
     end)
+end
+
+-- What the help shows: the parts in their order, each with its keys.
+for _, title in ipairs { ANYWHERE, MOVING, CHANGES, REMOTE, BRANCHES } do
+    local part = { title = title }
+    for _, keys in ipairs { KEYS, ALWAYS } do
+        for _, key in ipairs(keys) do
+            if key.help and key.help[1] == title then part[#part + 1] = { key = key.help[2], what = key.help[3] } end
+        end
+    end
+    help.parts[#help.parts + 1] = part
 end
 
 --- The keys worth saying now, the most useful ones first: { key, what, run }s. Letters as they are typed: in a terminal
@@ -93,7 +111,8 @@ function M.hints()
     local function add(key, what, run) if what then out[#out + 1] = { key = key, what = what, run = run } end end
     if s.box ~= "" then
         add("Enter", ({ commit = "commit (Summary)", branch = "create" })[s.box])
-        add("Tab", s.box ~= "problem" and "next" or nil)
+        if s.box == "help" then add("\u{2191}\u{2193}", help.scrolls() and "scroll" or nil) end
+        add("Tab", s.box ~= "problem" and s.box ~= "help" and "next" or nil)
         add("Esc", "close")
         add("Ctrl+Q", "quit", quit)
         return out
@@ -119,11 +138,12 @@ function M.hints()
     add("Enter", actions.enterHint(), actions.open)
     if free then add("Esc", actions.backTo(), actions.back) end
     if not ownFirst then add("Ctrl+Q", "quit", quit) end
+    add("?", "help", help.show)
     add("a", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
     add("\u{2190}\u{2192}", inDiff() and "sideways" or nil)
     if free then
         add("p", remote.canPull() and "pull" or nil, remote.pull)
-        add("Shift+P", remote.canPush() and "push" or nil, remote.push)
+        add("P", remote.canPush() and "push" or nil, remote.push)
         add("f", remote.canFetch() and "fetch" or nil, remote.fetch)
     end
     add("/", s.view == "commits" and "search" or nil, actions.search)
