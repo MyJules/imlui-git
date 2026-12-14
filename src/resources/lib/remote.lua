@@ -32,8 +32,8 @@ local function noRemote()
 end
 
 function M.fetch()
-    if work.isTaken() or noRemote() then return end
-    work.run {
+    if noRemote() then return end
+    work.start {
         doing = "Fetching", talks = true, ask = function() return git:fetch(true) end,
         done = function() snackbar "Fetched" end, failed = tell.failure "Git couldn't fetch",
     }
@@ -71,8 +71,7 @@ local function integrated(result)
 end
 
 function integrate(way)
-    if work.isTaken() then return end
-    work.run {
+    work.start {
         doing = way == "rebase" and "Rebasing" or "Merging", movesHead = true,
         ask = function() return git:integrate(way) end,
         done = integrated, failed = tell.failure(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
@@ -98,10 +97,10 @@ function M.pull()
     }
 end
 
-local function push(plan)
-    if work.isTaken() then return end
+-- What pushes as `plan` says, for lib/work.lua.
+local function pushing(plan)
     local target = plan.remote .. "/" .. plan.target
-    work.run {
+    return {
         doing = "Pushing", talks = true, ask = function() return git:push(plan) end,
         done = function() snackbar("Pushed to " .. target) end, failed = tell.failure "Git couldn't push",
     }
@@ -140,15 +139,15 @@ function M.push()
                     format.count(plan.replaced, "commit")))
             end
             if plan.replaced > 0 then
-                return question.ask { -- Enter alone is Cancel
+                return question.confirm {
                     title = ("Replace %s?"):format(target), text = replacing(plan, target),
-                    answers = { { text = "Force push", run = function() push(plan) end } },
+                    answer = "Force push", job = pushing(plan),
                 }
             end
             if plan.commits == 0 then return tell.why(target .. " has everything already") end
-            return question.ask {
+            return question.confirm {
                 title = "Push", text = ("%s to %s"):format(count, target),
-                answers = { { text = "Push", run = function() push(plan) end } }, first = 1,
+                answer = "Push", byEnter = true, job = pushing(plan),
             }
         end
         local several, chosen = #plan.remotes > 1, 1
@@ -161,7 +160,7 @@ function M.push()
             choices = several and plan.remotes or nil, chosen = chosen,
             answers = { { text = "Publish", run = function(remote)
                 plan.remote = remote or plan.remote
-                push(plan)
+                work.start(pushing(plan))
             end } },
             first = 1,
         }

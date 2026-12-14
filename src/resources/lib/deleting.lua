@@ -27,11 +27,11 @@ function M.canStart()
     return ref ~= nil and ref.kind ~= "tag" and not ref.current
 end
 
-local function delete(ref, name)
-    if work.isTaken() then return end
-    local remote = ref.kind == "remote"
-    work.run {
-        doing = "Deleting " .. name, talks = remote, ask = function() return git:deleteBranch(ref.kind, ref.name, ref.id) end,
+-- What deletes the branch, for lib/work.lua.
+local function deletion(ref, name)
+    return {
+        doing = "Deleting " .. name, talks = ref.kind == "remote",
+        ask = function() return git:deleteBranch(ref.kind, ref.name, ref.id) end,
         done = function()
             if app.state.ref == ref.name then app.state.ref = "" end -- what Commits would show
             -- With the commit a deleted branch can be made again.
@@ -54,10 +54,10 @@ function M.start()
         local commits = lost == 0 and "Its commits stay: another branch or a tag has them all."
             or ("%s of it %s in no other branch or tag, and %s lost with it."):format(format.count(lost, "commit"),
                 lost == 1 and "is" or "are", lost == 1 and "is" or "are")
-        question.ask {
+        question.confirm {
             title = ("Delete %s%s?"):format(name, remote and " on the remote" or ""), text = where .. "\n\n" .. commits,
-            answers = { { text = remote and "Delete on the remote" or "Delete", run = function() delete(ref, name) end } },
-            first = not remote and lost == 0 and 1 or nil,
+            answer = remote and "Delete on the remote" or "Delete", byEnter = not remote and lost == 0,
+            job = deletion(ref, name),
         }
     end)
 end

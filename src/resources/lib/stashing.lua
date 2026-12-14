@@ -141,8 +141,8 @@ function M.current() return M.isListed() and commits.current() or nil end
 
 local function bring(keep)
     local stash = M.current()
-    if not stash or work.isTaken() then return end
-    work.run {
+    if not stash then return end
+    work.start {
         doing = "Bringing back the stash", once = "stash " .. stash.id,
         ask = function() return git:unstash(stash.id, keep) end,
         done = function(result)
@@ -172,17 +172,15 @@ function M.apply() bring(true) end
 function M.drop()
     local stash = M.current()
     if not stash or work.isTaken() then return end
-    question.ask {
+    question.confirm {
         title = "Delete the stash?",
         text = cells.clean(stash.subject) .. "\n\nWhat is in it isn't in the files or in a commit. This can't be undone.",
-        answers = { { text = "Delete", run = function()
-            if work.isTaken() then return end
-            work.run {
-                doing = "Deleting the stash", ask = function() return git:dropStash(stash.id) end,
-                done = function() snackbar("Deleted: " .. cells.clean(stash.subject)) end,
-                failed = tell.failure("Git couldn't delete the stash"),
-            }
-        end } },
+        answer = "Delete",
+        job = {
+            doing = "Deleting the stash", ask = function() return git:dropStash(stash.id) end,
+            done = function() snackbar("Deleted: " .. cells.clean(stash.subject)) end,
+            failed = tell.failure "Git couldn't delete the stash",
+        },
     }
 end
 

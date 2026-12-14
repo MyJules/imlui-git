@@ -124,4 +124,9 @@ function M.run(job)
     if #queue == 1 then step() end
 end
 
+--- The same, unless nothing new may start now.
+function M.start(job)
+    if not M.isTaken() then M.run(job) end
+end
+
 return M

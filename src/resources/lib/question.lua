@@ -2,6 +2,7 @@
 local app = require "lib.app"
 local box = require "lib.box"
 local tell = require "lib.tell"
+local work = require "lib.work"
 
 local M = state { title = "", text = "", choices = {}, chosen = 1, answers = {} }
 
@@ -13,6 +14,15 @@ function M.ask(q)
     box.open "question"
     local first = { questionAnswer1, questionAnswer2 }
     (first[q.first] or questionCancel):focus()
+end
+
+--- Asks whether to do something. q.title, q.text; q.answer: what the button says that does it; q.job: for lib/work.lua;
+--- q.byEnter: whether Enter alone does it too, for what loses nothing.
+function M.confirm(q)
+    M.ask {
+        title = q.title, text = q.text, first = q.byEnter and 1 or nil,
+        answers = { { text = q.answer, run = function() work.start(q.job) end } },
+    }
 end
 
 -- Where the user is. `about()`: a text for what the question is about, as the name of the selected branch.
