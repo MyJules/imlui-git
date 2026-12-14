@@ -70,7 +70,8 @@ end
 function M.merge()
     start(function(ref, name, mine, distance, checkout)
         local theirs = format.count(distance.theirs, "commit")
-        local form = distance.ours == 0 and "%s of %s. %s has none of its own, so it just moves forward to them."
+        local form = distance.ours == 0 and "%s of %s. %s has none of its own, so it just moves forward."
+            or distance.theirs == 1 and "%s of %s. It comes into %s with a merge commit."
             or "%s of %s. They come into %s with a merge commit."
         question.confirm {
             title = ("Merge into %s?"):format(mine), text = form:format(theirs, name, mine),
