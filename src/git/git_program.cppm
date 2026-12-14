@@ -5,6 +5,7 @@ export module git.git_program;
 
 import std;
 
+import git.branching;
 import git.change_lock;
 import git.disk;
 import git.file_diffs;
@@ -15,6 +16,7 @@ import git.parse;
 import git.path_text;
 import git.pick_lines;
 import git.revert;
+import git.pushing;
 import git.queries;
 import git.runner;
 import git.source;
@@ -128,12 +130,6 @@ private:
     /// Throws when git would overwrite a file it doesn't know, with what is brought in.
     void keepOthersFiles(Arrivals arrivals);
 
-    /// How many commits of `there` aren't in `branch`, which is at the commit `id`, and never were by its reflog.
-    /// Nothing when git can't tell.
-    std::optional<int> neverIn(const std::string& branch, const std::string& id, const std::string& there,
-                               const std::stop_token& stop);
-    /// What for-each-ref prints of a branch; "" for one without commits.
-    std::string fieldsOf(const std::string& branch, std::string_view format, const std::stop_token& stop = {});
     /// Throws when another commit can't be brought into the checked out branch now. Returns that one's name.
     std::string branchToChange();
     /// The same when it isn't the branch the user was asked about, at the same commit.
@@ -226,6 +222,34 @@ Diff GitProgram::workDiff(const std::string& path, bool staged, std::stop_token 
 std::vector<Ref> GitProgram::refs(std::stop_token stop) { return listRefs(m_git, stop); }
 LastCommit GitProgram::lastCommit(std::stop_token stop) { return git::lastCommit(m_git, stop); }
 Signs GitProgram::signs(std::stop_token stop) { return signsOf(m_git, stop); }
+
+void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop) {
+    m_changes.runStoppable(
+        stop, [&] { git::fetch(m_git, all ? FetchFrom::EveryRemote : FetchFrom::Upstream, progress, stop); });
+}
+PushPlan GitProgram::pushPlan(std::stop_token stop) { return git::pushPlan(m_git, stop); }
+void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_token stop) {
+    m_changes.runStoppable(stop, [&] { git::push(m_git, plan, progress, stop); });
+}
+
+std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::stop_token stop) {
+    return m_changes.run(stop, "switching the branch", [&] { return git::switchTo(m_git, kind, name); });
+}
+void GitProgram::createBranch(const std::string& name, const std::string& from, std::stop_token stop) {
+    m_changes.run(stop, "making a branch", [&] { git::createBranch(m_git, name, from); });
+}
+int GitProgram::onlyIn(RefKind kind, const std::string& name, std::stop_token stop) {
+    return git::onlyIn(m_git, kind, name, stop);
+}
+void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
+                              std::stop_token stop) {
+    if (kind == RefKind::Remote)
+        m_changes.runStoppable(stop, [&] { deleteRemoteBranch(m_git, name, id, progress, stop); });
+    else if (kind == RefKind::Branch)
+        m_changes.run(stop, "deleting a branch", [&] { git::deleteBranch(m_git, name, id); });
+    else
+        throw std::runtime_error{"A tag is no branch"};
+}
 
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "staging", [&] {
@@ -855,51 +879,6 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
     });
 }
 
-// Remotes
-
-std::optional<int> GitProgram::neverIn(const std::string& branch, const std::string& id, const std::string& there,
-                                       const std::stop_token& stop) {
-    // All the commits the branch was at: one that can be reached from any of them was in it. Git prints none without a
-    // reflog. Of a very long one the newest entries do: what is older counts as never here, which only warns more.
-    const wrap::Output past = m_git.read(
-        {"log", "--walk-reflogs", "--max-count=10000", "--format=%H", std::format("{}{}", branchRefs, branch), "--"},
-        stop);
-    std::string revisions = std::format("{}\n^{}\n", there, id);
-    for (const auto line : past.out | std::views::split('\n'))
-        if (!line.empty()) revisions += std::format("^{}\n", std::string_view{line});
-    // In one walk, and not as arguments: they may be too many for a command line. Nothing is to be fetched for it.
-    const wrap::Output output = m_git.change({"rev-list", "--count", "--ignore-missing", "--stdin"}, revisions,
-                                             wrap::Errors::Apart, {{"GIT_NO_LAZY_FETCH", "1"}});
-    int number = 0;
-    const auto read = std::from_chars(output.out.data(), output.out.data() + output.out.size(), number);
-    if (output.exitCode != 0 || read.ec != std::errc{}) return {};
-    return number;
-}
-
-std::string GitProgram::fieldsOf(const std::string& branch, std::string_view format, const std::stop_token& stop) {
-    return m_git.readText({"for-each-ref", std::format("--format={}", format), std::format("{}{}", branchRefs, branch)},
-                          stop);
-}
-
-void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop) {
-    m_changes.runStoppable(stop, [&] {
-        Arguments arguments{"fetch", "--progress"};
-        if (all) {
-            arguments.emplace_back("--all");
-        } else {
-            const std::string name = currentBranch(m_git, stop);
-            std::string remote = firstLine(fieldsOf(name, "%(upstream:remotename)", stop));
-            // A branch without commits has no fields.
-            if (remote.empty() && !exists(m_git, "HEAD", stop))
-                remote = firstLine(m_git.read({"config", "--get", "branch." + name + ".remote"}, stop).out);
-            if (remote.empty()) throw std::runtime_error{name + " has no upstream to pull from"};
-            append(arguments, Arguments{"--end-of-options", remote});
-        }
-        const wrap::Output output = m_git.talk(std::move(arguments), progress, stop);
-        if (output.exitCode != 0) throw std::runtime_error{failureText(output.err, "git fetch")};
-    });
-}
-
 Pulled GitProgram::integrate(PullWay way, std::stop_token stop) {
     return m_changes.run(stop, "the pull", [&] {
         const std::string name = branchToChange();
@@ -1146,157 +1125,6 @@ void GitProgram::abortMerge(std::stop_token stop) {
         if (!merging(m_git)) throw std::runtime_error{"There is no merge to abort"};
         keepOthersFiles({.paths = takenOut(), .renames = {}});
         m_git.changeOrThrow({"merge", "--abort"});
-    });
-}
-
-PushPlan GitProgram::pushPlan(std::stop_token stop) {
-    PushPlan plan;
-    plan.branch = currentBranch(m_git, stop);
-    plan.remotes = remotes(m_git, stop);
-    if (plan.remotes.empty()) throw std::runtime_error{"There is no remote to push to: `git remote add` names one"};
-    const auto fields = parseNames(fieldsOf(
-        plan.branch, "%(push:remotename)%00%(push)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)%00",
-        stop));
-    if (fields.size() < 5) throw std::runtime_error{"There is no commit to push yet"};
-    plan.id = fields[4];
-    const std::string &pushRemote = fields[0], &push = fields[1], &remote = fields[2], &ref = fields[3];
-
-    const std::string tracked = std::format("refs/remotes/{}/", pushRemote);
-    // push.default and the like may name another branch than the upstream.
-    const bool other = !pushRemote.empty() && push.starts_with(tracked);
-    const bool follows = !remote.empty() && remote != "." && ref.starts_with(branchRefs);
-    // As git, not to an upstream of another name by itself: a branch made from origin/main has that one.
-    const std::string usually = setting(m_git, "push.default", stop);
-    const bool sameName = follows && ref.substr(branchRefs.size()) == plan.branch;
-    if (follows && (other || sameName || usually == "upstream" || usually == "tracking")) {
-        plan.remote = other ? pushRemote : remote;
-        plan.target = other ? push.substr(tracked.size()) : ref.substr(branchRefs.size());
-    } else {
-        plan.publish = true;
-        plan.target = plan.branch;
-        std::string usual = firstLine(m_git.read({"config", "--get", "remote.pushDefault"}, stop).out);
-        if (!std::ranges::contains(plan.remotes, usual)) usual = follows ? remote : "origin";
-        plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
-    }
-    const std::string there = commitAt(m_git, std::format("refs/remotes/{}/{}", plan.remote, plan.target), stop);
-    plan.commits = !there.empty() ? countCommits(m_git, {plan.id, "^" + there}, stop)
-                                  : countCommits(m_git, {plan.id, "--not", "--remotes=" + plan.remote}, stop);
-    if (plan.publish || there.empty()) return plan;
-    plan.replaced = countCommits(m_git, {there, "^" + plan.id}, stop);
-    if (plan.replaced == 0) return plan;
-    plan.there = there;
-    plan.foreign = neverIn(plan.branch, plan.id, there, stop).value_or(plan.replaced);
-    return plan;
-}
-
-void GitProgram::push(const PushPlan& plan, const Progress& progress, std::stop_token stop) {
-    m_changes.runStoppable(stop, [&] {
-        const std::string local = std::format("{}{}", branchRefs, plan.branch);
-        if (commitAt(m_git, local, stop) != plan.id)
-            throw std::runtime_error{plan.branch +
-                                     " has other commits by now, so nothing was pushed. Look at it again."};
-        const std::string target = std::format("{}{}", branchRefs, plan.target);
-        const bool forced = plan.replaced > 0 && !plan.publish && !plan.there.empty();
-        // A submodule's commits aren't pushed along; the user who wants that is told when they are missing there.
-        std::string submodules = setting(m_git, "push.recurseSubmodules", stop);
-        if (submodules.empty() && setting(m_git, "submodule.recurse", stop) != "true") submodules = "no";
-        Arguments arguments{"push", "--progress", "--no-follow-tags",
-                            std::format("--recurse-submodules={}", isOff(submodules) ? "no" : "check")};
-        if (plan.publish) arguments.emplace_back("--set-upstream");
-        // The remote replaces only the commits the user was asked about, and only by the ones asked about: of a name
-        // git would take the commit it is at once the remote has answered.
-        if (forced) arguments.push_back(std::format("--force-with-lease={}:{}", target, plan.there));
-        append(arguments,
-               Arguments{"--end-of-options", plan.remote, std::format("{}:{}", forced ? plan.id : local, target)});
-        const wrap::Output output = m_git.talk(std::move(arguments), progress, stop);
-        if (output.exitCode == 0) return;
-        if (output.err.contains("(stale info)"))
-            throw std::runtime_error{std::format("{0}/{1} has changed on the remote since it was last fetched, so "
-                                                 "nothing was pushed. Fetch, and look at it again. If it is gone "
-                                                 "there, `git remote prune {0}` takes it from the list.",
-                                                 plan.remote, plan.target)};
-        if (output.err.contains("! [rejected]"))
-            throw std::runtime_error{
-                std::format("{}/{} has commits that aren't here. Pull first.", plan.remote, plan.target)};
-        throw std::runtime_error{failureText(output.err, "git push")};
-    });
-}
-
-// Branches
-
-std::string GitProgram::switchTo(RefKind kind, const std::string& name, std::stop_token stop) {
-    return m_changes.run(stop, "switching the branch", [&] {
-        const std::string full = fullName(m_git, kind, name);
-        std::string local = full.substr(prefixOf(kind).size());
-        Arguments arguments{"switch", "--no-guess", "--no-overwrite-ignore"};
-        if (kind == RefKind::Remote) {
-            local = splitRemote(m_git, local).second;
-            if (!exists(m_git, std::format("{}{}", branchRefs, local)))
-                append(arguments, Arguments{"--track", "--create", local, "--end-of-options", full});
-        }
-        if (arguments.size() == 3) append(arguments, Arguments{"--end-of-options", local});
-        m_git.changeOrThrow(std::move(arguments));
-        return cleanText(local);
-    });
-}
-
-void GitProgram::createBranch(const std::string& name, const std::string& from, std::stop_token stop) {
-    m_changes.run(stop, "making a branch", [&] {
-        // It takes `@{-1}` and the like too, and answers with another name.
-        const wrap::Output checked = m_git.read({"check-ref-format", "--branch", name});
-        if (checked.exitCode != 0 || firstLine(checked.out) != name)
-            throw std::runtime_error{std::format("\"{}\" can't be a branch's name", cleanText(name))};
-        if (exists(m_git, std::format("{}{}", branchRefs, name)))
-            throw std::runtime_error{"There is a branch " + name + " already"};
-        m_git.changeOrThrow(
-            {"switch", "--no-track", "--no-overwrite-ignore", "--create", name, "--end-of-options", from});
-    });
-}
-
-int GitProgram::onlyIn(RefKind kind, const std::string& name, std::stop_token stop) {
-    const std::string full = fullName(m_git, kind, name);
-    const std::string called = full.substr(prefixOf(kind).size());
-    Arguments arguments{full, "--not"};
-    if (exists(m_git, "HEAD", stop) && m_git.read({"symbolic-ref", "--quiet", "HEAD"}, stop).exitCode != 0)
-        arguments.emplace_back("HEAD"); // on no branch: it has commits of its own
-    // Each --exclude is for the next one of the three.
-    if (kind == RefKind::Remote) {
-        append(arguments, Arguments{"--branches", "--exclude=" + called,
-                                    "--exclude=" + splitRemote(m_git, called).first + "/HEAD", "--remotes", "--tags"});
-    } else {
-        append(arguments, Arguments{"--exclude=" + called, "--branches", "--remotes", "--tags"});
-    }
-    return countCommits(m_git, std::move(arguments), stop);
-}
-
-void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::string& id, const Progress& progress,
-                              std::stop_token stop) {
-    if (kind == RefKind::Tag) throw std::runtime_error{"A tag is no branch"};
-    /// Its name without "refs/heads/" or the like.
-    const auto checked = [&] {
-        const std::string full = fullName(m_git, kind, name);
-        if (firstLine(m_git.readText({"rev-parse", "--verify", full})) != id)
-            throw std::runtime_error{name + " has other commits by now. Look at it again."};
-        return full.substr(prefixOf(kind).size());
-    };
-    if (kind == RefKind::Branch)
-        return m_changes.run(stop, "deleting a branch",
-                             [&] { m_git.changeOrThrow({"branch", "-D", "--end-of-options", checked()}); });
-    m_changes.runStoppable(stop, [&] {
-        const auto [remote, there] = splitRemote(m_git, checked());
-        const std::string target = std::format("{}{}", branchRefs, there);
-        // The remote deletes it only if nobody has pushed to it since it was fetched.
-        const wrap::Output output =
-            m_git.talk({"push", "--progress", "--no-follow-tags", "--recurse-submodules=no",
-                        std::format("--force-with-lease={}:{}", target, id), "--end-of-options", remote, ":" + target},
-                       progress, stop);
-        if (output.exitCode == 0) return;
-        if (output.err.contains("(stale info)"))
-            throw std::runtime_error{std::format("{} isn't on the remote as it was last fetched: fetch, and look at it "
-                                                 "again. If it is gone there, `git remote prune {}` takes it from the "
-                                                 "list.",
-                                                 name, remote)};
-        throw std::runtime_error{failureText(output.err, "git push --delete")};
     });
 }
 
