@@ -94,7 +94,8 @@ since the question, nothing is pushed. Publishing a branch never replaces anythi
 ## Clone, build and run
 
 The app needs `git` 2.31 or newer in `PATH`, and says so when it finds an older one. Building it takes clang, CMake 4.5
-or newer and Ninja, and on Windows the Windows SDK and MSVC's standard library too.
+or newer and Ninja, and on Windows the Windows SDK and MSVC's standard library too, on
+Linux libc++ with its module source, as the LLVM release archives have it.
 
 ```sh
 # after a plain clone: git submodule update --init
