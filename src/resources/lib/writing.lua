@@ -90,7 +90,7 @@ local function say(text) snackbar(text, { duration = 6000 }) end
 
 -- Whether something is at work that has to end first, which is said then. For a commit of the same kind its box shows.
 local function isTaken(amending)
-    if not M.committing then return work.isTaken() end
+    if not M.committing then return repo.isTaken() end
     if M.amending == amending then app.state.box = "commit" else say(work.doing() .. ": wait for it") end
     return true
 end
@@ -168,7 +168,7 @@ function M.commit()
         commitButton:focus() -- Enter tries again
     end
     work.run {
-        doing = M.amending and "Amending" or "Committing",
+        doing = M.amending and "Amending" or "Committing", movesHead = true,
         ask = function() return M.amending and git:amend(last.id, message) or git:makeCommit(message) end,
         done = function(id)
             M.committing = false

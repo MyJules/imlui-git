@@ -24,10 +24,9 @@ end
 test("a job that another one asks for at its end is done once, after it", function(t)
     steps.start(t)
     local log = {}
-    work.run(job("one", log, function() work.run(job("three", log)) end))
-    work.run(job("two", log))
+    work.run(job("one", log, function() work.run(job("two", log)) end))
     steps.settle(t)
-    expect(log):eq { "ask one", "done one", "ask two", "done two", "ask three", "done three" }
+    expect(log):eq { "ask one", "done one", "ask two", "done two" }
 end)
 
 test("a mistake in what a job does at its end holds nothing up", function(t)

@@ -42,7 +42,7 @@ function M.make()
         branchName:focus()
     end
     work.run {
-        doing = "Making the branch", ask = function() return git:createBranch(name, start) end,
+        doing = "Making the branch", movesHead = true, ask = function() return git:createBranch(name, start) end,
         done = function()
             M.making = false
             if app.state.box == "branch" then app.state.box = "" end

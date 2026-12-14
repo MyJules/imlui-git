@@ -4,6 +4,7 @@ local loader = require "lib.loader"
 local s = state { doing = "", talking = false } -- what is being done, "" for nothing; whether a remote is awaited
 local queue = {} -- the jobs; the first one is at work
 local current -- its future
+local moved -- what moved HEAD, "Switching", until HEAD is read again; nil for nothing
 local M = { state = s }
 
 local step
@@ -11,7 +12,8 @@ local step
 -- Ends the job at work: `tell(...)` says what came of it, then the next one begins.
 local function finish(tell, ...)
     local told, mistake = xpcall(tell, debug.traceback, ...)
-    table.remove(queue, 1) -- only now: a job that `tell` asks for waits its turn
+    local job = table.remove(queue, 1) -- only now: a job that `tell` asks for waits its turn
+    if job.movesHead then moved = job.doing end
     step()
     if not told then error(mistake, 0) end -- it is reported, and the other jobs go on
 end
@@ -72,15 +74,33 @@ end
 
 --- Whether nothing new may start now, which is said then: what a remote brings may still have to be asked about.
 function M.isTaken()
-    if not queue[1] or not queue[1].talks then return false end
-    snackbar(("%s: wait for it%s"):format(s.doing, s.talking and ", or stop it with Esc" or ""))
-    return true
+    for _, job in ipairs(queue) do
+        if job.talks then
+            snackbar(("%s: wait for it%s"):format(job.doing, s.talking and ", or stop it with Esc" or ""))
+            return true
+        end
+    end
+    return false
 end
 
+--- What moves HEAD or has just moved it, "Switching"; nil for nothing.
+function M.headMover()
+    for _, job in ipairs(queue) do
+        if job.movesHead then return job.doing end
+    end
+    return moved
+end
+--- HEAD was read again.
+function M.headIsRead() moved = nil end
+
 --- job.doing: what it is, "Staging"; job.ask(): its future; job.done(value); job.failed(message); job.talks: whether it
---- begins with a remote; job.dropped(message): it isn't done, as one before it failed. Without that function the
---- message about the one that failed names it.
+--- begins with a remote; job.movesHead: whether HEAD may be another commit or branch after it; job.dropped(message): it
+--- isn't done, as one before it failed. Without that function the message about the one that failed names it.
+--- job.once: a name for what can't be done twice: a second job of that name is left out while the first one waits.
 function M.run(job)
+    for _, other in ipairs(queue) do
+        if job.once and other.once == job.once then return end
+    end
     queue[#queue + 1] = job
     if #queue == 1 then step() end
 end

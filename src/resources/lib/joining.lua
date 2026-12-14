@@ -43,11 +43,11 @@ function M.canStart()
     return selected() ~= nil and info ~= nil and info.branch ~= "" and info.head ~= "" and not repo.unfinished()
 end
 
--- Asks git how far apart the two are, then calls ask(ref, its name, the branch's name, distance) when there is something
--- to do.
+-- Asks git how far apart the two are, then calls ask(ref, its name, the branch's name, distance, info) when there is
+-- something to do. `info`: the repository's as it was then, for what is asked is about that HEAD.
 local function start(ask)
     local ref, info = selected(), repo.info.value
-    if not ref or not info or work.isTaken() then return end
+    if not ref or not info or repo.isTaken() then return end
     local unfinished = repo.unfinished()
     if unfinished then return say(unfinished) end
     if info.branch == "" then return say "HEAD is on no branch: switch to one first" end
@@ -56,7 +56,7 @@ local function start(ask)
         local now = selected() -- a refresh brings new tables
         if app.state.box ~= "" or not now or now.name ~= ref.name or now.kind ~= ref.kind then return end
         if distance.theirs == 0 then return say(("%s has all of %s already"):format(mine, name)) end
-        ask(ref, name, mine, distance)
+        ask(ref, name, mine, distance, info)
     end, function(text) say(tostring(text)) end)
 end
 
@@ -69,7 +69,7 @@ end
 
 --- Merges the selected branch into the checked out one, after a question.
 function M.merge()
-    start(function(ref, name, mine, distance)
+    start(function(ref, name, mine, distance, info)
         local theirs = format.count(distance.theirs, "commit")
         local form = distance.ours == 0 and "%s of %s. %s has none of its own, so it just moves forward to them."
             or "%s of %s. They come into %s with a merge commit."
@@ -78,7 +78,8 @@ function M.merge()
             answers = { { text = "Merge", run = function()
                 if work.isTaken() then return end
                 work.run {
-                    doing = "Merging", ask = function() return git:mergeIn(ref.kind, ref.name) end,
+                    doing = "Merging", movesHead = true,
+                    ask = function() return git:mergeIn(ref.kind, ref.name) end,
                     done = done(("Merged %s into %s"):format(name, mine)), failed = failed("Git couldn't merge " .. name),
                 }
             end } },
@@ -95,7 +96,7 @@ end
 
 --- Makes the checked out branch's commits again on top of the selected one, after a question.
 function M.rebase()
-    start(function(ref, name, mine, distance)
+    start(function(ref, name, mine, distance, info)
         local text
         if distance.ours == 0 then
             text = ("%s has no commits of its own, so it just moves forward by %s of %s."):format(mine,
@@ -113,7 +114,8 @@ function M.rebase()
             answers = { { text = "Rebase", run = function()
                 if work.isTaken() then return end
                 work.run {
-                    doing = "Rebasing", ask = function() return git:rebaseOnto(ref.kind, ref.name) end,
+                    doing = "Rebasing", movesHead = true,
+                    ask = function() return git:rebaseOnto(ref.kind, ref.name) end,
                     done = done(("Rebased %s onto %s"):format(mine, name)), failed = failed("Git couldn't rebase " .. mine),
                 }
             end } },
@@ -122,31 +124,34 @@ function M.rebase()
     end)
 end
 
-local function goOn(skip)
+-- `step`: the one the rebase has stopped at, as it was shown.
+local function goOn(skip, step)
     work.run {
-        doing = "Rebasing", ask = function() return git:continueRebase(skip) end,
+        doing = "Rebasing", movesHead = true,
+        ask = function() return git:continueRebase(skip) end,
         done = done "The rebase is done", failed = failed "The rebase couldn't go on",
     }
 end
 
 --- Goes on with the rebase that waits.
 function M.continue()
-    if work.isTaken() or not repo.isRebasing() then return end
+    if not repo.isRebasing() or repo.isTaken() then return end
     if changes.count("Conflicts") > 0 then
         return say "A conflict is left: resolve it in an editor, then mark it with Space. X leaves this commit out."
     end
-    goOn(false)
+    goOn(false, repo.info.value.step)
 end
 
 --- Goes on without the commit the rebase is at, if that is meant.
 function M.skip()
-    if work.isTaken() or not repo.isRebasing() then return end
+    if not repo.isRebasing() or repo.isTaken() then return end
+    local step, steps = repo.info.value.step, repo.info.value.steps
     question.ask {
         title = "Leave this commit out?",
-        text = "The rebase goes on without the commit it has stopped at: its changes won't be in the branch. What you "
-            .. "resolved or changed for it is lost.",
+        text = ("The rebase goes on without commit %d of %d, which it has stopped at: its changes won't be in the branch. "
+            .. "What you resolved or changed for it is lost."):format(step, steps),
         answers = { { text = "Leave it out", run = function()
-            if not work.isTaken() then goOn(true) end
+            if not work.isTaken() then goOn(true, step) end
         end } },
     }
 end
@@ -166,7 +171,7 @@ end
 --- Undoes a merge that isn't committed or a rebase that isn't done, if that is meant.
 function M.abort()
     local what, ask = unfinished()
-    if not what or work.isTaken() then return end
+    if not what or repo.isTaken() then return end
     question.ask {
         title = ("Abort the %s?"):format(what),
         text = (what == "merge" and "Its files" or "The branch and the files") .. " go back to how they were before it. "
@@ -174,7 +179,7 @@ function M.abort()
         answers = { { text = "Abort the " .. what, run = function()
             if work.isTaken() then return end
             work.run {
-                doing = "Aborting the " .. what, ask = ask,
+                doing = "Aborting the " .. what, movesHead = true, ask = ask,
                 done = function() snackbar(("The %s was aborted"):format(what)) end,
                 failed = failed("Git couldn't abort the " .. what),
             }

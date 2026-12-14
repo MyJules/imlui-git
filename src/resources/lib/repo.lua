@@ -1,9 +1,25 @@
 -- The repository itself: its name and where its HEAD is.
 local loader = require "lib.loader"
+local work = require "lib.work"
 
 local M = {}
 
-M.info = loader.new { key = function() return "info" end, ask = function() return git:info() end }
+M.info = loader.new {
+    key = function() return "info" end,
+    ask = function() return git:info() end,
+    done = function()
+        if work.doing() == "" and not M.info.stale then work.headIsRead() end -- else it was asked before HEAD moved
+    end,
+}
+
+--- Whether nothing that is about HEAD may start now, which is said then. While it moves, a question would name the branch
+--- one was on, and the answer would be done to the next one.
+function M.isTaken()
+    if work.isTaken() then return true end
+    local mover = work.headMover()
+    if mover then snackbar(mover .. ": wait for it") end
+    return mover ~= nil
+end
 
 --- HEAD's branch, the one that is being rebased, or HEAD's commit while there is none; "" before it is known.
 function M.head()

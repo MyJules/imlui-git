@@ -143,7 +143,8 @@ local function bring(keep)
     local stash = M.current()
     if not stash or work.isTaken() then return end
     work.run {
-        doing = "Bringing back the stash", ask = function() return git:unstash(stash.id, keep) end,
+        doing = "Bringing back the stash", once = "stash " .. stash.id,
+        ask = function() return git:unstash(stash.id, keep) end,
         done = function(result)
             if M.isListed() then
                 commits.showRef("")

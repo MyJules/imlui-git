@@ -75,13 +75,14 @@ end
 function integrate(way)
     if work.isTaken() then return end
     work.run {
-        doing = way == "rebase" and "Rebasing" or "Merging", ask = function() return git:integrate(way) end,
+        doing = way == "rebase" and "Rebasing" or "Merging", movesHead = true,
+        ask = function() return git:integrate(way) end,
         done = integrated, failed = failed(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
     }
 end
 
 function M.pull()
-    if work.isTaken() or noRemote() then return end
+    if repo.isTaken() or noRemote() then return end
     local info = repo.info.value
     if not info then return end
     local unfinished = repo.unfinished()
@@ -89,7 +90,7 @@ function M.pull()
     if info.branch == "" then return say "HEAD is on no branch, so there is nothing to pull into" end
     if info.upstream == "" then return say(info.branch .. " has no upstream to pull from: Shift+P publishes it") end
     work.run {
-        doing = "Pulling", talks = true,
+        doing = "Pulling", talks = true, movesHead = true,
         ask = async(function()
             await(git:fetch(false))
             work.endTalk()
@@ -132,7 +133,7 @@ end
 
 --- Says what would go where, and pushes it once that is confirmed.
 function M.push()
-    if work.isTaken() or noRemote() then return end
+    if repo.isTaken() or noRemote() then return end
     git:pushPlan():next(function(plan)
         if app.state.box ~= "" then return end
         local count, target = format.count(plan.commits, "commit"), plan.remote .. "/" .. plan.target
