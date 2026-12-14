@@ -1,0 +1,58 @@
+-- Steps the tests share (`local steps = require "steps"`).
+local app = require "lib.app"
+local changes = require "lib.changes"
+local branches = require "lib.branches"
+local commit = require "lib.commit"
+local commits = require "lib.commits"
+local repo = require "lib.repo"
+
+local M = { state = app.state }
+
+local LOADERS = { repo.info, commits.page, commits.nextPage, commit.details, commit.diff, changes.status, changes.diff,
+                  branches.refs }
+
+--- Until everything asked for is there (the time a key has to stay the same included) and drawn.
+function M.settle(t)
+    t:frames(2)
+    t:waitUntil(function()
+        for _, loader in ipairs(LOADERS) do
+            if loader.pending then return false end
+        end
+        return true
+    end, 5000, "git's answers")
+    t:frames(3)
+end
+
+--- Starts at `columns` x `rows` with the commits there.
+function M.start(t, columns, rows)
+    t:resize((columns or 80) * 8, (rows or 24) * 16)
+    M.settle(t)
+end
+
+--- Presses the keys, and waits for what they ask for.
+function M.press(t, ...)
+    t:press(...)
+    M.settle(t)
+end
+
+--- The screen's line `n`, from the end for a negative one.
+function M.line(t, n)
+    local lines = {}
+    for line in (t:screen() .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+    return lines[n < 0 and #lines + 1 + n or n]
+end
+
+--- The line with the mark of the current row in the part with the keys, without the mark; "" for none.
+function M.current(t, list)
+    for line in t:screen(list):gmatch("[^\n]+") do
+        local current = line:match("\u{258C}(.*)")
+        if current and not line:find("^ Search") then return current end -- not the search field's edge
+    end
+    return ""
+end
+
+--- Whether the screen says `text`.
+function M.says(t, text) expect(t:screen()):contains(text) end
+function M.saysNot(t, text) expect(t:screen():find(text, 1, true), text):eq(nil) end
+
+return M

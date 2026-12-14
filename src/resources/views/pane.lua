@@ -1,0 +1,62 @@
+-- A part of a view: its title, then a list, or a message in its place.
+local app = require "lib.app"
+local look = require "lib.look"
+
+local s = app.state
+
+local function loading(loader) return loader.slow and "Loading..." or "", "" end
+
+-- What stands in for a value that isn't there yet, or won't be.
+local function problem(loader, source)
+    if source and source.pending and source.key ~= source.valueKey then return loading(source) end
+    if loader.shows() then return nil end
+    if loader.error then return "Git didn't answer", loader.error .. "\nF5 asks again." end
+    return loading(loader)
+end
+
+--- A pane. p.view, p.part; p.loader; p.source: the loader of what that one needs first; p.title() and p.note(): the title's text and what is at its end;
+--- p.message(): a title and a text to show instead of the list, or nil; p.instead(): the same, whatever git answered; p.model(), p.delegate, p.itemHeight: the
+--- list's; p.cursor: what the arrows move; p.header: another element for the title's line, p.titleShows() when it isn't.
+return function(p)
+    local function hasKeys() return s.view == p.view and s[p.view] == p.part and not s.searching end
+    local message = { title = nil, text = nil }
+
+    local list = ListView {
+        id = p.view .. "_" .. p.part, height = "fill", spacing = 0, itemHeight = p.itemHeight,
+        model = p.model, delegate = p.delegate,
+        visible = function()
+            local title, text
+            if p.instead then title, text = p.instead() end
+            if not title then title, text = problem(p.loader, p.source) end
+            if not title and p.message then title, text = p.message() end
+            message.title, message.text = title, text
+            return title == nil
+        end,
+    }
+    p.cursor.list = list
+
+    return Column {
+        spacing = 0, height = "fill",
+        visible = function() return (look.shows(p.view, p.part)) end,
+        width = function() return look.width(p.view, p.part) * 8 end,
+        onPressedChanged = function(_, pressed)
+            if pressed and not hasKeys() then app.toPart(p.view, p.part) end
+        end,
+        p.header or false,
+        Row {
+            spacing = 16, visible = p.titleShows,
+            Text { text = function() return " " .. p.title() end, width = "fill", style = "titleSmall",
+                   color = function() return hasKeys() and "primary" or "onSurfaceVariant" end },
+            Text { text = p.note, color = "onSurfaceVariant" },
+        },
+        list,
+        Column {
+            height = "fill", spacing = 0, justify = "center", align = "center", visible = function() return message.title ~= nil end,
+            Text { text = function() return message.title or "" end, style = "titleMedium" },
+            Text { text = function() return message.text or "" end, color = "onSurfaceVariant", wrap = true, align = "center",
+                   width = function() return (look.width(p.view, p.part) - 4) * 8 end },
+        },
+        Text { text = function() return p.loader.error or "" end, color = "error", width = "fill",
+               visible = function() return p.loader.error ~= nil and p.loader.shows() end },
+    }
+end
