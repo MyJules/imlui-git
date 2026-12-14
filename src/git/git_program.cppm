@@ -1,6 +1,5 @@
-// A Source that asks the `git` program, and the half of it that changes the repository. These are the user's own
-// actions, so here git does what it does on a command line: the hooks, filters, signing and credential helpers of the
-// user and of the repository run. Only the terminal is the app's: whatever would ask there fails instead.
+// The Source that asks the `git` program. Other modules know how; here each call goes to the one that does, and the
+// changes are made one at a time.
 export module git.git_program;
 
 import std;
@@ -8,29 +7,24 @@ import std;
 import git.branching;
 import git.change_lock;
 import git.committing;
-import git.disk;
 import git.file_diffs;
 import git.history;
-import git.in_the_way;
 import git.joining;
-import git.messages;
-import git.overwriting;
-import git.parse;
 import git.path_text;
-import git.reverting;
 import git.pushing;
-import git.queries;
+import git.reverting;
 import git.runner;
 import git.source;
 import git.staging;
-import git.stash_part;
-import git.text_pieces;
+import git.stash_list;
+import git.stashing;
 import git.types;
 import git.work_tree;
 import wrap.process;
 
 export namespace git {
 
+/// What these do is told in Source.
 class GitProgram final : public Source {
 public:
     explicit GitProgram(std::filesystem::path folder, wrap::Environment environment = wrap::environment());
@@ -43,6 +37,7 @@ public:
     Diff workDiff(const std::string& path, bool staged, std::stop_token stop) override;
     std::vector<Ref> refs(std::stop_token stop) override;
     LastCommit lastCommit(std::stop_token stop) override;
+    Signs signs(std::stop_token stop) override;
 
     void stage(const std::vector<std::string>& paths, std::stop_token stop) override;
     void unstage(const std::vector<std::string>& paths, std::stop_token stop) override;
@@ -51,7 +46,6 @@ public:
     RevertPlan revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) override;
     void revert(const RevertPlan& plan, std::stop_token stop) override;
     std::string makeCommit(const std::string& message, std::stop_token stop) override;
-    Signs signs(std::stop_token stop) override;
     void stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
                     std::stop_token stop) override;
     void unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
@@ -81,32 +75,6 @@ public:
     std::string finish(const std::function<void()>& waits) { return m_changes.finish(waits); }
 
 private:
-    /// What git calls the stash `id` now: "stash@{2}".
-    std::string stashName(const std::string& id);
-    void drop(const std::string& id);
-    /// The newest stash's id; "" without one.
-    std::string newestStash();
-    /// Stashes only what is staged or only one file, on top of the commit `head`.
-    void stashPart(const StashRequest& request, const std::string& head);
-    std::string commitTree(const std::string& tree, const std::vector<std::string>& parents,
-                           const std::string& message);
-    /// The file's text `ours` with what makes another version of it out of the version `base`; nullopt when both have
-    /// changed the same lines, or it is no text.
-    std::optional<std::string> merged(const std::string& path, const std::string& ours, const std::string& base,
-                                      const std::string& other);
-    /// A file's text on the disk, and the one it is to get.
-    struct Rewrite {
-        std::string was, now;
-    };
-    using Rewrites = std::map<std::string, Rewrite>;
-    /// What becomes of the files that a stash changes, as `stashed` says, and that are changed on the disk too, in
-    /// other lines. Empty also when one of them can't have both.
-    Rewrites besideChanges(const std::vector<Changed>& stashed, const std::vector<Changed>& here);
-    /// The stash `id` with the files `left` unchanged; `files`: all it changes.
-    std::string without(const std::string& id, std::vector<Changed> files, const Rewrites& left);
-    /// Writes those that are still as they were. Returns the others.
-    std::vector<std::string> rewrite(const Rewrites& files);
-
     Git m_git;
     ChangeLock m_changes;
 };
@@ -117,32 +85,7 @@ module :private;
 
 namespace git {
 
-namespace {
-
-namespace fs = std::filesystem;
-
-/// A folder among git's own for files that are needed for a moment, as an index of one's own.
-class Scratch {
-public:
-    explicit Scratch(const fs::path& own) : m_folder{own / std::format("imlui_git-{:08x}", std::random_device{}())} {
-        fs::create_directory(m_folder);
-    }
-    ~Scratch() {
-        std::error_code ec;
-        fs::remove_all(m_folder, ec);
-    }
-    Scratch(const Scratch&) = delete;
-    Scratch& operator=(const Scratch&) = delete;
-
-    [[nodiscard]] fs::path file(const char* name) const { return m_folder / name; }
-
-private:
-    fs::path m_folder;
-};
-
-} // namespace
-
-GitProgram::GitProgram(fs::path folder, wrap::Environment environment)
+GitProgram::GitProgram(std::filesystem::path folder, wrap::Environment environment)
     : m_git{std::move(folder), std::move(environment)} {}
 
 Info GitProgram::info(std::stop_token stop) { return repositoryInfo(m_git, stop); }
@@ -197,6 +140,17 @@ std::string GitProgram::amend(const std::string& id, const std::string& message,
 }
 std::string GitProgram::preparedMessage(std::stop_token stop) { return git::preparedMessage(m_git, stop); }
 
+void GitProgram::stash(const StashRequest& request, std::stop_token stop) {
+    m_changes.run(stop, "the stash", [&] { git::stash(m_git, request); });
+}
+Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token stop) {
+    return m_changes.run(stop, "bringing a stash back",
+                         [&] { return git::unstash(m_git, id, keep ? StashAfter::Keep : StashAfter::Drop); });
+}
+void GitProgram::dropStash(const std::string& id, std::stop_token stop) {
+    m_changes.run(stop, "deleting a stash", [&] { git::dropStash(m_git, id); });
+}
+
 void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop) {
     m_changes.runStoppable(
         stop, [&] { git::fetch(m_git, all ? FetchFrom::EveryRemote : FetchFrom::Upstream, progress, stop); });
@@ -246,357 +200,6 @@ void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::
         m_changes.run(stop, "deleting a branch", [&] { git::deleteBranch(m_git, name, id); });
     else
         throw std::runtime_error{"A tag is no branch"};
-}
-
-// Stashes
-
-std::string GitProgram::newestStash() {
-    return firstLine(m_git.read({"rev-parse", "--verify", "--quiet", "refs/stash"}).out);
-}
-
-void GitProgram::stash(const StashRequest& request, std::stop_token stop) {
-    m_changes.run(stop, "the stash", [&] {
-        // Nor is it the time for a stash when it isn't for an amend: git would forget the merge.
-        const std::string head = commitToAmend(m_git);
-        requireNoConflicts(m_git);
-        if (request.part != StashPart::Everything) return stashPart(request, head);
-        const std::string before = newestStash();
-        Arguments arguments{"-c",      "i18n.commitEncoding=UTF-8",
-                            "stash",   "push",
-                            "--quiet", request.untracked ? "--include-untracked" : "--no-include-untracked"};
-        if (!request.message.empty()) arguments.push_back("--message=" + request.message);
-        m_git.changeOrThrow(std::move(arguments));
-        if (newestStash() == before) throw std::runtime_error{"There is nothing to stash"}; // no error for git
-    });
-}
-
-std::string GitProgram::commitTree(const std::string& tree, const std::vector<std::string>& parents,
-                                   const std::string& message) {
-    Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree};
-    for (const std::string& parent : parents)
-        append(arguments, Arguments{"-p", parent});
-    // As `git stash` does for one who hasn't told git a name.
-    wrap::Environment who;
-    for (const char* role : {"AUTHOR", "COMMITTER"})
-        if (m_git.change({"var", std::format("GIT_{}_IDENT", role)}, {}, wrap::Errors::Apart).exitCode != 0) {
-            who.emplace_back(std::format("GIT_{}_NAME", role), "git");
-            who.emplace_back(std::format("GIT_{}_EMAIL", role), "git@stash");
-        }
-    return firstLine(m_git.changeText(std::move(arguments), message + "\n", who));
-}
-
-std::optional<std::string> GitProgram::merged(const std::string& path, const std::string& ours, const std::string& base,
-                                              const std::string& other) {
-    const auto version = [&](const std::string& id, bool asOnDisk) {
-        return m_git.changeText(asOnDisk ? Arguments{"cat-file", "--filters", "--path=" + path, id}
-                                         : Arguments{"cat-file", "blob", id});
-    };
-    const Scratch scratch{m_git.repository().own};
-    writeFile(scratch.file("ours"), ours);
-    // With the line ends git would write, then with its own: an editor may have saved the file with these. Only the
-    // lines that change are another text then, and all the others stay as they are.
-    for (const bool asOnDisk : {true, false}) {
-        Arguments arguments{"merge-file", "--stdout", "--quiet", textOf(scratch.file("ours"))};
-        for (const auto& [name, id] : {std::pair{"base", base}, {"other", other}}) {
-            writeFile(scratch.file(name), version(id, asOnDisk));
-            arguments.push_back(textOf(scratch.file(name)));
-        }
-        if (wrap::Output output = m_git.change(std::move(arguments), {}, wrap::Errors::Apart); output.exitCode == 0)
-            return std::move(output.out);
-    }
-    return {};
-}
-
-std::vector<std::string> GitProgram::rewrite(const Rewrites& files) {
-    const Disk disk{m_git.repository().root};
-    std::vector<std::string> failed;
-    for (const auto& [path, text] : files) {
-        const fs::path file = disk.pathTo(path);
-        fs::path written = file;
-        written += ".imlui_git";
-        std::error_code ec;
-        try {
-            if (readFile(file) != text.was || fs::exists(fs::symlink_status(written, ec))) {
-                failed.push_back(path);
-                continue;
-            }
-            // Beside it first: the file must not be lost when the disk is full.
-            writeFile(written, text.now);
-            fs::permissions(written, fs::status(file).permissions());
-            fs::rename(written, file);
-        } catch (const std::exception&) {
-            fs::remove(written, ec);
-            failed.push_back(path);
-        }
-    }
-    return failed;
-}
-
-void GitProgram::stashPart(const StashRequest& request, const std::string& head) {
-    const bool staged = request.part == StashPart::Staged;
-    std::vector<std::string> asked;
-    if (staged) {
-        for (Changed& file : changedFiles(m_git))
-            if (file.staged != '.') asked.push_back(std::move(file.path));
-    } else {
-        asked.push_back(gitPath(request.path));
-        for (const WorkFile& file : workFiles(m_git, Untracked::Each))
-            if (file.path == asked.front() && (file.staged == Change::Renamed || file.unstaged == Change::Renamed))
-                asked.push_back(file.oldPath);
-    }
-    // What a revert leaves alone can't be taken out of the files here either.
-    const auto look = [&] {
-        std::vector<RevertFile> files = revertWays(m_git, asked, Section::Staged);
-        if (!staged) append(files, revertWays(m_git, asked, Section::Unstaged));
-        return files;
-    };
-    const std::vector<RevertFile> found = look();
-    Names names;
-    for (const RevertFile& file : found)
-        names.insert(file.path);
-    std::vector<Changed> files = changedFiles(m_git);
-    std::erase_if(files, [&](const Changed& file) { return !names.contains(file.path); });
-
-    const Disk disk{m_git.repository().root};
-    std::map<std::string, std::string> obstacles;
-    for (const RevertFile& file : found)
-        if (file.way == RevertWay::Leave) obstacles.emplace(file.path, file.why);
-    Rewrites rewrites; // the files that keep what isn't staged
-    std::vector<std::string> tracked, untracked;
-    for (const Changed& file : files) {
-        (file.isNew() ? untracked : tracked).push_back(file.path);
-        const fs::file_type type = disk.type(file.path);
-        if (file.staged == 'D' && type != fs::file_type::not_found && type != fs::file_type::directory)
-            obstacles.emplace(file.path, "staged as deleted, but the file is there");
-        if (file.staged != 'D' && file.unstaged == 'D' && !(file.before.isThere()))
-            obstacles.emplace(file.path, "only git has it, the file is gone");
-        if (!staged || file.unstaged == '.' || obstacles.contains(file.path)) continue;
-        std::optional<std::string> rest;
-        std::string now;
-        if (file.staged == 'M' && file.hasNewText() && file.before.mode == file.after.mode) {
-            now = readFile(disk.pathTo(file.path));
-            rest = merged(file.path, now, file.after.id, file.before.id);
-            // It has to come together again.
-            if (rest && merged(file.path, *rest, file.before.id, file.after.id) != now) rest.reset();
-        }
-        if (rest)
-            rewrites[file.path] = {.was = std::move(now), .now = std::move(*rest)};
-        else
-            obstacles.emplace(file.path, "what isn't staged of it can't be told apart from what is");
-    }
-    if (!obstacles.empty()) {
-        std::vector<std::string> why;
-        for (const auto& [path, reason] : obstacles)
-            why.push_back(shownPath(path) + ": " + reason);
-        throw std::runtime_error{
-            listed(staged ? "What is staged can't be stashed alone:" : "This can't be stashed alone:", why)};
-    }
-    if (files.empty())
-        throw std::runtime_error{staged ? "Nothing is staged" : "There is nothing of " + request.path + " to stash"};
-
-    // The stash is put together beside the index, the files and the stashes, which aren't touched before it is there.
-    const Scratch scratch{m_git.repository().own};
-    const wrap::Environment index{{"GIT_INDEX_FILE", textOf(scratch.file("index"))}};
-    const auto tree = [&] { return firstLine(m_git.changeText({"write-tree", "--missing-ok"}, {}, index)); };
-    const auto add = [&](const std::vector<std::string>& paths) {
-        m_git.changeText({"update-index", "--add", "--remove", "-z", "--stdin"}, pathspecs(paths), index);
-    };
-    std::vector<Changed> indexed = files;
-    std::erase_if(indexed, [](const Changed& file) { return file.staged == '.'; });
-    m_git.changeText({"read-tree", head}, {}, index);
-    if (!indexed.empty())
-        m_git.changeText({"update-index", "-z", "--index-info"}, indexLines(indexed, &Changed::after), index);
-    const std::string inIndex = tree();
-    std::string inFiles = inIndex, inUntracked;
-    if (!staged && !tracked.empty()) {
-        add(tracked);
-        inFiles = tree();
-    }
-    if (!staged && !untracked.empty()) {
-        m_git.changeText({"read-tree", "--empty"}, {}, index);
-        add(untracked);
-        inUntracked = tree();
-    }
-    // With the messages `git stash` would write: it goes by them, and so does untrackedOf().
-    const std::string ref = firstLine(m_git.read({"symbolic-ref", "--quiet", "HEAD"}).out);
-    const std::string branch = ref.starts_with(branchRefs) ? ref.substr(branchRefs.size()) : "(no branch)";
-    const std::string on =
-        branch + ": " +
-        firstLine(m_git.readText({"log", "-1", "--no-color", "--no-decorate", "--format=%h %s", head, "--"}));
-    std::vector<std::string> parents{head, commitTree(inIndex, {head}, "index on " + on)};
-    if (!inUntracked.empty()) parents.push_back(commitTree(inUntracked, {}, "untracked files on " + on));
-    const std::string message = request.message.empty() ? "WIP on " + on : "On " + branch + ": " + request.message;
-    const std::string id = commitTree(inFiles, parents, message);
-
-    if (look() != found) throw std::runtime_error{"The files have changed meanwhile: nothing was stashed. Try again."};
-    m_git.changeOrThrow({"update-index", "--force-write-index"}); // while it can't be written nothing is begun
-    const std::string before = newestStash();
-    m_git.changeOrThrow({"stash", "store", "--quiet", "--message", message, id});
-    // Only now, as all of it can be had back.
-    std::vector<Changed> unstaged = files;
-    std::erase_if(unstaged, [](const Changed& file) { return file.staged == '.' && file.unstaged != 'A'; });
-    if (!unstaged.empty()) {
-        try {
-            m_git.changeOrThrow({"update-index", "-z", "--index-info"}, indexLines(unstaged, &Changed::before));
-        } catch (const std::exception&) {
-            if (newestStash() != before) drop(id);
-            throw;
-        }
-    }
-    std::vector<std::string> failed, restored;
-    for (const Changed& file : files) {
-        std::error_code ec;
-        if (rewrites.contains(file.path)) continue;
-        if (file.before.isThere()) {
-            restored.push_back(file.path);
-        } else if (fs::remove(disk.pathTo(file.path), ec); ec) {
-            failed.push_back(file.path);
-        } else {
-            disk.removeEmptyFolders(file.path);
-        }
-    }
-    const std::string said = restoreFiles(m_git, restored, Section::Unstaged);
-    if (!said.empty()) {
-        Names undone; // git goes on after a file it can't write
-        for (const RevertFile& file : revertWays(m_git, restored, Section::Unstaged))
-            undone.insert(file.path);
-        append(failed, undone);
-    }
-    append(failed, rewrite(rewrites));
-    if (failed.empty()) return;
-    for (std::string& path : failed)
-        path = shownPath(path);
-    std::string problem =
-        listed("The stash is made, but these files couldn't be written, so they still have what is in "
-               "it too:",
-               failed);
-    if (!said.empty()) problem += "\n\n" + failureText(said, "git restore");
-    throw std::runtime_error{problem};
-}
-
-std::string GitProgram::without(const std::string& id, std::vector<Changed> files, const Rewrites& left) {
-    std::erase_if(files, [&](const Changed& file) { return !left.contains(file.path); });
-    const Scratch scratch{m_git.repository().own};
-    const wrap::Environment index{{"GIT_INDEX_FILE", textOf(scratch.file("index"))}};
-    m_git.changeText({"read-tree", id}, {}, index);
-    m_git.changeText({"update-index", "-z", "--index-info"}, indexLines(files, &Changed::before), index);
-    std::vector<std::string> parents{id + "^1", id + "^2"};
-    if (exists(m_git, id + "^3")) parents.push_back(id + "^3");
-    return commitTree(firstLine(m_git.changeText({"write-tree", "--missing-ok"}, {}, index)), parents,
-                      "A part of " + id);
-}
-
-GitProgram::Rewrites GitProgram::besideChanges(const std::vector<Changed>& stashed, const std::vector<Changed>& here) {
-    Rewrites files;
-    const Disk disk{m_git.repository().root};
-    for (const Changed& file : stashed) {
-        const auto found = std::ranges::find_if(
-            here, [&](const Changed& other) { return other.path == file.path && other.unstaged != '.'; });
-        if (found == here.end()) continue;
-        if (!found->hasNewText() || !file.before.isFile() || file.before.mode != file.after.mode) return {};
-        std::string now = readFile(disk.pathTo(file.path));
-        std::optional<std::string> both = merged(file.path, now, file.before.id, file.after.id);
-        if (!both) return {};
-        files[file.path] = {.was = std::move(now), .now = std::move(*both)};
-    }
-    return files;
-}
-
-std::string GitProgram::stashName(const std::string& id) {
-    const std::vector<std::string> all =
-        exists(m_git, "refs/stash") ? parseNames(m_git.readText({"log", "-z", "--walk-reflogs", "--no-color",
-                                                                 "--no-decorate", "--format=%H", "refs/stash", "--"}))
-                                    : std::vector<std::string>{};
-    const auto found = std::ranges::find(all, id);
-    if (found == all.end()) throw std::runtime_error{"That stash isn't there any more"};
-    return std::format("stash@{{{}}}", found - all.begin());
-}
-
-void GitProgram::drop(const std::string& id) { m_git.changeOrThrow({"stash", "drop", "--quiet", stashName(id)}); }
-
-void GitProgram::dropStash(const std::string& id, std::stop_token stop) {
-    m_changes.run(stop, "deleting a stash", [&] { drop(id); });
-}
-
-Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token stop) {
-    return m_changes.run(stop, "bringing a stash back", [&] {
-        stashName(id); // it is there
-        requireNoConflicts(m_git);
-        // git would find these in the way only after it has brought others back.
-        std::vector<std::string> untracked;
-        if (exists(m_git, id + "^3")) {
-            untracked = parseNames(m_git.readText({"ls-tree", "-r", "-z", "--name-only", id + "^3"}));
-            const Disk disk{m_git.repository().root};
-            std::vector<std::string> there;
-            for (const std::string& path : untracked)
-                if (disk.type(path) != fs::file_type::not_found) there.push_back(shownPath(path));
-            if (!there.empty())
-                throw std::runtime_error{listed("The stash has untracked files that are there again:", there)};
-        }
-        const std::string base = id + "^1";
-        const std::vector<Changed> here = changedFiles(m_git), stashed = changesBetween(m_git, base, id);
-        Arrivals back{.paths = untracked, .renames = {}};
-        for (const Changed& file : stashed)
-            if (file.after.isThere()) back.paths.push_back(file.path);
-        refuseToOverwrite(m_git, std::move(back));
-        // git refuses to change a file that is changed here already, so it is told of the others alone.
-        const Rewrites rewrites = besideChanges(stashed, here);
-        const std::string others = rewrites.empty() ? id : without(id, stashed, rewrites);
-        // It also refuses with a file of which it knows only the name.
-        std::vector<std::string> named;
-        for (const Changed& file : here)
-            if (file.unstaged == 'A') named.push_back(file.path);
-        const auto apply = [&](bool staged) {
-            // A new file belongs where it was, also when all others of its folder were moved.
-            Arguments arguments{"-c", "merge.directoryRenames=false", "stash", "apply", "--quiet"};
-            if (staged) arguments.emplace_back("--index");
-            arguments.push_back(others);
-            return m_git.change(std::move(arguments));
-        };
-        // What was staged is staged again here, file by file, rather than by git: that does it only for the whole
-        // index, so not beside what is staged now. Where the file was committed anew since, it is git's to merge.
-        std::vector<Changed> again = changesBetween(m_git, base, id + "^2");
-        const std::size_t all = again.size();
-        const std::vector<Changed> committed = changesBetween(m_git, base, "HEAD");
-        std::erase_if(again, [&](const Changed& file) {
-            const auto isIt = [&](const Changed& other) { return other.path == file.path; };
-            return std::ranges::any_of(committed, isIt) ||
-                   std::ranges::any_of(here, [&](const Changed& other) { return isIt(other) && other.staged != '.'; });
-        });
-        // Only when nothing is staged: git empties the index first, and leaves it so if the files can't be brought
-        // back.
-        bool byGit = nothingStaged(m_git) && again.size() < all;
-        resetFiles(m_git, named);
-        wrap::Output output = apply(byGit);
-        if (byGit && output.exitCode != 0 && output.out.contains("without --index")) {
-            byGit = false;
-            output = apply(false);
-        }
-        if (!named.empty())
-            m_git.changeOrThrow({"--literal-pathspecs", "add", "--intent-to-add", "--force", "--pathspec-from-file=-",
-                                 "--pathspec-file-nul"},
-                                pathspecs(named));
-        if (output.exitCode == 0 && !byGit && !again.empty())
-            m_git.changeOrThrow({"update-index", "-z", "--index-info"}, indexLines(again, &Changed::after));
-        Unstashed left;
-        if (output.exitCode != 0) left.conflicts = shownPaths(conflicts(m_git));
-        if (output.exitCode == 0 || !left.conflicts.empty()) {
-            std::vector<std::string> failed = rewrite(rewrites);
-            for (std::string& path : failed)
-                path = shownPath(path);
-            if (!failed.empty())
-                throw std::runtime_error{listed("The stash is kept, as what it has of these files couldn't be "
-                                                "written. The rest of it is back:",
-                                                failed)};
-        }
-        if (output.exitCode != 0) {
-            if (!left.conflicts.empty()) return left;
-            // These are there although the others couldn't be. They weren't before, and the stash has them.
-            throw std::runtime_error{failureText(output.out + deleteFiles(m_git, untracked), "git stash apply")};
-        }
-        if (!keep) drop(id);
-        return Unstashed{};
-    });
 }
 
 } // namespace git
