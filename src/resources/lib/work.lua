@@ -3,7 +3,7 @@ local loader = require "lib.loader"
 
 local s = state { doing = "", talking = false } -- what is being done, "" for nothing; whether a remote is awaited
 local queue, current = {}, nil
-local M = {}
+local M = { state = s }
 
 local function step()
     local job = queue[1]

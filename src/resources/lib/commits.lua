@@ -2,6 +2,7 @@
 local app = require "lib.app"
 local cursor = require "lib.cursor"
 local loader = require "lib.loader"
+local place = require "lib.place"
 
 local s = app.state
 local PAGE = 200   -- commits asked for at once
@@ -25,6 +26,16 @@ local function has(commits, id)
     return false
 end
 
+-- Whether the selected commit isn't in the history any more, as after an amend: one after it is.
+local function isReplaced(commits)
+    local ids = {}
+    for _, commit in ipairs(commits) do ids[commit.id] = true end
+    for i = M.cursor.index + 1, #M.rows() do
+        if ids[M.rows()[i].id] then return not ids[currentId()] end
+    end
+    return false
+end
+
 local function pageKey() return s.ref .. "\0" .. s.search end
 
 local asked
@@ -39,7 +50,8 @@ M.page = loader.new {
         local function ask(count)
             asked = count
             return git:log({ ref = s.ref, search = s.search, count = count }):next(function(commits)
-                if not wanted or #commits < count or count >= FARTHEST or has(commits, wanted) then return commits end
+                if not wanted or #commits < count or count >= FARTHEST or has(commits, wanted)
+                    or again and isReplaced(commits) then return commits end
                 return ask(FARTHEST)
             end)
         end
@@ -50,7 +62,8 @@ M.page = loader.new {
         local index = M.cursor.index
         local id = again and old[index] and old[index].id or returnTo
         returnTo = nil
-        M.cursor.find(function(commit) return commit.id == id end, again and index or 1)
+        local function is(commit) return commit.id == id end
+        if again then place.keep(M.cursor, is, index) else M.cursor.find(is, 1) end
     end,
 }
 local growing
@@ -68,6 +81,10 @@ M.nextPage = loader.new {
     end,
     done = function(commits)
         if growing ~= M.rows() then return end -- the first page came again meanwhile
+        if M.page.pending then -- it comes as long as the list was when it was asked for, and would cut these off
+            M.nextPage.stale = true
+            return
+        end
         local last, new = growing[#growing].id, 1
         for i, commit in ipairs(commits) do -- commits made meanwhile moved the rest down: some came before
             if commit.id == last then new = i + 1 end

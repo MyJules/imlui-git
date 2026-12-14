@@ -7,6 +7,7 @@ local format = require "lib.format"
 local loader = require "lib.loader"
 local look = require "lib.look"
 local message = require "lib.message"
+local place = require "lib.place"
 
 local M = {}
 
@@ -40,14 +41,14 @@ end
 
 local rows, width = {}, 0
 
--- Makes the rows again, for another width or what F5 brought: the selected file stays the one, wherever it is now.
+-- Makes the rows again, for another width or what a reload brought: the selected file stays the one, wherever it is now.
 local function rebuild()
     local was, index = M.cursor.item(), M.cursor.index
     rows = rowsOf(M.details.value, width)
     local now = rows[index]
     local file = was and was.file and was.file.path
     if not now or file and not (now.file and now.file.path == file) then
-        M.cursor.find(function(row) return row.file and row.file.path == file end, index)
+        place.keep(M.cursor, function(row) return row.file and row.file.path == file end, index)
     end
 end
 

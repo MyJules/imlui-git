@@ -5,7 +5,9 @@ local diff = require "lib.diff"
 local grouped = require "lib.grouped"
 local loader = require "lib.loader"
 local look = require "lib.look"
+local place = require "lib.place"
 local repo = require "lib.repo"
+local work = require "lib.work"
 
 local M = {}
 
@@ -35,8 +37,8 @@ M.status = loader.new {
     done = function(files)
         local current = M.cursor.item()
         rows = grouped(files, GROUPS, rowOf)
-        M.arrived()
-        M.cursor.find(function(row) return current and row.key == current.key end, M.cursor.index)
+        if work.doing() == "" then M.arrived() end -- else it was asked before what is done now
+        place.keep(M.cursor, function(row) return current and row.key == current.key end, M.cursor.index)
     end,
 }
 function M.rows() return rows end
