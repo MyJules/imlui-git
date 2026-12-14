@@ -5,6 +5,7 @@ local cursor = require "lib.cursor"
 local look = require "lib.look"
 
 local KEYS_WIDTH = 16 -- columns
+local SCROLL_BAR = 1 -- a line as wide as the list would be cut, and cost it a row for a bar of its own
 
 local M = { parts = {} } -- { title, { key, what }... }s
 
@@ -17,7 +18,7 @@ function M.close() if app.state.box == "help" then app.state.box = "" end end
 local rows, columns
 --- The help's lines: { title }, { key, what } or, between two parts, {}.
 function M.rows()
-    local room = look.boxRoom() - KEYS_WIDTH
+    local room = look.boxRoom() - KEYS_WIDTH - SCROLL_BAR
     if room == columns then return rows end
     rows, columns = {}, room
     for _, part in ipairs(M.parts) do

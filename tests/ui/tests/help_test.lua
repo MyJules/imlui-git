@@ -48,3 +48,21 @@ test("the app's keys rest while the help shows, and ? is typed in a search", fun
     steps.press(t, "F1")
     steps.says(t, "\u{250C}\u{2500} Keys")
 end)
+
+test("every line of the help shows whole, the last one too", function(t)
+    for _, columns in ipairs { 100, 80, 70, 60, 50 } do
+        steps.start(t, columns, 16)
+        steps.press(t, "F1", "Home")
+        for _ = 1, #help.rows() - help.height() do
+            local at = help.view.list.firstVisibleIndex
+            for line in (t:screen(help.view.list) .. "\n"):gmatch("(.-)\n") do
+                local row = help.rows()[at]
+                expect(line, ("line %d at %d columns"):format(at, columns)):contains(row.title or row.what or "")
+                at = at + 1
+            end
+            expect(at - help.view.list.firstVisibleIndex):eq(help.height())
+            steps.press(t, "DownArrow")
+        end
+        steps.press(t, "Escape")
+    end
+end)
