@@ -1,7 +1,7 @@
 -- The line at the bottom: how far a remote is, or what is waited for before the app quits; then the keys that work now,
 -- as many as fit. A press on one does what the key does.
 local cells = require "lib.cells"
-local keys = require "lib.keys"
+local hints = require "lib.hints"
 local look = require "lib.look"
 local quitting = require "lib.quitting"
 local remote = require "lib.remote"
@@ -15,7 +15,7 @@ end
 local function fitting()
     local news = news()
     local out, used = {}, 1 + (news ~= "" and cells.width(news) + 2 or 0)
-    for _, hint in ipairs(keys.hints()) do
+    for _, hint in ipairs(hints.now()) do
         local width = cells.width(hint.key) + cells.width(hint.what) + 3
         if used + width <= look.columns() then
             used = used + width

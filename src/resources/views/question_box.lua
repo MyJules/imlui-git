@@ -20,8 +20,8 @@ end
 
 return dialog("question", {
     title = function() return question.title end, spacing = 0,
-    long_text.new { box = "question", state = question, key = "text", columns = look.boxRoom,
-                    rows = function() return look.boxRows() - FIXED - #question.choices end },
+    long_text { box = "question", state = question, key = "text", columns = look.boxRoom,
+                rows = function() return look.boxRows() - FIXED - #question.choices end },
     Repeater {
         model = function() return question.choices end,
         delegate = function(choice, i)

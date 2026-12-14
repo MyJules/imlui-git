@@ -4,18 +4,9 @@ local box = require "lib.box"
 local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 
-local M = {}
-local views = {} -- by box
-
---- Scrolls the text of the box that is open.
-function M.page(by)
-    local view = views[app.state.box]
-    if view then view.page(by) end
-end
-
---- o.box: the box it is in; o.state, o.key: where the text is, "" for nothing; o.columns(), o.rows(): the room for it;
---- o.color: a color role.
-function M.new(o)
+-- o.box: the box it is in; o.state, o.key: where the text is, "" for nothing; o.columns(), o.rows(): the room for it;
+-- o.color: a color role.
+return function(o)
     local text, columns, lines
     local function all()
         local now, room = o.state[o.key], o.columns()
@@ -34,7 +25,7 @@ function M.new(o)
         height = function() return math.max(1, math.min(#all(), o.rows())) * 16 end,
         delegate = function(line) return Text { line, color = o.color } end,
     }
-    views[o.box] = view
+    box.scrolls(o.box, view)
     -- A text shows from its start whenever the box opens. The list keeps where it was while it was hidden, so it is told once it shows.
     local frames = 0
     local function show() frames = 4 end
@@ -52,5 +43,3 @@ function M.new(o)
         Text { "PgUp PgDn show the rest", color = "primary", visible = function() return #all() > o.rows() end },
     }
 end
-
-return M

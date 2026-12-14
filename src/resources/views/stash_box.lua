@@ -32,8 +32,8 @@ return dialog("stash", {
     },
     Checkbox { "Untracked files too", id = "stashUntracked", checked = bind(stashing, "untracked"), enabled = isFree,
                visible = stashing.asksForUntracked },
-    long_text.new { box = "stash", state = stashing, key = "problem", color = "error", columns = look.boxRoom,
-                    rows = problemRows },
+    long_text { box = "stash", state = stashing, key = "problem", color = "error", columns = look.boxRoom,
+                rows = problemRows },
     actions = {
         Button { "Cancel", variant = "text", onClicked = close },
         Button { "Stash", id = "stashButton", enabled = isFree, onClicked = stashing.make },

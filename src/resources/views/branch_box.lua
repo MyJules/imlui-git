@@ -13,8 +13,8 @@ return dialog("branch", {
     Text { "Name", color = "onSurfaceVariant" },
     TextField { id = "branchName", width = "fill", text = bind(new_branch, "name"), onAccepted = new_branch.make,
                 onCanceled = close, readOnly = function() return new_branch.making end },
-    long_text.new { box = "branch", state = new_branch, key = "problem", color = "error", columns = look.boxRoom,
-                    rows = function() return look.boxRows() - 10 end },
+    long_text { box = "branch", state = new_branch, key = "problem", color = "error", columns = look.boxRoom,
+                rows = function() return look.boxRows() - 10 end },
     actions = {
         Button { "Cancel", variant = "text", onClicked = close },
         Button { "Create", enabled = function() return not new_branch.making end, onClicked = new_branch.make },

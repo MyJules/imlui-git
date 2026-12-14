@@ -14,4 +14,15 @@ function M.close(name)
     if M.isOpen(name) then app.state.box = "" end
 end
 
+local texts = {} -- the one in each box that has one: a cursor.view() of lib/cursor.lua
+
+--- `text` is what PageUp and PageDown scroll in the box `name`.
+function M.scrolls(name, text) texts[name] = text end
+
+--- Scrolls the text of the box that is open.
+function M.page(by)
+    local text = texts[app.state.box]
+    if text then text.page(by) end
+end
+
 return M

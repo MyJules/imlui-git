@@ -64,8 +64,8 @@ return dialog("commit", {
         id = "commitDescription",
         width = "fill", visible = hasDescription, height = function() return math.max(1, (share())) * 16 end,
     })),
-    long_text.new { box = "commit", state = writing, key = "problem", color = "error",
-                    columns = look.boxRoom, rows = function() return select(2, share()) end },
+    long_text { box = "commit", state = writing, key = "problem", color = "error",
+                columns = look.boxRoom, rows = function() return select(2, share()) end },
     Text { text = function() return writing.amending and "Git is amending..." or "Git is committing..." end, color = "primary",
            visible = function() return writing.committing end },
     actions = {

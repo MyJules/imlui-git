@@ -18,6 +18,7 @@ return {
         "lib/format.lua",
         "lib/grouped.lua",
         "lib/help.lua",
+        "lib/hints.lua",
         "lib/joining.lua",
         "lib/keys.lua",
         "lib/line_match.lua",

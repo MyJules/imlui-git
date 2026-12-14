@@ -9,7 +9,7 @@ local function close() box.close "problem" end
 
 return dialog("problem", {
     title = function() return problem.title end,
-    long_text.new { box = "problem", state = problem, key = "text",
-                    columns = look.boxRoom, rows = function() return look.boxRows() - 7 end },
+    long_text { box = "problem", state = problem, key = "text",
+                columns = look.boxRoom, rows = function() return look.boxRows() - 7 end },
     actions = { Button { "Close", onClicked = close } },
 })
