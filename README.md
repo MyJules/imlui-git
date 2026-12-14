@@ -60,6 +60,7 @@ folder, and the UI tests (`tests/ui/tests/`).
 
 - Of a diff at most 20,000 lines or 8 MB are shown, and 2,000 bytes of a line. Untracked files are shown by folder when
   there are more than 1,000.
+- The commit a search, a branch or F5 goes back to is looked for among the first 10,000.
 - A submodule shows which commit it is at, not the uncommitted work in it.
 - A bare repository isn't shown.
 - A change of a file's line ends alone shows the same text removed and added.

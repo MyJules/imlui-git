@@ -65,6 +65,7 @@ function M.fit()
     rebuild()
     showStart()
 end
+
 M.details = loader.new {
     key = function()
         local commit = (look.shows("commits", "commit") or look.shows("commits", "diff")) and commits.current()
