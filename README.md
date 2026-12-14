@@ -1,8 +1,9 @@
 # imlui git, in a terminal
 
 A git repository in a terminal: its commits, their files and diffs, the branches and tags, and the changes not
-committed yet, to stage and commit. Nothing else is changed, and nothing that isn't committed is ever thrown away. An
-[imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
+committed yet. It stages and commits, fetches, pulls and pushes, and switches and makes branches. It never forces a
+push, amends, stashes, deletes a branch or overwrites what isn't committed; only aborting a merge loses work, and asks
+first. An [imlui](vendor/imlui/README.md) app made for the terminal alone, so the program has no window, SDL or GPU code
 (`BACKENDS tui`).
 
 ```sh
@@ -17,19 +18,28 @@ imlui_git ~/code/app  # the one around this folder
 | F2, F3, F4 | Commits, Changes, Branches |
 | Up, Down (K, J), Page Up, Page Down, Home, End | Move |
 | Enter | Go deeper: commit, files, diff; a branch's commits |
-| Esc | One step back; end the search; back to HEAD |
+| Esc | One step back; end the search; back to HEAD; stop a fetch or a push |
 | Tab, Shift+Tab | Next or previous part |
 | Left, Right (H, L) | Scroll a diff sideways |
 | / | Search the commits |
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved |
 | A | In Changes: stage everything but the conflicts; when nothing is left, unstage everything |
 | C | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
+| X | In Changes, during a merge: abort it |
+| F | Fetch from all remotes |
+| P | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
+| Shift+P | Push the branch to its upstream, or publish it. It says first what goes where |
+| S | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
+| N | In Commits and Branches: make a branch at the selected one, and switch to it |
 | F5 | Reload, keeping the place |
 | F6 | Light or dark |
 | Ctrl+Q | Quit |
 
 With the mouse, a click selects, a second click opens and the wheel scrolls. A click on a key in the last line does what
 the key does.
+
+A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
+C. A rebase with conflicts is undone at once, and everything is as it was.
 
 ## Clone, build and run
 
@@ -59,7 +69,13 @@ run.
 
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and
 the signing it asks for. They can't ask anything, as the terminal is the app's: what would need an answer fails and says
-so. Changes are made one after the other, and one that has begun is finished, also when you quit.
+so. Changes are made one after the other, and one that has begun is finished, also when you quit; only fetching and
+pushing can be stopped.
+
+Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
+its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's
+passphrase or a name that would be asked for in the terminal fails instead: run `git fetch` once in a terminal.
+Passwords and tokens in a remote's URL aren't shown.
 
 ## Tests
 

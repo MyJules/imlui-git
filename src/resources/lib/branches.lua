@@ -4,6 +4,8 @@ local commits = require "lib.commits"
 local cursor = require "lib.cursor"
 local grouped = require "lib.grouped"
 local loader = require "lib.loader"
+local problem = require "lib.problem"
+local work = require "lib.work"
 
 local M = {}
 
@@ -31,6 +33,23 @@ M.refs = loader.new {
 }
 function M.rows() return rows end
 M.cursor = cursor.row(M.rows)
+
+--- Whether the selected one can be switched to.
+function M.canSwitch()
+    local row = M.cursor.item()
+    return row ~= nil and row.ref ~= nil and row.ref.kind ~= "tag" and not row.ref.current
+end
+
+--- Switches to the selected branch; for a remote's one to the local one, which is made if there is none.
+function M.switch()
+    if not M.canSwitch() or work.isTaken() then return end
+    local ref = M.cursor.item().ref
+    work.run {
+        doing = "Switching", ask = function() return git:switchTo(ref.kind, ref.name) end,
+        done = function(name) snackbar("On " .. name) end,
+        failed = function(text) problem.show("Git couldn't switch to " .. ref.name, text) end,
+    }
+end
 
 --- Shows the selected branch's commits.
 function M.open()

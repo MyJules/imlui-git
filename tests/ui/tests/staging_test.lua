@@ -83,7 +83,7 @@ end)
 
 test("a conflict is resolved once its markers are gone", function(t)
     open(t)
-    steps.says(t, "Space resolved")
+    steps.says(t, "Space mark resolved")
     steps.press(t, "Space")
     steps.says(t, "src/merge/both.cppm still has conflict markers")
     expect(steps.current(t)):contains("! src/merge/both.cppm")

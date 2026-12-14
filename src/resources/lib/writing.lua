@@ -20,8 +20,6 @@ local function fill(text)
     M.summary, M.description = summary, rest
 end
 
-
-
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()
     if changes.count("Conflicts") > 0 then
@@ -48,6 +46,7 @@ function M.open()
         app.state.box = "commit"
         return
     end
+    if work.isTaken() then return end
     local obstacle = not staging.isBusy() and M.obstacle()
     if obstacle then return snackbar(obstacle, { duration = 6000 }) end
     if isUntouched() then
@@ -63,9 +62,9 @@ function M.open()
 end
 
 function M.commit()
-    if M.committing then return end
+    if M.committing or work.isTaken() then return end
     M.problem = trim(M.summary) == "" and "The summary is missing." or M.obstacle() or ""
-    if M.problem ~= "" then return end
+    if M.problem ~= "" then return commitSummary:focus() end -- Enter left it
     M.committing = true
     local summary, description = trim(M.summary), M.description:gsub("%s+$", "")
     work.run {

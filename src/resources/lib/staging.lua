@@ -36,13 +36,13 @@ end
 function M.verb()
     local row = changes.cursor.item()
     if not row or not row.path then return nil end
-    return row.staged and "unstage" or row.change == "conflicted" and "resolved" or "stage"
+    return row.staged and "unstage" or row.change == "conflicted" and "mark resolved" or "stage"
 end
 
 --- Stages the selected file, or unstages it.
 function M.toggle()
     local row = changes.cursor.item()
-    if not M.verb() or moving[row.key] then return end
+    if not M.verb() or moving[row.key] or work.isTaken() then return end
     moving[row.key] = true
     local paths = { row.path }
     if row.oldPath ~= "" and row.change == "renamed" then paths[2] = row.oldPath end
@@ -71,6 +71,7 @@ end
 
 function M.toggleAll()
     local verb = M.allVerb()
+    if verb and work.isTaken() then return end
     if verb == "stage all" then
         work.run { doing = "Staging", ask = function() return git:stageAll() end, failed = failed "Git couldn't stage the files" }
     elseif verb then

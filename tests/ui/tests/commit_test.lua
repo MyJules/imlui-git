@@ -79,7 +79,7 @@ test("a summary is needed, and a long one only noted", function(t)
     steps.press(t, "Enter")
     steps.says(t, "The summary is missing.")
     expect(made()):eq(nil)
-    t:type("commitSummary", ("x"):rep(72))
+    t:type(("x"):rep(72))
     t:frames(2)
     steps.saysNot(t, "fit in most lists")
     t:type("yz")
@@ -136,7 +136,7 @@ test("a failure is shown with the message kept, also when the box was closed", f
         for _ = 1, 20 do t:press("PageDown") end
         t:frames(2)
         steps.says(t, "the last line")
-        steps.says(t, "Tab next field  Esc close  Ctrl+Q quit")
+        steps.says(t, "Tab next  Esc close  Ctrl+Q quit")
         if size[1] > 60 then
             steps.press(t, "Escape")
             steps.saysNot(t, "the last line")

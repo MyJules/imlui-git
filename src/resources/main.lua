@@ -58,5 +58,7 @@ return ApplicationWindow {
         require "views.hints",
     },
     require "views.commit_box",
+    require "views.branch_box",
+    require "views.question_box",
     require "views.problem_box",
 }

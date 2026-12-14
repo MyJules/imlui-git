@@ -15,7 +15,7 @@ local s = state {
     ref = "",                       -- whose commits show; "": HEAD's
     search = "", searching = false, -- searching: while it is typed
     column = 0,                     -- of a diff's lines, the first one that shows
-    box = "",                       -- the box over it all, "" for none: "commit", "problem"
+    box = "",                       -- the box over it all, "" for none: "commit", "branch", "question", "problem"
 }
 M.state = s
 

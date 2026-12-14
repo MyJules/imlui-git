@@ -3,9 +3,14 @@ local actions = require "lib.actions"
 local app = require "lib.app"
 local changes = require "lib.changes"
 local commits = require "lib.commits"
+local branches = require "lib.branches"
 local long_text = require "views.long_text"
 local look = require "lib.look"
+local new_branch = require "lib.new_branch"
+local remote = require "lib.remote"
+local repo = require "lib.repo"
 local staging = require "lib.staging"
+local work = require "lib.work"
 local writing = require "lib.writing"
 
 local s = app.state
@@ -16,6 +21,7 @@ local function inDiff() return actions.diff() ~= nil and notTyping() end
 local function move(by) return function() actions.cursor().move(by) end end
 local function page(by) return function() actions.cursor().page(by) end end
 local function inChanges() return s.view == "changes" and notTyping() end
+local function inBranches() return s.view == "branches" end
 
 -- chords for shortcut(); run; when: whether they work now (always without one).
 local KEYS = {
@@ -26,6 +32,12 @@ local KEYS = {
     { { "Space" }, staging.toggle, inChanges },
     { { "A" }, staging.toggleAll, inChanges },
     { { "C" }, writing.open, inChanges },
+    { { "X" }, remote.abortMerge, inChanges },
+    { { "S" }, branches.switch, inBranches },
+    { { "N" }, new_branch.open, notTyping },
+    { { "F" }, remote.fetch, notTyping },
+    { { "P" }, remote.pull, notTyping },
+    { { "Shift+P" }, remote.push, notTyping },
     { { "Home" }, function() actions.cursor().first() end, notTyping },
     { { "End" }, function() actions.cursor().last() end, notTyping },
     { { "LeftArrow", "H" }, function() actions.sideways(-SIDEWAYS) end, inDiff },
@@ -79,8 +91,8 @@ function M.hints()
     local out = {}
     local function add(key, what, run) if what then out[#out + 1] = { key = key, what = what, run = run } end end
     if s.box ~= "" then
-        add("Enter", s.box == "commit" and "commit" or nil)
-        add("Tab", s.box == "commit" and "next field" or nil)
+        add("Enter", ({ commit = "commit", branch = "create" })[s.box])
+        add("Tab", s.box ~= "problem" and "next" or nil)
         add("Esc", "close")
         add("Ctrl+Q", "quit", quit)
         return out
@@ -92,19 +104,29 @@ function M.hints()
         add("Ctrl+Q", "quit", quit)
         return out
     end
+    local free = not work.isTalking() -- for a change
+    if not free then add("Esc", "stop", actions.back) end
     add("\u{2191}\u{2193}", inDiff() and "scroll" or "move")
-    if inChanges() then
+    if inChanges() and free then
         add("Space", staging.verb(), staging.toggle)
         add("C", not writing.obstacle() and "commit" or nil, writing.open)
     end
-    local ownFirst = inChanges() and look.columns() < 64 -- else what is special here wouldn't fit
+    add("S", free and inBranches() and branches.canSwitch() and "switch" or nil, branches.switch)
+    if free and inChanges() and repo.isMerging() then add("X", "abort merge", remote.abortMerge) end
+    local ownFirst = s.view ~= "commits" and look.columns() < 64 -- else they wouldn't fit
     if ownFirst then add("Ctrl+Q", "quit", quit) end
     add("Enter", actions.enterHint(), actions.open)
-    add("Esc", actions.backTo(), actions.back)
+    if free then add("Esc", actions.backTo(), actions.back) end
     if not ownFirst then add("Ctrl+Q", "quit", quit) end
-    add("A", inChanges() and staging.allVerb() or nil, staging.toggleAll)
+    add("A", free and inChanges() and staging.allVerb() or nil, staging.toggleAll)
     add("\u{2190}\u{2192}", inDiff() and "sideways" or nil)
+    if free then
+        add("P", remote.canPull() and "pull" or nil, remote.pull)
+        add("Shift+P", remote.canPush() and "push" or nil, remote.push)
+        add("F", remote.canFetch() and "fetch" or nil, remote.fetch)
+    end
     add("/", s.view == "commits" and "search" or nil, actions.search)
+    add("N", free and new_branch.canStart() and "new branch" or nil, new_branch.open)
     add("Tab", #app.PARTS[s.view] > 1 and "next part" or nil, function() actions.nextPart(1) end)
     add("F5", "reload", actions.reload)
     add("F6", look.columns() >= 100 and "light or dark" or nil, look.switchTheme)

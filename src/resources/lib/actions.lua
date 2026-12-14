@@ -6,6 +6,7 @@ local commit = require "lib.commit"
 local commits = require "lib.commits"
 local diff = require "lib.diff"
 local loader = require "lib.loader"
+local work = require "lib.work"
 
 local s = app.state
 local M = {}
@@ -67,6 +68,7 @@ end
 
 --- What Escape would go back to, nil for nothing.
 function M.backTo()
+    if work.isTalking() then return "stop" end
     if s[s.view] ~= app.PARTS[s.view][1] then return "back" end
     if s.view ~= "commits" then return nil end
     if s.search ~= "" then return "end search" end
@@ -76,6 +78,7 @@ end
 --- One step back.
 function M.back()
     if s.searching then return commits.endSearch() end
+    if work.isTalking() then return work.stop() end
     if app.step(-1) or s.view ~= "commits" then return end
     if s.search ~= "" then commits.endSearch() elseif s.ref ~= "" then commits.showRef("") end
 end
