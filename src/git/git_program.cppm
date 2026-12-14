@@ -6,6 +6,7 @@ export module git.git_program;
 import std;
 
 import git.git_reader;
+import git.in_the_way;
 import git.parse;
 import git.pick_lines;
 import git.revert;
@@ -117,6 +118,18 @@ private:
     void clean(const std::vector<std::string>& names, std::string& said);
     /// Returns why it couldn't, "" if it could.
     std::string restore(const std::vector<std::string>& names, bool staged);
+    /// What the commit or tree `after` has that `before` hasn't.
+    Arrivals arrivals(const std::string& before, const std::string& after);
+    /// What each of the commits `ids` changes, a line each.
+    Arrivals arrivalsOf(const std::string& ids);
+    /// What a rebase of the commits `ids` brings into the files on its way, when `onto` and `base` is where both begin.
+    Arrivals rebaseArrivals(const std::string& ids, const std::string& head, const std::string& onto);
+    /// What the rebase that waits brings in when it goes on.
+    Arrivals arrivalsLeft();
+    /// What isn't in the index any more since the last commit: undoing that brings it back.
+    std::vector<std::string> takenOut();
+    /// Throws when git would overwrite a file it doesn't know, with what is brought in.
+    void keepOthersFiles(Arrivals arrivals);
     std::vector<std::string> conflicts();
     /// conflicts() for the app.
     std::vector<std::string> shownConflicts();
@@ -285,6 +298,25 @@ private:
 };
 
 std::string firstLine(std::string_view text) { return std::string{text.substr(0, text.find('\n'))}; }
+
+/// The commits named by the steps of a rebase, as its file lists them, a line each.
+std::string commitsOfSteps(const std::string& steps) {
+    constexpr std::string_view takeOne[] = {"pick", "p", "reword", "r", "edit", "e", "squash", "s", "fixup", "f"};
+    std::string ids;
+    for (const auto line : std::views::split(steps, '\n')) {
+        std::istringstream words{std::string{std::string_view{line}}};
+        std::string step, word;
+        words >> step >> word;
+        const bool isMerge = step == "merge" || step == "m"; // "-C commit label", or only a label
+        if (!isMerge && !std::ranges::contains(takeOne, step)) continue;
+        if (word == "-C" || word == "-c")
+            words >> word;
+        else if (isMerge)
+            continue;
+        (ids += word) += '\n';
+    }
+    return ids;
+}
 
 constexpr std::string_view heads = "refs/heads/";
 
@@ -1006,6 +1038,10 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
         }
         const std::string base = id + "^1";
         const std::vector<Changed> here = changed(), stashed = between(base, id);
+        Arrivals back{.paths = untracked, .renames = {}};
+        for (const Changed& file : stashed)
+            if (file.after.isThere()) back.paths.push_back(file.path);
+        keepOthersFiles(std::move(back));
         // git refuses to change a file that is changed here already, so it is told of the others alone.
         const Rewrites rewrites = besideChanges(stashed, here);
         const std::string others = rewrites.empty() ? id : without(id, stashed, rewrites);
@@ -1244,8 +1280,91 @@ Pulled GitProgram::rebaseOnto(RefKind kind, const std::string& name, std::stop_t
     });
 }
 
+Arrivals GitProgram::arrivals(const std::string& before, const std::string& after) {
+    return parseArrivals(text({"diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--find-renames", "--end-of-options",
+                               before, after},
+                              {}));
+}
+
+Arrivals GitProgram::arrivalsOf(const std::string& ids) {
+    const wrap::Output output = write({"diff-tree", "--stdin", "--root", "-r", "-m", "-z", "--raw", "--no-abbrev",
+                                       "--no-commit-id", "--find-renames"},
+                                      ids, true);
+    if (output.exitCode != 0) throw std::runtime_error{failureText(output.err, "git diff-tree")};
+    return parseArrivals(output.out);
+}
+
+Arrivals GitProgram::rebaseArrivals(const std::string& ids, const std::string& head, const std::string& onto) {
+    Arrivals all = arrivalsOf(ids);
+    // Folders that were moved there take the commits' new files along.
+    const std::string base = firstLine(run({"merge-base", head, onto}, {}).out);
+    if (!base.empty()) append(all.renames, arrivals(base, onto).renames);
+    return all;
+}
+
+Arrivals GitProgram::arrivalsLeft() {
+    const fs::path own = repository({}).own;
+    const bool byPatches = !fs::exists(own / "rebase-merge"); // the older way, --apply
+    const fs::path folder = own / (byPatches ? "rebase-apply" : "rebase-merge");
+    const auto textIn = [&](const std::string& name) {
+        std::ifstream file{folder / name, std::ios::binary};
+        return std::string{std::istreambuf_iterator{file}, {}};
+    };
+    const std::string onto = firstLine(textIn("onto")), head = firstLine(textIn("orig-head"));
+    std::string ids;
+    bool goesBack = false; // to a state it was at before, as with --rebase-merges
+    if (byPatches) {
+        const auto numberIn = [&](const std::string& name) { return std::atoi(textIn(name).c_str()); };
+        for (int step = numberIn("next") + 1; step <= numberIn("last"); ++step) {
+            const std::string mail = textIn(std::format("{:04}", step)); // "From <id> <date>"
+            if (mail.starts_with("From ")) ids += mail.substr(5, mail.find(' ', 5) - 5) + "\n";
+        }
+    } else {
+        const std::string left = textIn("git-rebase-todo");
+        goesBack = ("\n" + left).contains("\nreset ");
+        ids = commitsOfSteps(goesBack ? textIn("done") + "\n" + left : left);
+    }
+    if (!ids.empty()) { // they may be short
+        const wrap::Output whole = write({"rev-list", "--no-walk=unsorted", "--stdin"}, ids, true);
+        if (whole.exitCode != 0) throw std::runtime_error{failureText(whole.err, "git rebase --continue")};
+        ids = whole.out;
+    }
+    Arrivals all = rebaseArrivals(ids, head, onto);
+    if (goesBack) append(all.paths, arrivals("HEAD", onto).paths);
+    return all;
+}
+
+std::vector<std::string> GitProgram::takenOut() {
+    return parseNames(text({"diff", "--cached", "--no-renames", "--diff-filter=D", "--name-only", "-z"}, {}));
+}
+
+void GitProgram::keepOthersFiles(Arrivals arrivals) {
+    append(arrivals.paths, alongRenames(arrivals));
+    std::vector<std::string> files =
+        inTheWay(Disk{repository({}).root}, arrivals.paths, parseNames(text({"ls-files", "-z"}, {})));
+    if (files.empty()) return;
+    for (std::string& file : files)
+        file = shown(std::move(file));
+    throw std::runtime_error{listed("Git doesn't know these files, and would overwrite them, so nothing was done. Move "
+                                    "or delete them first:",
+                                    files)};
+}
+
 Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForward, std::string_view command) {
-    // What isn't committed is neither stashed nor overwritten, ignored files included.
+    if (!fastForward) {
+        Arrivals all;
+        for (const auto line : std::views::split(run({"merge-base", "--all", "HEAD", other}, {}).out, '\n')) {
+            const std::string base{std::string_view{line}};
+            if (base.empty()) continue;
+            for (const char* side : {"HEAD", other.c_str()}) {
+                const Arrivals some = arrivals(base, side);
+                append(all.paths, some.paths);
+                append(all.renames, some.renames);
+            }
+        }
+        keepOthersFiles(std::move(all));
+    }
+    // What isn't committed isn't stashed. The last option is heeded only when the branch just moves forward.
     const wrap::Output output = write({"merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "--no-autostash",
                                        "--no-overwrite-ignore", other});
     if (output.exitCode != 0) {
@@ -1259,6 +1378,9 @@ Pulled GitProgram::merge(Pulled pulled, const std::string& other, bool fastForwa
 }
 
 Pulled GitProgram::rebase(Pulled pulled, const std::string& other, bool keepMerges, std::string_view command) {
+    Arrivals all = rebaseArrivals(text({"rev-list", other + "..HEAD"}, {}), "HEAD", other);
+    append(all.paths, arrivals("HEAD", other).paths); // it begins with the other branch's files
+    keepOthersFiles(std::move(all));
     Arguments arguments{"rebase", "--no-autostash"};
     if (keepMerges) arguments.emplace_back("--rebase-merges");
     arguments.push_back(other);
@@ -1286,6 +1408,9 @@ Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
         if (!rebasing()) throw std::runtime_error{"There is no rebase to go on with"};
         if (const auto files = conflicts(); !skip && !files.empty())
             throw std::runtime_error{listed("There are unresolved conflicts:", files)};
+        Arrivals left = arrivalsLeft();
+        if (skip) append(left.paths, takenOut());
+        keepOthersFiles(std::move(left));
         // The messages stay as they are: git takes this for an editor that changes nothing, without running it.
         const wrap::Output output = write({"rebase", skip ? "--skip" : "--continue"}, {}, false, {{"GIT_EDITOR", ":"}});
         Pulled pulled;
@@ -1303,6 +1428,13 @@ Pulled GitProgram::continueRebase(bool skip, std::stop_token stop) {
 void GitProgram::abortRebase(std::stop_token stop) {
     changing(stop, [&] {
         if (!rebasing()) throw std::runtime_error{"There is no rebase to abort"};
+        const fs::path own = repository({}).own;
+        std::string head; // where the branch was
+        for (const char* folder : {"rebase-merge", "rebase-apply"})
+            std::ifstream{own / folder / "orig-head"} >> head;
+        Arrivals back = head.empty() ? Arrivals{} : Arrivals{.paths = arrivals("HEAD", head).paths, .renames = {}};
+        append(back.paths, takenOut());
+        keepOthersFiles(std::move(back));
         writeOrThrow({"rebase", "--abort"});
     });
 }
@@ -1310,6 +1442,7 @@ void GitProgram::abortRebase(std::stop_token stop) {
 void GitProgram::abortMerge(std::stop_token stop) {
     changing(stop, [&] {
         if (!merging({})) throw std::runtime_error{"There is no merge to abort"};
+        keepOthersFiles({.paths = takenOut(), .renames = {}});
         writeOrThrow({"merge", "--abort"});
     });
 }
