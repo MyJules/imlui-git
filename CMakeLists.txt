@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.5)
-project(imlui_git LANGUAGES C CXX)
+project(imlui_git VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,3 +20,7 @@ add_subdirectory(src)
 
 enable_testing()
 add_subdirectory(tests)
+
+if(WIN32)
+    add_subdirectory(package)
+endif()

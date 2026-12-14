@@ -43,6 +43,7 @@
       "displayName": "Clang Release, shipped: everything embedded, no source paths",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
         "IMLUI_DEV_PATHS": "OFF"
       }
     },
@@ -52,6 +53,7 @@
       "displayName": "Clang Release, shipped with .pak archives: nothing embedded, every manifest packed next to the executable",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
         "IMLUI_DEV_PATHS": "OFF",
         "IMLUI_EMBED_RESOURCES": "OFF",
         "IMLUI_PACK_RESOURCES": "ON"
@@ -64,6 +66,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "MinSizeRel",
         "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
         "IMLUI_DEV_PATHS": "OFF"
       }
     },
@@ -106,6 +109,13 @@
     {
       "name": "clang-asan",
       "configurePreset": "clang-asan"
+    }
+  ],
+  "packagePresets": [
+    {
+      "name": "clang-ship",
+      "configurePreset": "clang-ship",
+      "packageDirectory": "${sourceDir}/build/package"
     }
   ]
 }

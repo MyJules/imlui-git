@@ -95,6 +95,19 @@ they are old versions of this branch's own or were never in it, so that somebody
 of where the branch was, the reflog, tells. When the remote has changed since it was last fetched, or the branch here
 since the question, nothing is pushed. Publishing a branch never replaces anything.
 
+## Install on Windows
+
+For 64-bit Windows 10 (1809 or newer) and 11, with [git](https://git-scm.com) 2.31 or newer.
+
+1. Download `imlui-git-<version>-windows-x64-setup.exe` from this repository's Releases page and run it. It isn't signed,
+   so Windows may show "Windows protected your PC": choose **More info**, then **Run anyway**.
+2. Open a new terminal in a repository and type `imlui_git`, or right-click the repository's folder and choose **Open in
+   imlui git** (on Windows 11 under **Show more options**).
+
+It is installed for you alone and needs no administrator. A newer setup updates it. To remove it: Windows Settings >
+Apps. That takes it out of `PATH` and the menu again, and asks whether your settings go too. The zip has the same program
+for those who want no setup.
+
 ## Clone, build and run
 
 The app needs `git` 2.31 or newer in `PATH`, and says so when it finds an older one. Building it takes clang, CMake 4.5
@@ -113,6 +126,15 @@ build/clang-debug/bin/imlui_git
 A debug build reads `src/resources/` from the source tree: save a script and the running app reloads. `clang-ship` makes
 one standalone executable; the other presets are in `CMakePresets.json`.
 
+The setup program and the zip are made on Windows, the first with [Inno Setup](https://jrsoftware.org/isinfo.php) 6
+(`winget install JRSoftware.InnoSetup`). They go to `build/package/`, named by the version in `CMakeLists.txt`:
+
+```sh
+cmake --preset clang-ship
+cmake --build --preset clang-ship
+cpack --preset clang-ship
+```
+
 ## How it is made
 
 - `src/resources/`: the whole screen, in Lua.
@@ -128,6 +150,7 @@ one standalone executable; the other presets are in `CMakePresets.json`.
   - These keep files from being lost: `revert_ways.cppm` decides what a revert does with each file, and
     `overwriting.cppm` with `in_the_way.cppm` finds those that git would overwrite.
 - `src/wrap/`: running a program and taking its output.
+- `package/`: the setup program and the zip.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
 or file system monitors, and what a partial clone lacks isn't fetched. Filters from your own config, as Git LFS's, do
