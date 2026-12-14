@@ -18,6 +18,11 @@ local function selected()
     return app.state.view == "branches" and row and row.ref or nil
 end
 
+local function selectedName()
+    local ref = selected()
+    return ref and table.concat({ ref.kind, ref.name, ref.id }, " ") or ""
+end
+
 --- Whether the selected one is a branch that can be deleted.
 function M.canStart()
     local ref = selected()
@@ -45,9 +50,7 @@ function M.start()
     if ref.kind == "tag" then return say "Only branches can be deleted here, not tags" end
     if ref.current then return say "You are on this branch: switch to another one first" end
     local name, remote = cells.clean(ref.name), ref.kind == "remote"
-    git:onlyIn(ref.kind, ref.name):next(function(lost)
-        local now = selected() -- a refresh brings new tables
-        if app.state.box ~= "" or not now or now.name ~= ref.name or now.kind ~= ref.kind or now.id ~= ref.id then return end
+    question.after(git:onlyIn(ref.kind, ref.name), selectedName, function(lost)
         local where = remote and "It is deleted on the remote, for everybody who uses it. Your own branches stay."
             or "Only the branch here is deleted, not one on a remote."
         local commits = lost == 0 and "Its commits stay: another branch or a tag has them all."
@@ -58,7 +61,7 @@ function M.start()
             answers = { { text = remote and "Delete on the remote" or "Delete", run = function() delete(ref, name) end } },
             first = not remote and lost == 0 and 1 or nil,
         }
-    end, function(text) say(tostring(text)) end)
+    end)
 end
 
 return M

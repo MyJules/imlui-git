@@ -1,5 +1,4 @@
 -- Fetching, pulling and pushing.
-local app = require "lib.app"
 local format = require "lib.format"
 local joining = require "lib.joining"
 local problem = require "lib.problem"
@@ -60,6 +59,9 @@ local function integrated(result)
     elseif result.result == "conflicts" or result.result == "rebaseConflicts" then
         joining.showConflicts(result)
     else
+        if not question.canAsk() then
+            return say(("%s and %s went apart: p asks how to join them"):format(repo.head(), upstream))
+        end
         local function by(way) return function() integrate(way) end end
         question.ask {
             title = "Merge or rebase?",
@@ -134,8 +136,7 @@ end
 --- Says what would go where, and pushes it once that is confirmed.
 function M.push()
     if repo.isTaken() or noRemote() then return end
-    git:pushPlan():next(function(plan)
-        if app.state.box ~= "" then return end
+    question.after(git:pushPlan(), nil, function(plan)
         local count, target = format.count(plan.commits, "commit"), plan.remote .. "/" .. plan.target
         if not plan.publish then
             if plan.commits == 0 and plan.foreign > 0 then -- just behind: there is nothing to push
@@ -168,7 +169,7 @@ function M.push()
             end } },
             first = 1,
         }
-    end, function(text) say(tostring(text)) end)
+    end)
 end
 
 return M

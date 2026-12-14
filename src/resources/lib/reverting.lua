@@ -100,7 +100,6 @@ end
 local function isOver() return app.state.box ~= "" or app.state.view ~= "changes" end
 
 local function askAbout(row, plan)
-    if isOver() then return end
     local by, n = sorted(plan)
     if n == 0 then
         changes.status.stale = true
@@ -134,8 +133,8 @@ function M.file()
         return say(("%s is in conflict: resolve it%s"):format(row.path,
             repo.unfinished() and (", or abort the %s with x"):format(repo.isMerging() and "merge" or "rebase") or " in an editor, then mark it with Space"))
     end
-    git:revertPlan(staging.pathsOf(row), row.staged):next(function(plan) askAbout(row, plan) end,
-        function(text) say(tostring(text)) end)
+    local function selectedKey() return (changes.cursor.item() or {}).key or "" end
+    question.after(git:revertPlan(staging.pathsOf(row), row.staged), selectedKey, function(plan) askAbout(row, plan) end)
 end
 
 -- `renamed`: the new names of renames, each of which is one file for the user.

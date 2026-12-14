@@ -37,6 +37,11 @@ local function selected()
     return app.state.view == "branches" and row and row.ref and not row.ref.current and row.ref or nil
 end
 
+local function selectedName()
+    local ref = selected()
+    return ref and ref.kind .. " " .. ref.name or ""
+end
+
 --- Whether there is something to merge or to rebase onto, and a branch for it.
 function M.canStart()
     local info = repo.info.value
@@ -52,12 +57,10 @@ local function start(ask)
     if unfinished then return say(unfinished) end
     if info.branch == "" then return say "HEAD is on no branch: switch to one first" end
     local name, mine = cells.clean(ref.name), cells.clean(info.branch)
-    git:distance(ref.kind, ref.name):next(function(distance)
-        local now = selected() -- a refresh brings new tables
-        if app.state.box ~= "" or not now or now.name ~= ref.name or now.kind ~= ref.kind then return end
+    question.after(git:distance(ref.kind, ref.name), selectedName, function(distance)
         if distance.theirs == 0 then return say(("%s has all of %s already"):format(mine, name)) end
         ask(ref, name, mine, distance, info)
-    end, function(text) say(tostring(text)) end)
+    end)
 end
 
 local function done(told)
