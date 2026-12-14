@@ -1,5 +1,6 @@
 -- Merging a branch and rebasing onto one, and a rebase that waits.
 local app = require "lib.app"
+local joining = require "lib.joining"
 local steps = require "steps"
 local s = app.state
 
@@ -191,4 +192,19 @@ test("c pressed twice goes on once, and X waits until the rebase has stopped", f
     expect(made()):eq("continueRebase")
     steps.press(t, "Shift+X")
     steps.says(t, "without commit 2 of 2")
+end)
+
+test("the conflicts are selected, whatever was selected in Changes before", function(t)
+    open(t)
+    local other = { path = "z.txt", oldPath = "", unstaged = "modified" }
+    fake:setFiles({ other }, {})
+    steps.press(t, "F3")
+    expect(steps.current(t)):contains("z.txt")
+    steps.press(t, "F4")
+    fake:setFiles({ other, { path = "both.txt", oldPath = "", unstaged = "conflicted" } }, {}) -- as a merge leaves them
+    joining.showConflicts { result = "conflicts", files = { "both.txt" } }
+    steps.settle(t)
+    expect(steps.current(t, "changes_files")):contains("both.txt")
+    steps.press(t, "Down", "F5") -- only the first time
+    expect(steps.current(t, "changes_files")):contains("z.txt")
 end)

@@ -31,12 +31,18 @@ local function rowOf(file, group)
 end
 
 local rows = {}
+local toFirst = false -- whether the cursor goes to the first file once the files are read again
 M.status = loader.new {
     key = function() return app.state.view == "changes" and "status" or nil end,
     ask = function() return git:status() end,
     done = function(files)
         local current = M.cursor.item()
         rows = grouped(files, GROUPS, rowOf)
+        if toFirst then
+            toFirst = false
+            M.arrived()
+            return M.cursor.to(1)
+        end
         if work.doing() == "" then M.arrived() end -- else it was asked before what is done now
         -- Not by its section: an untracked file is in another one once a part of it is staged.
         local isThere = false
@@ -77,6 +83,9 @@ M.diff = diff.new {
         return git:workDiff(row.path, row.staged)
     end,
 }
+
+--- Reads the files again, and selects the first one then.
+function M.toFirst() M.status.stale, toFirst = true, true end
 
 --- Files change behind the app's back, so each visit asks again.
 function M.show()

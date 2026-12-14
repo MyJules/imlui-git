@@ -21,7 +21,7 @@ local function failed(title) return function(text) problem.show(title, text) end
 function M.showConflicts(result)
     changes.show()
     app.state.changes = "files"
-    changes.cursor.to(1) -- they are first
+    changes.toFirst() -- where the conflicts are
     if #result.files == 0 then
         return snackbar("The rebase has stopped: c continues it, x aborts it", { duration = LONG })
     end
