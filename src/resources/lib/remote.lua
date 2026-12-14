@@ -90,7 +90,7 @@ function M.pull()
     local unfinished = repo.unfinished()
     if unfinished then return say(unfinished) end
     if info.branch == "" then return say "HEAD is on no branch, so there is nothing to pull into" end
-    if info.upstream == "" then return say(info.branch .. " has no upstream to pull from: Shift+P publishes it") end
+    if info.upstream == "" then return say(info.branch .. " has no upstream to pull from: P publishes it") end
     work.run {
         doing = "Pulling", talks = true, movesHead = true,
         ask = async(function()

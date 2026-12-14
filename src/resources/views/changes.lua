@@ -31,7 +31,7 @@ return {
         note = function() return work.doing() ~= "" and not work.isTalking() and work.doing() .. "..." or "" end,
         message = function()
             if #changes.rows() > 0 then return nil end
-            if repo.isMerging() then return "The merge changes no files", "C commits it." end
+            if repo.isMerging() then return "The merge changes no files", "c commits it." end
             if repo.isRebasing() then return "Nothing is changed", "c continues the rebase." end
             return "Nothing to commit", "The work tree is clean."
         end,
