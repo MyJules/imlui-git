@@ -6,6 +6,7 @@ export module git.git_reader;
 import std;
 
 import git.parse;
+import git.pick_lines;
 import git.source;
 import git.types;
 import imlui.platform.utf8;
@@ -25,6 +26,7 @@ public:
     std::vector<WorkFile> status(std::stop_token stop) override;
     Diff workDiff(const std::string& path, bool staged, std::stop_token stop) override;
     std::vector<Ref> refs(std::stop_token stop) override;
+    LastCommit lastCommit(std::stop_token stop) override;
 
 protected:
     using Arguments = std::vector<std::string>;
@@ -41,8 +43,22 @@ protected:
     std::string text(Arguments arguments, const std::stop_token& stop);
     /// Whether git waits for a merge's commit.
     bool merging(const std::stop_token& stop);
+    bool rebasing(const std::stop_token& stop = {});
+    /// Whether `revision` names a commit.
+    bool exists(const std::string& revision, const std::stop_token& stop = {});
+    /// The commit an amend would replace; throws when one isn't to be made now.
+    std::string commitToAmend(const std::stop_token& stop);
+    struct WorkPatch {
+        Diff diff;
+        std::string text; ///< git's
+        bool untracked = false;
+    };
+    /// workDiff() of git's `path`, with what it was made from.
+    WorkPatch workPatch(const std::string& path, bool staged, const std::stop_token& stop);
     /// The work tree's files, with git's paths. `untracked`: all, normal (by folder) or no.
     std::vector<WorkFile> workFiles(std::string_view untracked, const std::stop_token& stop);
+    /// Whether there are so many untracked files that they are shown by folder.
+    static bool manyUntracked(const std::vector<WorkFile>& files);
     /// The names of the remotes.
     std::vector<std::string> remotes(const std::stop_token& stop);
 
@@ -71,7 +87,11 @@ private:
     /// What `command` and `revision` say changed in the file `path`, with the file it was renamed from if it was.
     Patch filePatch(const Arguments& command, const Arguments& revision, const std::string& path,
                     const std::stop_token& stop);
-    Diff untracked(const std::string& path, const std::stop_token& stop);
+    WorkPatch untracked(const std::string& path, const std::stop_token& stop);
+    /// The settings of withoutFilters().
+    std::vector<std::pair<std::string, std::string>> filtersOff(const Repository& at, const std::stop_token& stop);
+    /// Whether `git add` would run a filter on the file that isn't run here.
+    bool lacksFilter(const std::string& path, const std::stop_token& stop);
 
     const std::filesystem::path m_folder;
     const wrap::Environment m_environment;
@@ -172,6 +192,8 @@ Diff note(std::string text) {
     return diff;
 }
 
+std::string_view firstLine(std::string_view text) { return text.substr(0, text.find('\n')); }
+
 } // namespace
 
 fs::path pathOf(std::string_view bytes) {
@@ -223,12 +245,17 @@ wrap::Output GitReader::runIn(const Repository& at, Arguments arguments, wrap::E
     return output;
 }
 
-wrap::Environment GitReader::withoutFilters(const Repository& at, const std::stop_token& stop) {
+std::vector<std::pair<std::string, std::string>> GitReader::filtersOff(const Repository& at,
+                                                                       const std::stop_token& stop) {
     const wrap::Output filters =
         runIn(at, {"config", "-z", "--show-scope", "--get-regexp", "^filter\\."}, m_environment, stop);
     if (filters.exitCode > 1) throw std::runtime_error{errorText(filters.err)}; // 1: there are none
+    return safeFilters(filters.out);
+}
+
+wrap::Environment GitReader::withoutFilters(const Repository& at, const std::stop_token& stop) {
     // In the environment rather than with `-c`: a driver's name may hold a `=`.
-    const auto safe = safeFilters(filters.out);
+    const auto safe = filtersOff(at, stop);
     wrap::Environment environment = m_environment;
     environment.emplace_back("GIT_CONFIG_COUNT", std::to_string(safe.size()));
     for (std::size_t i = 0; i < safe.size(); ++i) {
@@ -287,6 +314,16 @@ Info GitReader::info(std::stop_token stop) {
 bool GitReader::merging(const std::stop_token& stop) {
     std::error_code ec;
     return fs::exists(repository(stop).own / "MERGE_HEAD", ec);
+}
+
+bool GitReader::rebasing(const std::stop_token& stop) {
+    const fs::path own = repository(stop).own;
+    std::error_code ec;
+    return fs::exists(own / "rebase-merge", ec) || fs::exists(own / "rebase-apply", ec);
+}
+
+bool GitReader::exists(const std::string& revision, const std::stop_token& stop) {
+    return run({"rev-parse", "--verify", "--quiet", "--end-of-options", revision + "^{commit}"}, stop).exitCode == 0;
 }
 
 std::vector<std::string> GitReader::remotes(const std::stop_token& stop) {
@@ -379,10 +416,13 @@ std::vector<WorkFile> GitReader::workFiles(std::string_view untracked, const std
         .files;
 }
 
+bool GitReader::manyUntracked(const std::vector<WorkFile>& files) {
+    return std::ranges::count(files, Change::Untracked, &WorkFile::unstaged) > maxUntracked;
+}
+
 std::vector<WorkFile> GitReader::status(std::stop_token stop) {
     std::vector<WorkFile> files = workFiles("all", stop);
-    if (std::ranges::count(files, Change::Untracked, &WorkFile::unstaged) > maxUntracked)
-        files = workFiles("normal", stop);
+    if (manyUntracked(files)) files = workFiles("normal", stop);
     for (WorkFile& file : files) {
         file.path = shown(std::move(file.path));
         file.oldPath = shown(std::move(file.oldPath));
@@ -390,7 +430,7 @@ std::vector<WorkFile> GitReader::status(std::stop_token stop) {
     return files;
 }
 
-Diff GitReader::untracked(const std::string& path, const std::stop_token& stop) {
+GitReader::WorkPatch GitReader::untracked(const std::string& path, const std::stop_token& stop) {
     const bool folder = path.ends_with('/');
     Arguments list{"ls-files", "-z", "--others"};
     if (folder) list.emplace_back("--exclude-standard");
@@ -398,39 +438,104 @@ Diff GitReader::untracked(const std::string& path, const std::stop_token& stop) 
     const std::vector<std::string> names = parseNames(text(std::move(list), stop));
     if (names.empty()) return {}; // it isn't changed, or gone meanwhile
     if (folder) {
-        if (names.front() == path) return note("Another git repository");
+        if (names.front() == path) return {.diff = note("Another git repository"), .text = {}};
         const std::size_t shown = DiffLimits{}.lines;
         Diff files;
         files.truncated = names.size() > shown;
         for (const std::string& name : names | std::views::take(shown))
             files.lines.push_back(noteLine(cleanText(name)));
-        return files;
+        return {.diff = std::move(files), .text = {}};
     }
     // git would look into the folder a link leads to.
     std::error_code ec;
     if (const fs::path link = fs::read_symlink(repository(stop).root / pathOf(path), ec); !ec)
-        return note("A link to " + pathText(link));
+        return {.diff = note("A link to " + pathText(link)), .text = {}};
     Arguments arguments{"diff", "--no-index", "--patch"};
     append(arguments, diffOptions);
     append(arguments, Arguments{"--", "/dev/null", "./" + path}); // "./": a file named "-" isn't the input
-    const Patch added = patch(std::move(arguments), stop);
-    return parseDiff(added.text, added.cut);
+    Patch added = patch(std::move(arguments), stop);
+    return {.diff = parseDiff(added.text, added.cut), .text = std::move(added.text), .untracked = true};
+}
+
+bool GitReader::lacksFilter(const std::string& path, const std::stop_token& stop) {
+    const std::vector<std::string> says = parseNames(text({"check-attr", "-z", "filter", "--", path}, stop));
+    if (says.size() < 3 || says[2] == "unspecified" || says[2] == "unset") return false;
+    return std::ranges::any_of(filtersOff(repository(stop), stop), [&](const auto& setting) {
+        return setting.first == std::format("filter.{}.clean", says[2]) ||
+               setting.first == std::format("filter.{}.process", says[2]);
+    });
+}
+
+GitReader::WorkPatch GitReader::workPatch(const std::string& path, bool staged, const std::stop_token& stop) {
+    // --ours: a file in conflict is compared with our side.
+    Patch changed = filePatch({"diff", "--full-index", staged ? "--cached" : "--ours"}, {}, path, stop);
+    WorkPatch work;
+    if (changed.text.empty() && !staged)
+        work = untracked(path, stop);
+    else
+        work = {.diff = parseDiff(changed.text, changed.cut), .text = std::move(changed.text)};
+    if (!staged && work.diff.lines.empty() && work.text.starts_with("* Unmerged path"))
+        work.diff = note("In conflict: our side has no such file, or the file is as our side has it");
+    if (!work.diff.truncated) work.diff.stamp = patchStamp(work.text, staged);
+    // What is shown isn't what would be staged then.
+    if (!staged && !work.diff.stamp.empty() && lacksFilter(path, stop)) work.diff.stamp.clear();
+    return work;
 }
 
 Diff GitReader::workDiff(const std::string& path, bool staged, std::stop_token stop) {
-    const std::string file = bytes(path);
-    // --ours: a file in conflict is compared with our side.
-    const Patch changed = filePatch({"diff", staged ? "--cached" : "--ours"}, {}, file, stop);
-    if (changed.text.empty() && !staged) return untracked(file, stop);
-    Diff diff = parseDiff(changed.text, changed.cut);
-    if (!staged && diff.lines.empty() && changed.text.starts_with("* Unmerged path"))
-        return note("In conflict: our side has no such file, or the file is as our side has it");
-    return diff;
+    return workPatch(bytes(path), staged, stop).diff;
 }
 
 std::vector<Ref> GitReader::refs(std::stop_token stop) {
     return parseRefs(
         text({"for-each-ref", std::format("--format={}", refFormat), "refs/heads", "refs/remotes", "refs/tags"}, stop));
+}
+
+std::string GitReader::commitToAmend(const std::stop_token& stop) {
+    const std::string head{firstLine(run({"rev-parse", "--verify", "--quiet", "HEAD^{commit}"}, stop).out)};
+    if (head.empty()) throw std::runtime_error{"There is no commit yet"};
+    if (merging(stop)) throw std::runtime_error{"A merge isn't finished: commit it first, or abort it"};
+    if (exists("CHERRY_PICK_HEAD", stop))
+        throw std::runtime_error{"A cherry-pick isn't finished: continue it in a terminal"};
+    if (exists("REVERT_HEAD", stop)) throw std::runtime_error{"A revert isn't finished: continue it in a terminal"};
+    if (rebasing(stop)) {
+        // Fine where git has stopped for just that. In a conflict the last commit isn't the one it has stopped at.
+        std::string edited;
+        std::ifstream{repository(stop).own / "rebase-merge" / "amend"} >> edited;
+        if (edited != head) throw std::runtime_error{"A rebase isn't finished: continue it in a terminal"};
+    }
+    return head;
+}
+
+LastCommit GitReader::lastCommit(std::stop_token stop) {
+    LastCommit last;
+    last.id = commitToAmend(stop);
+    const auto fields = parseNames(
+        text({"log", "-1", "-z", "--no-color", "--no-decorate", "--format=tformat:%h%x00%B", last.id}, stop));
+    if (!fields.empty()) last.shortId = fields[0];
+    if (fields.size() > 1) last.message = cleanText(fields[1]);
+
+    // One walk for all the branches; most often that is all.
+    if (!text({"rev-list", "--max-count=1", last.id, "--not", "--remotes"}, stop).empty()) return last;
+    constexpr std::string_view remoteRefs = "refs/remotes/";
+    const auto shortName = [&](std::string_view ref) { return cleanText(ref.substr(remoteRefs.size())); };
+    const std::string upstream{
+        firstLine(run({"rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"}, stop).out)};
+    if (upstream.starts_with(remoteRefs) &&
+        run({"merge-base", "--is-ancestor", last.id, upstream}, stop).exitCode == 0) {
+        last.pushed = shortName(upstream);
+        return last;
+    }
+    // "remotes/origin/main~2". It is fast, but goes by the commits' times, which may be wrong.
+    std::string name =
+        text({"name-rev", "--name-only", "--refs=refs/remotes/*", "--exclude=refs/remotes/*/HEAD", last.id}, stop);
+    name = "refs/" + name.substr(0, name.find_first_of("~^\n"));
+    if (!name.starts_with(remoteRefs))
+        name = firstLine(
+            text({"for-each-ref", "--count=1", "--format=%(refname)", "--contains=" + last.id, std::string{remoteRefs}},
+                 stop));
+    if (name.starts_with(remoteRefs)) last.pushed = shortName(name);
+    return last;
 }
 
 } // namespace git
