@@ -1,6 +1,6 @@
 -- The commits, the selected one, and the selected file's diff.
 local app = require "lib.app"
-local cells = require "views.cells"
+local pieces = require "views.pieces"
 local commit = require "lib.commit"
 local commits = require "lib.commits"
 local diff = require "views.diff"
@@ -20,7 +20,7 @@ local function detailsWidth() return look.width("commits", "commit") end
 local function commitLine(item, index)
     return row(list, index, {
         Text { item.shortId, color = "onSurfaceVariant" },
-        Text { spans = function() return cells.labels(item.labels, listWidth() // 3) end, visible = #item.labels > 0 },
+        Text { spans = function() return pieces.labels(item.labels, listWidth() // 3) end, visible = #item.labels > 0 },
         Text { item.subject, width = "fill" },
         Text { item.author, color = "onSurfaceVariant",
                width = function() return listWidth() >= 90 and 144 or 96 end,
@@ -77,9 +77,9 @@ local listPane = pane {
 local function detailsLine(item, index)
     if item.file then
         return row(details, index, {
-            cells.change(item.file.change),
-            cells.path(item.file, detailsWidth, cells.COUNTS + 5),
-            cells.counts(item.file),
+            pieces.change(item.file.change),
+            pieces.path(item.file, detailsWidth, pieces.COUNTS + 5),
+            pieces.counts(item.file),
         })
     end
     local content
@@ -90,7 +90,7 @@ local function detailsLine(item, index)
                      { item.deleted > 0 and "  -" .. item.deleted or "", color = look.deleted() } }
         end }
     elseif item.labels then
-        content = Text { spans = function() return cells.labels(item.labels, 1000) end, wrap = true }
+        content = Text { spans = function() return pieces.labels(item.labels, 1000) end, wrap = true }
     else
         content = Text { item.text, wrap = not item.oneLine, width = item.oneLine and "fill" or nil, style = item.title and "titleMedium" or nil }
     end

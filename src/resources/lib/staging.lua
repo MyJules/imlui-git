@@ -9,7 +9,7 @@ local M = {}
 
 -- The rows whose file is on its way: they still show where they were.
 local moving = {}
-function changes.arrived() moving = {} end
+changes.onArrived(function() moving = {} end)
 
 --- For a job's `failed`: shows what git said.
 function M.failed(title)

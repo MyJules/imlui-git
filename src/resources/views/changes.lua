@@ -1,5 +1,5 @@
 -- The work tree: the changed files in groups, and the selected one's diff.
-local cells = require "views.cells"
+local pieces = require "views.pieces"
 local changes = require "lib.changes"
 local diff = require "views.diff"
 local look = require "lib.look"
@@ -16,10 +16,10 @@ return {
         view = "changes", part = "files", cursor = changes.cursor, loader = changes.status, itemHeight = 16,
         model = changes.rows,
         delegate = function(item, index)
-            if item.header then return cells.heading(item) end
+            if item.header then return pieces.heading(item) end
             return row(files, index, {
-                cells.change(item.change),
-                cells.path(item, function() return look.width("changes", "files") end, 4),
+                pieces.change(item.change),
+                pieces.path(item, function() return look.width("changes", "files") end, 4),
             })
         end,
         title = function()

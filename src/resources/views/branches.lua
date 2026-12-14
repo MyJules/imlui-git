@@ -1,6 +1,6 @@
 -- Branches, remote branches and tags, each with its last commit.
 local branches = require "lib.branches"
-local cells = require "views.cells"
+local pieces = require "views.pieces"
 local format = require "lib.format"
 local look = require "lib.look"
 local pane = require "views.pane"
@@ -17,7 +17,7 @@ return {
         model = branches.rows,
         delegate = function(item, index)
             local ref = item.ref
-            if not ref then return cells.heading(item) end
+            if not ref then return pieces.heading(item) end
             return row(list, index, {
                 Text { ref.current and "*" or "", width = 8, color = "primary" },
                 Text { ref.name, width = function() return wide() and look.columns() // 3 * 8 or "fill" end,
