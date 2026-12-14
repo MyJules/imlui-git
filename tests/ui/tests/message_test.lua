@@ -51,5 +51,5 @@ test("the message follows the pane's width", function(t)
 end)
 
 test("a date the system doesn't know is still shown", function()
-    expect(format.date(99999999999)):eq("@99999999999, now")
+    expect(format.date(999999999999999999)):eq("@999999999999999999, now")
 end)

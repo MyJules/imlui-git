@@ -12,6 +12,7 @@ module;
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if defined(__APPLE__)
