@@ -7,6 +7,7 @@ import std;
 
 import git.branching;
 import git.change_lock;
+import git.committing;
 import git.disk;
 import git.file_diffs;
 import git.history;
@@ -16,12 +17,12 @@ import git.messages;
 import git.overwriting;
 import git.parse;
 import git.path_text;
-import git.pick_lines;
 import git.revert;
 import git.pushing;
 import git.queries;
 import git.runner;
 import git.source;
+import git.staging;
 import git.stash_part;
 import git.text_pieces;
 import git.types;
@@ -80,9 +81,6 @@ public:
     std::string finish(const std::function<void()>& waits) { return m_changes.finish(waits); }
 
 private:
-    /// `amended`: the commit to replace.
-    std::string writeCommit(const std::string& message, const std::optional<std::string>& amended,
-                            const std::stop_token& stop);
     /// What git calls the stash `id` now: "stash@{2}".
     std::string stashName(const std::string& id);
     void drop(const std::string& id);
@@ -108,11 +106,7 @@ private:
     std::string without(const std::string& id, std::vector<Changed> files, const Rewrites& left);
     /// Writes those that are still as they were. Returns the others.
     std::vector<std::string> rewrite(const Rewrites& files);
-    /// Puts the version of a file in the index that has only some `lines` of its diff staged, or unstaged.
-    void pick(const std::string& path, const std::string& stamp, const std::vector<int>& lines, bool staged);
 
-    void add(const std::vector<std::string>& names);
-    void reset(const std::vector<std::string>& names);
     /// What a revert would do with files as they are now.
     std::vector<RevertFile> toRevert(const std::vector<std::string>& names, bool staged, const std::stop_token& stop);
     /// Deletes files if they are untracked, and the folders that leaves empty. Adds why it couldn't to `said`.
@@ -133,16 +127,6 @@ namespace git {
 namespace {
 
 namespace fs = std::filesystem;
-
-/// Whether a file has lines as git writes them around a conflict.
-bool hasMarkers(const fs::path& path) {
-    std::error_code ec;
-    if (!fs::is_regular_file(fs::symlink_status(path, ec))) return false;
-    std::ifstream file{path, std::ios::binary};
-    for (std::string line; std::getline(file, line);)
-        if (line.starts_with("<<<<<<< ") || line.starts_with("||||||| ") || line.starts_with(">>>>>>> ")) return true;
-    return false;
-}
 
 /// A folder among git's own for files that are needed for a moment, as an index of one's own.
 class Scratch {
@@ -183,6 +167,35 @@ Diff GitProgram::workDiff(const std::string& path, bool staged, std::stop_token 
 std::vector<Ref> GitProgram::refs(std::stop_token stop) { return listRefs(m_git, stop); }
 LastCommit GitProgram::lastCommit(std::stop_token stop) { return git::lastCommit(m_git, stop); }
 Signs GitProgram::signs(std::stop_token stop) { return signsOf(m_git, stop); }
+
+void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
+    m_changes.run(stop, "staging", [&] { git::stage(m_git, paths); });
+}
+void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
+    m_changes.run(stop, "unstaging", [&] { git::unstage(m_git, paths); });
+}
+void GitProgram::stageAll(std::stop_token stop) {
+    m_changes.run(stop, "staging", [&] { git::stageAll(m_git); });
+}
+void GitProgram::unstageAll(std::stop_token stop) {
+    m_changes.run(stop, "unstaging", [&] { git::unstageAll(m_git); });
+}
+void GitProgram::stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                            std::stop_token stop) {
+    m_changes.run(stop, "staging", [&] { pickLinesOf(m_git, path, stamp, lines, Section::Unstaged); });
+}
+void GitProgram::unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                              std::stop_token stop) {
+    m_changes.run(stop, "unstaging", [&] { pickLinesOf(m_git, path, stamp, lines, Section::Staged); });
+}
+
+std::string GitProgram::makeCommit(const std::string& message, std::stop_token stop) {
+    return m_changes.run(stop, "the commit", [&] { return git::makeCommit(m_git, message); }, message);
+}
+std::string GitProgram::amend(const std::string& id, const std::string& message, std::stop_token stop) {
+    return m_changes.run(stop, "the commit", [&] { return git::amend(m_git, id, message); }, message);
+}
+std::string GitProgram::preparedMessage(std::stop_token stop) { return git::preparedMessage(m_git, stop); }
 
 void GitProgram::fetch(bool all, const Progress& progress, std::stop_token stop) {
     m_changes.runStoppable(
@@ -233,72 +246,6 @@ void GitProgram::deleteBranch(RefKind kind, const std::string& name, const std::
         m_changes.run(stop, "deleting a branch", [&] { git::deleteBranch(m_git, name, id); });
     else
         throw std::runtime_error{"A tag is no branch"};
-}
-
-void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
-    m_changes.run(stop, "staging", [&] {
-        const std::vector<std::string> conflicted = conflicts(m_git);
-        std::vector<std::string> names;
-        for (const std::string& path : paths) {
-            names.push_back(gitPath(path));
-            if (std::ranges::contains(conflicted, names.back()) &&
-                hasMarkers(m_git.repository().root / pathOf(names.back())))
-                throw std::runtime_error{path + " still has conflict markers"};
-        }
-        add(names);
-    });
-}
-
-void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
-    m_changes.run(stop, "unstaging", [&] {
-        const std::vector<std::string> conflicted = conflicts(m_git);
-        std::vector<std::string> names;
-        for (const std::string& path : paths) {
-            names.push_back(gitPath(path));
-            // The versions to choose from would be gone.
-            if (std::ranges::contains(conflicted, names.back())) throw std::runtime_error{path + " is in conflict"};
-        }
-        reset(names);
-    });
-}
-
-void GitProgram::stageAll(std::stop_token stop) {
-    m_changes.run(stop, "staging", [&] {
-        if (conflicts(m_git).empty()) return m_git.changeOrThrow({"add", "--all"});
-        std::vector<std::string> names;
-        for (const WorkFile& file : workFiles(m_git, Untracked::ByFolder)) {
-            if (!file.unstaged || file.unstaged == Change::Conflicted) continue;
-            names.push_back(file.path);
-            if (file.unstaged == Change::Renamed) names.push_back(file.oldPath);
-        }
-        add(names);
-    });
-}
-
-void GitProgram::unstageAll(std::stop_token stop) {
-    m_changes.run(stop, "unstaging", [&] {
-        std::vector<std::string> names;
-        for (const WorkFile& file : workFiles(m_git, Untracked::None)) {
-            if (!file.staged || file.unstaged == Change::Conflicted) continue;
-            names.push_back(file.path);
-            if (!file.oldPath.empty()) names.push_back(file.oldPath);
-        }
-        reset(names);
-    });
-}
-
-void GitProgram::add(const std::vector<std::string>& names) {
-    if (!names.empty())
-        m_git.changeOrThrow({"--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"},
-                            pathspecs(names));
-}
-
-void GitProgram::reset(const std::vector<std::string>& names) {
-    // Never without names: git would forget that a merge is going on.
-    if (!names.empty())
-        m_git.changeOrThrow(
-            {"--literal-pathspecs", "reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"},
-            pathspecs(names));
 }
 
 std::vector<RevertFile> GitProgram::toRevert(const std::vector<std::string>& names, bool staged,
@@ -357,7 +304,7 @@ void GitProgram::revert(const RevertPlan& plan, std::stop_token stop) {
         if (!forgotten.empty() || !restored.empty()) m_git.changeOrThrow({"update-index", "--force-write-index"});
         if (!forgotten.empty())
             m_git.changeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs(forgotten));
-        this->reset(reset);
+        resetFiles(m_git, reset);
 
         std::string said; // why it didn't work
         // Before the others, which may need their place.
@@ -419,95 +366,6 @@ std::string GitProgram::restore(const std::vector<std::string>& names, bool stag
     append(arguments, Arguments{"--pathspec-from-file=-", "--pathspec-file-nul"});
     const wrap::Output output = m_git.change(std::move(arguments), pathspecs(names));
     return output.exitCode == 0 ? "" : output.out;
-}
-
-std::string GitProgram::makeCommit(const std::string& message, std::stop_token stop) {
-    return writeCommit(message, {}, stop);
-}
-
-std::string GitProgram::amend(const std::string& id, const std::string& message, std::stop_token stop) {
-    return writeCommit(message, id, stop);
-}
-
-std::string GitProgram::writeCommit(const std::string& message, const std::optional<std::string>& amended,
-                                    const std::stop_token& stop) {
-    const auto commit = [&] {
-        if (amended && commitToAmend(m_git) != *amended)
-            throw std::runtime_error{"The last commit is another one by now: look at it again"};
-        requireNoConflicts(m_git);
-        // The message is UTF-8, whatever the user's config says of those typed elsewhere.
-        Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "commit", "--quiet", "--file=-", "--cleanup=whitespace"};
-        if (amended) {
-            arguments.emplace_back("--amend");
-            // git wouldn't change just the message of a commit that is empty already.
-            if (nothingStaged(m_git)) arguments.emplace_back("--allow-empty");
-        }
-        m_git.changeOrThrow(std::move(arguments), message);
-        return firstLine(m_git.readText({"rev-parse", "--short", "HEAD"}));
-    };
-    return m_changes.run(stop, "the commit", commit, message);
-}
-
-void GitProgram::stageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
-                            std::stop_token stop) {
-    m_changes.run(stop, "staging", [&] { pick(path, stamp, lines, false); });
-}
-
-void GitProgram::unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
-                              std::stop_token stop) {
-    m_changes.run(stop, "unstaging", [&] { pick(path, stamp, lines, true); });
-}
-
-void GitProgram::pick(const std::string& path, const std::string& stamp, const std::vector<int>& lines, bool staged) {
-    const std::string name = gitPath(path);
-    const auto changed = [&] { return std::runtime_error{path + " has changed since: look at it again"}; };
-    const std::runtime_error whole{"Of " + path + " only all can be staged or unstaged"};
-    if (stamp.empty()) throw whole;
-    const WorkPatch work = workPatch(m_git, name, sectionOf(staged));
-    const auto file = patchFile(work.text);
-    if (work.diff.stamp != stamp || !file) throw changed();
-
-    // What the index has has to be the diff's one side: "H 100644 id 0<tab>path", "H" without any flag.
-    const std::string &inIndex = staged ? file->newMode : file->oldMode,
-                      &other = staged ? file->oldMode : file->newMode;
-    const std::string& id = staged ? file->newId : file->oldId;
-    bool known = false;
-    for (const std::string& entry : parseNames(m_git.readText({"ls-files", "--stage", "-v", "-z", "--", name}))) {
-        if (!entry.ends_with("\t" + name)) continue;
-        known = true;
-        if (!entry.starts_with("H ")) throw std::runtime_error{"git is told not to look at " + path};
-        // One that was only named to git has an entry too, of an empty file.
-        if (inIndex.empty() ? staged || work.untracked : !entry.contains(" " + id + " ")) throw changed();
-    }
-    if (!known && !inIndex.empty()) throw whole; // the diff is of a file in the folder that this one replaces
-    if (work.untracked && !ignoredOf(m_git, {name}).empty()) throw std::runtime_error{"git is told to ignore " + path};
-
-    // The new file is written as it is, rather than by `git apply`: that has no say then in line ends, filters and
-    // whitespace, by the user's config or the attributes, nor does it have to find the place again.
-    const std::string old = file->oldMode.empty() ? "" : m_git.readText({"cat-file", "blob", file->oldId});
-    const std::string now = pickLines(old, work.text, lines, sectionOf(staged));
-    if (now.empty() && other.empty())
-        return m_git.changeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs({name}));
-    const std::string blob = firstLine(m_git.changeText({"hash-object", "-w", "--stdin"}, now));
-    std::string mode = inIndex.empty() ? other : inIndex;
-    if (work.untracked && isOff(setting(m_git, "core.fileMode"))) mode = "100644"; // as `git add`
-    Arguments arguments{"update-index", "--add"};
-    // As `git add` a file takes the place of a folder that is gone. Nothing staged has to give way to one that returns.
-    if (!staged) arguments.emplace_back("--replace");
-    append(arguments, Arguments{"--cacheinfo", std::format("{},{},{}", mode, blob, name)});
-    m_git.changeOrThrow(std::move(arguments));
-}
-
-std::string GitProgram::preparedMessage(std::stop_token stop) {
-    const fs::path own = m_git.repository(stop).own;
-    for (const std::string_view name : {"MERGE_MSG", "SQUASH_MSG"}) {
-        std::ifstream file{own / name, std::ios::binary};
-        if (!file) continue;
-        const std::string message{std::istreambuf_iterator{file}, {}};
-        // Without the lines that only explain.
-        return cleanText(m_git.change({"stripspace", "--strip-comments"}, message, wrap::Errors::Apart).out);
-    }
-    return {};
 }
 
 // Stashes
@@ -828,7 +686,7 @@ Unstashed GitProgram::unstash(const std::string& id, bool keep, std::stop_token 
         // Only when nothing is staged: git empties the index first, and leaves it so if the files can't be brought
         // back.
         bool byGit = nothingStaged(m_git) && again.size() < all;
-        reset(named);
+        resetFiles(m_git, named);
         wrap::Output output = apply(byGit);
         if (byGit && output.exitCode != 0 && output.out.contains("without --index")) {
             byGit = false;
