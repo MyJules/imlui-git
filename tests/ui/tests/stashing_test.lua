@@ -21,13 +21,7 @@ local function stash(t)
 end
 
 -- The calls that changed stashes since the last time.
-local function made()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("[sS]tash") and not call:find("^commit") then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
+local function made() return steps.calls("stash", "unstash", "dropStash") end
 
 test("z stashes what is changed, with a message or without", function(t)
     open(t, 120, 30)
@@ -196,7 +190,8 @@ test("a part fits in small screens, with a long path and with a problem", functi
         steps.press(t, "Tab")
         steps.press(t, "Down")
         steps.press(t, "Space")
-        fake:fail("stash", "What is staged can't be stashed alone:\n  a: a submodule\n  b: a submodule\n  c: a submodule")
+        fake:fail("stash",
+            "What is staged can't be stashed alone:\n  a: a submodule\n  b: a submodule\n  c: a submodule")
         steps.press(t, "Enter")
         steps.says(t, "What is staged can't be stashed alone:")
         steps.says(t, "Only what is staged")
@@ -306,4 +301,32 @@ test("not in a merge, nor before the first commit", function(t)
     steps.press(t, "F5", "Z")
     steps.says(t, "Finish the merge first")
     expect(s.box):eq("")
+end)
+
+test("a stash is brought back once, however often Space is pressed", function(t)
+    open(t, 100, 30)
+    stash(t)
+    steps.press(t, "Shift+Z")
+    made()
+    fake:hold("unstash")
+    t:press("Space", "Space", "A")
+    t:frames(3)
+    fake:release()
+    steps.settle(t)
+    expect(made()):eq("unstash 57a5")
+    expect(s.box):eq("")
+end)
+
+test("the untracked files are taken only if that is ticked, or if nothing else is there", function(t)
+    open(t, 100, 30)
+    local new = { path = "new.txt", oldPath = "", unstaged = "untracked" }
+    fake:setFiles({ new }, {})
+    steps.press(t, "F5")
+    steps.press(t, "Z")
+    steps.says(t, "1 untracked file.")
+    steps.press(t, "Escape")
+    fake:setFiles({ new, { path = "a.txt", oldPath = "", unstaged = "modified" } }, {})
+    steps.press(t, "F5")
+    steps.press(t, "Z")
+    steps.says(t, "1 changed file. 1 untracked file stays.")
 end)

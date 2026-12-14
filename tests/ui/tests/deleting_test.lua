@@ -4,13 +4,7 @@ local steps = require "steps"
 local s = app.state
 
 -- The calls that deleted something since the last time.
-local function deleted()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("^deleteBranch") then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
+local function deleted() return steps.calls("deleteBranch") end
 
 -- On feature/search in the branches.
 local function open(t)

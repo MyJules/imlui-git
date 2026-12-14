@@ -1,10 +1,11 @@
 -- The commit being written, a new one or the last one amended: its message, which stays until the commit is made, and
 -- what came of it.
-local app = require "lib.app"
+local box = require "lib.box"
 local changes = require "lib.changes"
 local format = require "lib.format"
 local repo = require "lib.repo"
 local staging = require "lib.staging"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = state { summary = "", description = "", amending = false, committing = false, problem = "",
@@ -36,11 +37,9 @@ local function turnTo(amending)
     other = now
 end
 
-local CONFLICT = "A conflict is left: resolve it in an editor, then mark it with Space."
-
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()
-    if changes.count("Conflicts") > 0 then return CONFLICT end
+    if changes.conflict() then return changes.conflict() end
     if changes.count("Staged") > 0 or repo.isMerging() then return nil end
     if #changes.rows() == 0 then return "Nothing to commit: the work tree is clean." end
     return "Nothing is staged: Space stages a file, a all of them."
@@ -49,8 +48,7 @@ end
 --- Why the last commit can't be amended, nil if it can.
 function M.amendObstacle()
     if repo.isEmpty() then return "There is no commit to amend yet." end
-    if repo.unfinished() then return repo.unfinished() end
-    return changes.count("Conflicts") > 0 and CONFLICT or nil
+    return repo.unfinished() or changes.conflict()
 end
 
 --- What will be committed: "3 files on main".
@@ -63,8 +61,9 @@ function M.what()
         if info.head ~= last.id and not M.committing then
             return "The last commit is another one by now: close this, and A shows it. The text stays."
         end
-        return ("Commit %s on %s%s"):format(last.shortId, info.branch ~= "" and info.branch or "no branch",
-            staged == 0 and ": only its message changes." or (", with %s added."):format(format.count(staged, "staged file")))
+        local how = ": only its message changes."
+        if staged > 0 then how = (", with %s added."):format(format.count(staged, "staged file")) end
+        return ("Commit %s on %s%s"):format(last.shortId, info.branch ~= "" and info.branch or "no branch", how)
     end
     local files = format.count(staged, "file")
     if repo.isMerging() then files = "The merge, " .. files end
@@ -86,19 +85,17 @@ function M.warning()
     return table.concat(out, " ")
 end
 
-local function say(text) snackbar(text, { duration = 6000 }) end
-
 -- Whether something is at work that has to end first, which is said then. For a commit of the same kind its box shows.
 local function isTaken(amending)
-    if not M.committing then return work.isTaken() end
-    if M.amending == amending then app.state.box = "commit" else say(work.doing() .. ": wait for it") end
+    if not M.committing then return repo.isTaken() end
+    if M.amending == amending then box.open "commit" else tell.why(work.doing() .. ": wait for it") end
     return true
 end
 
 local function show()
     M.problem = ""
     changes.status.stale, repo.info.stale = true, true
-    app.state.box = "commit"
+    box.open "commit"
     commitSummary:focus()
 end
 
@@ -106,7 +103,7 @@ end
 function M.open()
     if isTaken(false) then return end
     local obstacle = not staging.isBusy() and M.obstacle()
-    if obstacle then return say(obstacle) end
+    if obstacle then return tell.why(obstacle) end
     turnTo(false)
     if isUntouched() then
         fill ""
@@ -121,7 +118,7 @@ end
 function M.amend()
     if isTaken(true) then return end
     local obstacle = M.amendObstacle()
-    if obstacle then return say(obstacle) end
+    if obstacle then return tell.why(obstacle) end
     turnTo(true)
     M.reading = true -- what is typed until it is there is no command
     show()
@@ -131,7 +128,7 @@ function M.amend()
         if isUntouched() or trim(M.summary .. M.description) == "" then
             fill(commit.message)
             writtenFor = nil
-            if app.state.box == "commit" then commitSummary:focus() end
+            if box.isOpen "commit" then commitSummary:focus() end
         elseif last.id ~= commit.id then -- what was typed isn't thrown away
             prepare(commit.message)
             writtenFor = writtenFor or last.shortId
@@ -139,8 +136,8 @@ function M.amend()
         last = commit
     end, function(text)
         M.reading = false
-        if M.amending and app.state.box == "commit" then app.state.box = "" end
-        say(tostring(text))
+        if M.amending then box.close "commit" end
+        tell.why(tostring(text))
     end)
 end
 
@@ -164,17 +161,17 @@ function M.commit()
     if M.amending and isUntouched() then message = last.message end -- the two fields may not hold it as it was
     local function failed(text)
         M.committing, M.problem = false, text
-        app.state.box = "commit"
+        box.open "commit"
         commitButton:focus() -- Enter tries again
     end
     work.run {
-        doing = M.amending and "Amending" or "Committing",
+        doing = M.amending and "Amending" or "Committing", movesHead = true,
         ask = function() return M.amending and git:amend(last.id, message) or git:makeCommit(message) end,
         done = function(id)
             M.committing = false
             if M.amending then writtenFor = nil end
             fill ""
-            if app.state.box == "commit" then app.state.box = "" end
+            box.close "commit"
             snackbar(("%s %s: %s"):format(M.amending and "Amended" or "Committed", id, summary))
             turnTo(false)
         end,

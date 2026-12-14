@@ -1,6 +1,7 @@
 -- What is changed elsewhere, in an editor or another terminal, shows by itself: git:signs() is asked now and then, and
 -- what its answer says is others is read again.
 local app = require "lib.app"
+local box = require "lib.box"
 local changes = require "lib.changes"
 local loader = require "lib.loader"
 local work = require "lib.work"
@@ -16,7 +17,7 @@ local asking, waiting -- the future, or the timer for the next one; none of them
 local own = false     -- whether the app made a change after `known`, and has read all again
 
 -- What is asked in these boxes is about what shows under them.
-local function inQuestion() return s.box == "question" or s.box == "branch" end
+local function inQuestion() return box.isOpen "question" or box.isOpen "branch" end
 
 local function compare(signs)
     if not known or own then

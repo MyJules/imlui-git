@@ -1,4 +1,6 @@
 -- Text in a terminal's columns: some characters take two.
+local look = require "lib.look"
+
 local M = {}
 
 local CHARACTER = "[\0-\x7F\xC2-\xFD][\x80-\xBF]*"
@@ -8,7 +10,7 @@ local widths = {}
 local function widthOf(character)
     local width = widths[character]
     if not width then
-        width = #character == 1 and 1 or textSize(character) // 8
+        width = #character == 1 and 1 or textSize(character) // look.COLUMN
         widths[character] = width
     end
     return width
@@ -73,13 +75,13 @@ end
 --- after the first start with.
 function M.wrap(text, columns, hang)
     columns = math.max(2, columns) -- a wide character
-    if not hang or #hang > columns // 2 then hang = "" end
+    if not hang or #hang > columns // 2 or columns - #hang < 2 then hang = "" end
     local lines = {}
     while true do
         local bytes = fitting(text, columns)
         if bytes == #text then break end
-        local line, next = text:sub(1, bytes), text:match("^" .. CHARACTER, bytes + 1)
-        if next ~= " " and widthOf(next) < 2 then line = line:match("^(.*%S)%s") or line end
+        local line, after = text:sub(1, bytes), text:match("^" .. CHARACTER, bytes + 1)
+        if after ~= " " and widthOf(after) < 2 then line = line:match("^(.*%S)%s") or line end
         lines[#lines + 1] = line
         text = hang .. text:sub(#line + 1):gsub("^%s+", "")
     end

@@ -1,14 +1,35 @@
 -- What the arrows move in a list: its current row, or, in text that is only read, the view.
+local look = require "lib.look"
+
+local UNSEEN = 10 -- rows: a guess for a list that isn't on the screen yet
+
+---@class Cursor
+---@field index integer?  the current row, nil when it only moves the view
+---@field list any  the ListView; the view sets it
+---@field reveal fun()  brings the current row into view
+---@field move fun(by: integer)
+---@field page fun(by: integer)
+---@field first fun()
+---@field last fun()
+
+---@class RowCursor: Cursor
+---@field index integer
+---@field item fun(): any  the current row's, nil in an empty list
+---@field to fun(index: integer)  to this row, or the next one there is to be on
+---@field rows fun(): integer  how many rows show at once
+---@field find fun(is: (fun(item: any): any), otherwise?: integer)  to the first row that `is` it, else to `otherwise`
+
 local M = {}
 
 local function rowsIn(list)
     local rect = list and rectOf(list)
-    return rect and rect.height // 16 or 10
+    return rect and rect.height // look.ROW or UNSEEN
 end
 
 --- A list's current row. `items()` gives the rows; `.header` ones are passed over.
+---@return RowCursor
 function M.row(items)
-    local c = { index = 1 } -- list: the ListView, which its view sets
+    local c = { index = 1 }
 
     function c.item() return items()[c.index] end
 
@@ -18,7 +39,6 @@ function M.row(items)
         if c.list then c.list:positionViewAtIndex(top == 1 and 1 or c.index, "contain") end
     end
 
-    --- To row `index`, or the next one there is to be on.
     function c.to(index)
         local all = items()
         local way = index < c.index and -1 or 1
@@ -34,13 +54,11 @@ function M.row(items)
     end
 
     function c.move(by) c.to(c.index + by) end
-    --- How many rows show at once.
     function c.rows() return rowsIn(c.list) end
     function c.page(by) c.move(by * math.max(1, c.rows() - 1)) end
     function c.first() c.to(1) end
     function c.last() c.to(#items()) end
 
-    --- To the row for which `is(row)`, else to row `otherwise`.
     function c.find(is, otherwise)
         for i, item in ipairs(items()) do
             if is(item) then return c.to(i) end
@@ -51,6 +69,7 @@ function M.row(items)
 end
 
 --- The view of a text of `count()` lines.
+---@return Cursor
 function M.view(count)
     local c = {}
     local function to(line)

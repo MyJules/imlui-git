@@ -20,7 +20,7 @@ local function rowsOf(details, width)
     add { label = "Author", text = ("%s <%s>"):format(commit.author, commit.email), oneLine = true }
     add { label = "Date", text = format.date(commit.time) }
     add { label = "Commit", text = commit.id, oneLine = true }
-    if #commit.parents > 1 and app.state.ref ~= commits.STASHES then -- how git keeps one is of no interest
+    if #commit.parents > 1 and not commits.hasStashes() then -- how git keeps one is of no interest
         local parents = {}
         for i, id in ipairs(commit.parents) do parents[i] = id:sub(1, #commit.shortId) end
         add { label = "Merges", text = table.concat(parents, " ") }
@@ -41,7 +41,7 @@ end
 
 local rows, width = {}, 0
 
--- Makes the rows again, for another width or what a reload brought: the selected file stays the one, wherever it is now.
+-- Makes the rows again, for another width or what a reload brought: the same file stays selected, wherever it is now.
 local function rebuild()
     local was, index = M.cursor.item(), M.cursor.index
     rows = rowsOf(M.details.value, width)
@@ -97,6 +97,7 @@ function M.hasFiles() return isRead() and #M.details.value.files > 0 end
 function M.toFiles() M.cursor.find(function(row) return row.file end, 1) end
 
 --- The selected file, or nil.
+---@return table?
 function M.file()
     local row = isRead() and M.cursor.item()
     return row and row.file or nil

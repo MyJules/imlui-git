@@ -1,34 +1,15 @@
 -- Reverting in the list of changes: always asked first.
 local app = require "lib.app"
-local changes = require "lib.changes"
+local question = require "lib.question"
 local steps = require "steps"
 
 -- What was asked of git that changes something.
-local function writes()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("^revert ") or call:find("stage", 1, true) == 1 then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
-
-local function to(t, title, path)
-    changes.cursor.find(function(row) return row.section == title and (not path or row.path == path) end)
-    t:frames(2)
-end
+local function writes() return steps.calls("revert ", "stage") end
 
 local function open(t, columns, rows)
     steps.start(t, columns, rows)
     steps.press(t, "F3")
     writes()
-end
-
-local function section(title)
-    local out = {}
-    for _, row in ipairs(changes.rows()) do
-        if row.section == title then out[#out + 1] = row.path end
-    end
-    return table.concat(out, " ")
 end
 
 -- What the box says, as one line.
@@ -47,7 +28,7 @@ end
 
 test("r asks first, and Enter and Esc change nothing", function(t)
     open(t)
-    to(t, "Not staged", "docs/notes.md")
+    steps.toFile(t, "Not staged", "docs/notes.md")
     for _, key in ipairs { "Enter", "Escape" } do
         steps.press(t, "R")
         expectAsked(t, "Revert the file?", "docs/notes.md", "It goes back to the last commit and loses its changes.",
@@ -64,16 +45,16 @@ end)
 
 test("a file that isn't staged goes back, and the next one is selected", function(t)
     open(t)
-    to(t, "Not staged")
+    steps.toFile(t, "Not staged")
     steps.press(t, "R")
     expectAsked(t, "src/app/window.cppm", "It loses the changes that aren't staged. What is staged of it stays.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert not staged: back src/app/window.cppm; gone ")
-    expect(section "Staged"):contains("src/app/window.cppm")
-    expect(section "Not staged"):eq("src/search/finder.cppm docs/notes.md tests/old_test.cpp")
+    expect(steps.section "Staged"):contains("src/app/window.cppm")
+    expect(steps.section "Not staged"):eq("src/search/finder.cppm docs/notes.md tests/old_test.cpp")
     expect(steps.current(t)):contains("M src/search/finder.cppm")
 
-    to(t, "Not staged", "tests/old_test.cpp")
+    steps.toFile(t, "Not staged", "tests/old_test.cpp")
     steps.press(t, "R")
     expectAsked(t, "It comes back as it was committed.")
     expect(asked(t):find("undone", 1, true)):eq(nil) -- nothing is lost
@@ -83,7 +64,7 @@ end)
 
 test("an untracked file or folder is deleted, and the question says so", function(t)
     open(t)
-    to(t, "Untracked", "zażółć gęślą.txt")
+    steps.toFile(t, "Untracked", "zażółć gęślą.txt")
     steps.says(t, "r delete")
     steps.press(t, "R")
     expectAsked(t, "Delete the file?", "zażółć gęślą.txt", "It is deleted: git has no copy of it.")
@@ -93,7 +74,8 @@ test("an untracked file or folder is deleted, and the question says so", functio
 
     fake:setFiles({ { path = "new/", unstaged = "untracked" } }, {})
     steps.press(t, "F5", "R")
-    expectAsked(t, "Delete the folder?", "new/", "2 files in it are deleted: git has no copy of them.", "Ignored files stay.")
+    expectAsked(t, "Delete the folder?", "new/", "2 files in it are deleted: git has no copy of them.",
+        "Ignored files stay.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert not staged: back ; gone new/one, new/two")
     steps.says(t, "Nothing to commit")
@@ -101,12 +83,12 @@ end)
 
 test("a staged file goes back to the last commit, with what isn't staged of it", function(t)
     open(t)
-    to(t, "Staged")
+    steps.toFile(t, "Staged")
     steps.press(t, "R")
     expectAsked(t, "It goes back to the last commit: what is staged of it is lost, and what isn't staged too.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert staged: back src/app/window.cppm; gone ")
-    expect(section "Not staged"):eq("src/search/finder.cppm docs/notes.md tests/old_test.cpp")
+    expect(steps.section "Not staged"):eq("src/search/finder.cppm docs/notes.md tests/old_test.cpp")
 
     expect(steps.current(t)):contains("A src/new_page.cppm")
     steps.press(t, "R")
@@ -116,10 +98,11 @@ test("a staged file goes back to the last commit, with what isn't staged of it",
 
     steps.press(t, "R")
     expectAsked(t, "Revert the file?", "src/find.cppm → src/search/finder.cppm",
-        "The new file isn't in the last commit, so it is deleted, with what isn't staged. The old one comes back as it was committed.")
+        "The new file isn't in the last commit, so it is deleted, with what isn't staged. "
+            .. "The old one comes back as it was committed.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert staged: back src/find.cppm; gone src/search/finder.cppm")
-    expect(section "Staged"):eq("")
+    expect(steps.section "Staged"):eq("")
 end)
 
 test("a file in conflict is refused, and R leaves it alone", function(t)
@@ -142,28 +125,31 @@ test("Shift+R reverts all that isn't staged, then all that is", function(t)
     open(t, 100, 30)
     steps.says(t, "R revert all")
     steps.press(t, "Shift+R")
-    expectAsked(t, "Revert all that isn't staged?", "3 files lose their changes that aren't staged. 1 deleted file comes back.",
+    expectAsked(t, "Revert all that isn't staged?",
+        "3 files lose their changes that aren't staged. 1 deleted file comes back.",
         "2 untracked files are deleted", "What is staged stays.", "Left alone: src/merge/both.cppm (in conflict).")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert not staged: back src/app/window.cppm, src/search/finder.cppm, docs/notes.md, "
         .. "tests/old_test.cpp; gone scratch.txt, zażółć gęślą.txt")
-    expect(section "Not staged" .. section "Untracked"):eq("")
-    expect(section "Staged"):eq("src/app/window.cppm src/new_page.cppm src/search/finder.cppm")
+    expect(steps.section "Not staged" .. steps.section "Untracked"):eq("")
+    expect(steps.section "Staged"):eq("src/app/window.cppm src/new_page.cppm src/search/finder.cppm")
 
     steps.press(t, "Shift+R")
-    expectAsked(t, "Revert all that is staged?", "3 files go back to the last commit", "1 of them isn't in it and is deleted.")
+    expectAsked(t, "Revert all that is staged?", "3 files go back to the last commit",
+        "1 of them isn't in it and is deleted.")
     steps.press(t, "Tab", "Enter")
     expect(writes()):eq("revert staged: back src/app/window.cppm, src/find.cppm; gone src/new_page.cppm, "
         .. "src/search/finder.cppm")
-    expect(section "Staged"):eq("")
-    expect(section "Conflicts"):eq("src/merge/both.cppm")
+    expect(steps.section "Staged"):eq("")
+    expect(steps.section "Conflicts"):eq("src/merge/both.cppm")
 end)
 
 test("submodules and other repositories are left alone", function(t)
     open(t, 100, 30)
-    fake:setFiles({ { path = "library", unstaged = "modified" }, { path = "a.txt", staged = "modified" } }, { "library" })
+    fake:setFiles({ { path = "library", unstaged = "modified" }, { path = "a.txt", staged = "modified" } },
+        { "library" })
     steps.press(t, "F5")
-    to(t, "Not staged")
+    steps.toFile(t, "Not staged")
     steps.press(t, "R")
     expect(app.state.box):eq("")
     steps.says(t, "Left alone: library (a submodule).")
@@ -177,7 +163,7 @@ end)
 
 test("what git says is shown", function(t)
     open(t)
-    to(t, "Not staged", "docs/notes.md")
+    steps.toFile(t, "Not staged", "docs/notes.md")
     fake:fail("revert ", "failed to write\nthe disk is full")
     steps.press(t, "R")
     steps.press(t, "Tab", "Enter")
@@ -185,7 +171,7 @@ test("what git says is shown", function(t)
     steps.says(t, "the disk is full")
     steps.press(t, "Escape")
     fake:mend()
-    expect(section "Not staged"):contains("docs/notes.md")
+    expect(steps.section "Not staged"):contains("docs/notes.md")
 end)
 
 test("in 60 columns the questions and the keys show whole", function(t)
@@ -199,13 +185,36 @@ test("in 60 columns the questions and the keys show whole", function(t)
         steps.press(t, "Escape")
         expect(steps.line(t, 16)):contains("Ctrl+Q quit")
     end
-    to(t, "Staged")
+    steps.toFile(t, "Staged")
     steps.press(t, "R")
     fits("src/app/window.cppm", "This can't be undone.", "Revert")
-    to(t, "Staged", "src/search/finder.cppm")
+    steps.toFile(t, "Staged", "src/search/finder.cppm")
     fake:startMerge()
     steps.press(t, "F5", "R")
     fits("src/find.cppm", "What the merge brought is lost as well.", "This can't be undone.")
     steps.press(t, "Shift+R")
     fits("3 files lose", "2 untracked files are deleted", "This can't be undone.", "Revert all")
+end)
+
+test("long paths leave room for what a question warns of, and the rest of a long text scrolls", function(t)
+    open(t, 60, 16)
+    local folder = ("folder/"):rep(20)
+    fake:setFiles({ { path = folder .. "new.txt", oldPath = folder .. "old.txt", staged = "renamed" } }, {})
+    steps.press(t, "F5")
+    steps.press(t, "R")
+    steps.says(t, "folder/old.txt")
+    steps.says(t, "This can't be undone.")
+    steps.says(t, "Cancel     Revert")
+    steps.press(t, "Escape")
+    for _ = 1, 2 do -- from its start each time
+        question.ask { title = "Sure?", text = ("a line\n"):rep(20) .. "the last one", answers = {} }
+        steps.settle(t)
+        steps.says(t, "a line")
+        steps.saysNot(t, "the last one")
+        steps.says(t, "PgUp PgDn show the rest")
+        steps.says(t, "Cancel")
+        steps.press(t, "PageDown", "PageDown", "PageDown", "PageDown")
+        steps.says(t, "the last one")
+        steps.press(t, "Escape")
+    end
 end)

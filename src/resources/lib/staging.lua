@@ -2,21 +2,25 @@
 local app = require "lib.app"
 local changes = require "lib.changes"
 local problem = require "lib.problem"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
 
 -- The rows whose file is on its way: they still show where they were.
 local moving = {}
-function changes.arrived() moving = {} end
+changes.onArrived(function() moving = {} end)
 
 --- For a job's `failed`: shows what git said.
 function M.failed(title)
     return function(text)
         moving = {}
-        if text:find("\n") then problem.show(title, text) else snackbar(text, { duration = 8000 }) end
+        if text:find("\n") then problem.show(title, text) else tell.why(text) end
     end
 end
+
+--- For a job's `dropped`: the files show where they were, which says enough.
+function M.dropped() moving = {} end
 
 -- The row to go on to from row `index`: the next of its section, else the one before. When there are no more to stage,
 -- one of the next section.
@@ -67,10 +71,10 @@ function M.toggle()
     if row.change == "conflicted" then moving[row.key] = true else M.goOn(row) end -- that one may have to stay
     work.run(row.staged and {
         doing = "Unstaging", ask = function() return git:unstage(paths) end,
-        failed = M.failed("Git couldn't unstage " .. row.path),
+        failed = M.failed("Git couldn't unstage " .. row.path), dropped = M.dropped,
     } or {
         doing = "Staging", ask = function() return git:stage(paths) end,
-        failed = M.failed("Git couldn't stage " .. row.path),
+        failed = M.failed("Git couldn't stage " .. row.path), dropped = M.dropped,
     })
 end
 
@@ -96,9 +100,15 @@ function M.toggleAll()
     local verb = M.allVerb()
     if verb and work.isTaken() then return end
     if verb == "stage all" then
-        work.run { doing = "Staging", ask = function() return git:stageAll() end, failed = M.failed "Git couldn't stage the files" }
+        work.run {
+            doing = "Staging", ask = function() return git:stageAll() end,
+            failed = M.failed "Git couldn't stage the files", dropped = M.dropped,
+        }
     elseif verb then
-        work.run { doing = "Unstaging", ask = function() return git:unstageAll() end, failed = M.failed "Git couldn't unstage the files" }
+        work.run {
+            doing = "Unstaging", ask = function() return git:unstageAll() end,
+            failed = M.failed "Git couldn't unstage the files", dropped = M.dropped,
+        }
     end
 end
 

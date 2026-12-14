@@ -1,17 +1,12 @@
 -- Fetching, pulling and pushing.
-local app = require "lib.app"
 local format = require "lib.format"
 local joining = require "lib.joining"
-local problem = require "lib.problem"
 local question = require "lib.question"
 local repo = require "lib.repo"
+local tell = require "lib.tell"
 local work = require "lib.work"
 
 local M = {}
-
-local function say(text) snackbar(text, { duration = 6000 }) end
-
-local function failed(title) return function(text) problem.show(title, text) end end
 
 --- What is awaited and how far it is, "" for nothing.
 function M.news()
@@ -32,15 +27,15 @@ end
 
 local function noRemote()
     if not repo.info.value or M.canFetch() then return false end
-    say "There is no remote: `git remote add` names one"
+    tell.why "There is no remote: `git remote add` names one"
     return true
 end
 
 function M.fetch()
-    if work.isTaken() or noRemote() then return end
-    work.run {
+    if noRemote() then return end
+    work.start {
         doing = "Fetching", talks = true, ask = function() return git:fetch(true) end,
-        done = function() snackbar "Fetched" end, failed = failed "Git couldn't fetch",
+        done = function() snackbar "Fetched" end, failed = tell.failure "Git couldn't fetch",
     }
 end
 
@@ -60,6 +55,9 @@ local function integrated(result)
     elseif result.result == "conflicts" or result.result == "rebaseConflicts" then
         joining.showConflicts(result)
     else
+        if not question.canAsk() then
+            return tell.why(("%s and %s went apart: p asks how to join them"):format(repo.head(), upstream))
+        end
         local function by(way) return function() integrate(way) end end
         question.ask {
             title = "Merge or rebase?",
@@ -73,38 +71,38 @@ local function integrated(result)
 end
 
 function integrate(way)
-    if work.isTaken() then return end
-    work.run {
-        doing = way == "rebase" and "Rebasing" or "Merging", ask = function() return git:integrate(way) end,
-        done = integrated, failed = failed(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
+    work.start {
+        doing = way == "rebase" and "Rebasing" or "Merging", movesHead = true,
+        ask = function() return git:integrate(way) end,
+        done = integrated, failed = tell.failure(way == "rebase" and "Git couldn't rebase" or "Git couldn't merge"),
     }
 end
 
 function M.pull()
-    if work.isTaken() or noRemote() then return end
+    if repo.isTaken() or noRemote() then return end
     local info = repo.info.value
     if not info then return end
     local unfinished = repo.unfinished()
-    if unfinished then return say(unfinished) end
-    if info.branch == "" then return say "HEAD is on no branch, so there is nothing to pull into" end
-    if info.upstream == "" then return say(info.branch .. " has no upstream to pull from: Shift+P publishes it") end
+    if unfinished then return tell.why(unfinished) end
+    if info.branch == "" then return tell.why "HEAD is on no branch, so there is nothing to pull into" end
+    if info.upstream == "" then return tell.why(info.branch .. " has no upstream to pull from: P publishes it") end
     work.run {
-        doing = "Pulling", talks = true,
+        doing = "Pulling", talks = true, movesHead = true,
         ask = async(function()
             await(git:fetch(false))
             work.endTalk()
             return await(git:integrate("ask"))
         end),
-        done = integrated, failed = failed "Git couldn't pull",
+        done = integrated, failed = tell.failure "Git couldn't pull",
     }
 end
 
-local function push(plan)
-    if work.isTaken() then return end
+-- What pushes as `plan` says, for lib/work.lua.
+local function pushing(plan)
     local target = plan.remote .. "/" .. plan.target
-    work.run {
+    return {
         doing = "Pushing", talks = true, ask = function() return git:push(plan) end,
-        done = function() snackbar("Pushed to " .. target) end, failed = failed "Git couldn't push",
+        done = function() snackbar("Pushed to " .. target) end, failed = tell.failure "Git couldn't push",
     }
 end
 
@@ -116,9 +114,10 @@ local function replacing(plan, target)
     local text = ("%s up, and %d on the remote %s %s."):format(up, plan.replaced, one and "is" or "are",
         none and "deleted" or "replaced")
     if plan.foreign == 0 then
-        return text .. "\n\n" .. (none and (one and "It was in this branch before." or "They were in this branch before.")
-            or one and "That is the old version, from before an amend or a rebase."
-            or "Those are the old versions, from before an amend or a rebase.")
+        text = text .. "\n\n"
+        if none then return text .. (one and "It was" or "They were") .. " in this branch before." end
+        return text .. (one and "That is the old version" or "Those are the old versions")
+            .. ", from before an amend or a rebase."
     end
     local who = plan.foreign < plan.replaced
         and ("%d of them %s"):format(plan.foreign, plan.foreign == 1 and "was" or "were")
@@ -132,25 +131,24 @@ end
 
 --- Says what would go where, and pushes it once that is confirmed.
 function M.push()
-    if work.isTaken() or noRemote() then return end
-    git:pushPlan():next(function(plan)
-        if app.state.box ~= "" then return end
+    if repo.isTaken() or noRemote() then return end
+    question.after(git:pushPlan(), nil, function(plan)
         local count, target = format.count(plan.commits, "commit"), plan.remote .. "/" .. plan.target
         if not plan.publish then
             if plan.commits == 0 and plan.foreign > 0 then -- just behind: there is nothing to push
-                return say(("%s has everything already, and %s more"):format(target,
+                return tell.why(("%s has everything already, and %s more"):format(target,
                     format.count(plan.replaced, "commit")))
             end
             if plan.replaced > 0 then
-                return question.ask { -- Enter alone is Cancel
+                return question.confirm {
                     title = ("Replace %s?"):format(target), text = replacing(plan, target),
-                    answers = { { text = "Force push", run = function() push(plan) end } },
+                    answer = "Force push", job = pushing(plan),
                 }
             end
-            if plan.commits == 0 then return say(target .. " has everything already") end
-            return question.ask {
+            if plan.commits == 0 then return tell.why(target .. " has everything already") end
+            return question.confirm {
                 title = "Push", text = ("%s to %s"):format(count, target),
-                answers = { { text = "Push", run = function() push(plan) end } }, first = 1,
+                answer = "Push", byEnter = true, job = pushing(plan),
             }
         end
         local several, chosen = #plan.remotes > 1, 1
@@ -163,11 +161,11 @@ function M.push()
             choices = several and plan.remotes or nil, chosen = chosen,
             answers = { { text = "Publish", run = function(remote)
                 plan.remote = remote or plan.remote
-                push(plan)
+                work.start(pushing(plan))
             end } },
             first = 1,
         }
-    end, function(text) say(tostring(text)) end)
+    end)
 end
 
 return M

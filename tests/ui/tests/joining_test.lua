@@ -1,16 +1,11 @@
 -- Merging a branch and rebasing onto one, and a rebase that waits.
 local app = require "lib.app"
+local joining = require "lib.joining"
 local steps = require "steps"
 local s = app.state
 
 -- The calls that changed something since the last time.
-local function made()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        if call:find("^mergeIn") or call:find("[rR]ebase") or call:find("^makeCommit") then out[#out + 1] = call end
-    end
-    return table.concat(out, "; ")
-end
+local function made() return steps.calls("mergeIn", "rebaseOnto", "continueRebase", "abortRebase", "makeCommit") end
 
 -- On feature/search in the branches, with no changes.
 local function open(t, columns, rows)
@@ -167,4 +162,54 @@ test("git's words show when it didn't work, and small screens have room for all 
     steps.press(t, "Tab", "Enter")
     steps.says(t, "Git couldn't rebase main")
     steps.says(t, "a.txt")
+end)
+
+test("while the branch is switched nothing that is about it starts", function(t)
+    open(t)
+    fake:hold("switchTo")
+    t:press("S")
+    t:frames(2)
+    t:press("Down")
+    for _, key in ipairs { "M", "B", "P", "Shift+P", "S" } do
+        t:press(key)
+        t:frames(10)
+        expect(s.box, key):eq("")
+        steps.says(t, "Switching: wait for it")
+        expect(steps.calls(), key):eq(key == "M" and "switchTo branch feature/search" or "")
+    end
+    fake:release()
+    steps.settle(t)
+    steps.press(t, "B")
+    steps.says(t, "Rebase feature/search?")
+end)
+
+test("c pressed twice goes on once, and X waits until the rebase has stopped", function(t)
+    rebaseWithConflicts(t)
+    fake:removeMarkers()
+    steps.press(t, "Space")
+    fake:hold("continueRebase")
+    t:press("C", "C", "Shift+X")
+    t:frames(3)
+    steps.says(t, "Rebasing: wait for it")
+    expect(s.box):eq("")
+    fake:release()
+    steps.settle(t)
+    expect(made()):eq("continueRebase")
+    steps.press(t, "Shift+X")
+    steps.says(t, "without commit 2 of 2")
+end)
+
+test("the conflicts are selected, whatever was selected in Changes before", function(t)
+    open(t)
+    local other = { path = "z.txt", oldPath = "", unstaged = "modified" }
+    fake:setFiles({ other }, {})
+    steps.press(t, "F3")
+    expect(steps.current(t)):contains("z.txt")
+    steps.press(t, "F4")
+    fake:setFiles({ other, { path = "both.txt", oldPath = "", unstaged = "conflicted" } }, {}) -- as a merge leaves them
+    joining.showConflicts { result = "conflicts", files = { "both.txt" } }
+    steps.settle(t)
+    expect(steps.current(t, "changes_files")):contains("both.txt")
+    steps.press(t, "Down", "F5") -- only the first time
+    expect(steps.current(t, "changes_files")):contains("z.txt")
 end)

@@ -137,3 +137,16 @@ test("a search starts from the commits, wherever the keys are", function(t)
     expect(s.view):eq("commits")
     expect(#commits.rows()):eq(37)
 end)
+
+test("a search starts at its first commit, also after Enter on the branch one is on", function(t)
+    steps.start(t)
+    for _ = 1, 20 do t:press("DownArrow") end
+    steps.settle(t)
+    expect(steps.current(t)):contains("Fix the crash") -- found too, but not the first
+    steps.press(t, "F4")
+    steps.press(t, "Enter")
+    steps.press(t, "Slash")
+    t:type("fix")
+    steps.settle(t)
+    expect(commits.cursor.index):eq(1)
+end)

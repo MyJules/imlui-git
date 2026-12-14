@@ -7,7 +7,7 @@ local function resize(t, columns, rows)
 end
 
 -- Every line is in the screen, the keys on the last one.
-local function whole(t, columns, rows)
+local function whole(t, rows)
     local _, lines = t:screen():gsub("\n", "")
     expect(lines):le(rows)
     expect(steps.line(t, 1)):contains("sample  main  ↑2 ↓1")
@@ -18,7 +18,7 @@ end
 
 test("wide: the list and the details, then the details and the diff", function(t)
     steps.start(t, 120, 30)
-    whole(t, 120, 30)
+    whole(t, 30)
     steps.says(t, "Commits")
     steps.says(t, "Ada Lovelace <ada@example.com>")
     steps.press(t, "Enter")
@@ -31,18 +31,18 @@ test("80 x 24 and 60 x 16: one part at a time, all reachable", function(t)
     for _, size in ipairs { { 80, 24 }, { 60, 16 } } do
         local columns, rows = table.unpack(size)
         steps.start(t, columns, rows)
-        whole(t, columns, rows)
+        whole(t, rows)
         steps.saysNot(t, "<ada@example.com>")
         steps.press(t, "Enter")
-        whole(t, columns, rows)
+        whole(t, rows)
         expect(steps.current(t)):contains("docs/getting-started.md")
         steps.press(t, "Enter")
-        whole(t, columns, rows)
+        whole(t, rows)
         steps.says(t, "public:")
         steps.press(t, "Escape", "Escape")
         for _, key in ipairs { "F3", "F4", "F2" } do
             steps.press(t, key)
-            whole(t, columns, rows)
+            whole(t, rows)
         end
     end
 end)

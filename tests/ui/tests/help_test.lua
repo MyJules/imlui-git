@@ -23,7 +23,7 @@ test("? shows every key, and ?, F1 and Esc close it", function(t)
         for _, part in ipairs(help.parts) do
             expect(#part):gt(0)
             expect(seen):contains(part.title)
-            for _, entry in ipairs(part) do expect(seen):contains(entry.key .. " ") end
+            for _, key in ipairs(part) do expect(seen):contains((key.typed or "") .. " ") end
         end
         expect(seen):contains("commit  ") -- the end of the last line, which wraps on a small screen
         steps.press(t, "Home")

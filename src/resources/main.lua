@@ -1,5 +1,6 @@
 -- A git repository in the terminal: its commits, its work tree, its branches. The `git` global is the C++ side
--- (src/git/viewer.cppm). lib/app.lua has what shows, lib/loader.lua asks git for it, lib/work.lua changes the repository.
+-- (src/git/viewer.cppm). lib/app.lua has what shows, lib/loader.lua asks git for it, lib/work.lua changes the
+-- repository.
 ui.app { org = "imlui", app = "imlui-git" } -- the storage folder: before lib/look.lua reads it
 
 local app = require "lib.app"
@@ -49,7 +50,7 @@ local function view(name, parts)
         end
         children[#children + 1] = part
     end
-    return Row { spacing = 8, height = "fill", align = "top", table.unpack(children) }
+    return Row { spacing = look.COLUMN, height = "fill", align = "top", table.unpack(children) }
 end
 local views = {
     commits = view("commits", commits_view),
@@ -57,7 +58,7 @@ local views = {
     branches = view("branches", branches_view),
 }
 
-local function gap() return Spacer { height = 16, visible = look.roomy } end
+local function gap() return Spacer { height = look.ROW, visible = look.roomy } end
 
 return ApplicationWindow {
     title = function()

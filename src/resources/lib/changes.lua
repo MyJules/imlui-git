@@ -31,13 +31,26 @@ local function rowOf(file, group)
 end
 
 local rows = {}
+local arrived = {} -- onArrived()'s
+--- Calls tell() whenever the files were read again.
+function M.onArrived(tell) arrived[#arrived + 1] = tell end
+local function tellArrived()
+    for _, tell in ipairs(arrived) do tell() end
+end
+
+local toFirst = false -- whether the cursor goes to the first file once the files are read again
 M.status = loader.new {
     key = function() return app.state.view == "changes" and "status" or nil end,
     ask = function() return git:status() end,
     done = function(files)
         local current = M.cursor.item()
         rows = grouped(files, GROUPS, rowOf)
-        if work.doing() == "" then M.arrived() end -- else it was asked before what is done now
+        if toFirst then
+            toFirst = false
+            tellArrived()
+            return M.cursor.to(1)
+        end
+        if work.doing() == "" then tellArrived() end -- else it was asked before what is done now
         -- Not by its section: an untracked file is in another one once a part of it is staged.
         local isThere = false
         place.keep(M.cursor, function(row)
@@ -48,15 +61,14 @@ M.status = loader.new {
         if current and not isThere and app.state.changes == "diff" then
             app.state.changes = "files"
             if work.doing() == "" and app.state.view == "changes" then
-                snackbar((current.staged and "%s isn't staged any more" or "%s has no changes left to stage"):format(current.path))
+                local form = current.staged and "%s isn't staged any more" or "%s has no changes left to stage"
+                snackbar(form:format(current.path))
             end
         end
     end,
 }
 function M.rows() return rows end
 M.cursor = cursor.row(M.rows)
---- Called when the files were read again.
-function M.arrived() end
 
 --- How many files are in a group.
 function M.count(title)
@@ -64,6 +76,11 @@ function M.count(title)
         if row.header == title then return row.count end
     end
     return 0
+end
+
+--- What to do first while a conflict is left, nil without one.
+function M.conflict()
+    return M.count("Conflicts") > 0 and "A conflict is left: resolve it in an editor, then mark it with Space." or nil
 end
 
 M.diff = diff.new {
@@ -77,6 +94,9 @@ M.diff = diff.new {
         return git:workDiff(row.path, row.staged)
     end,
 }
+
+--- Reads the files again, and selects the first one then.
+function M.toFirst() M.status.stale, toFirst = true, true end
 
 --- Files change behind the app's back, so each visit asks again.
 function M.show()

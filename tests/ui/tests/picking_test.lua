@@ -1,7 +1,7 @@
 -- Staging and unstaging parts of a file, in its diff.
 local changes = require "lib.changes"
-local steps = require "steps"
 local work = require "lib.work"
+local steps = require "steps"
 local s = steps.state
 
 local NOTES = [[
@@ -69,13 +69,7 @@ local function diff(t, staged, path)
     return table.concat(lines, "|")
 end
 
-local function picks()
-    local n = 0
-    for _, call in ipairs(fake:calls()) do
-        if call:find("stageLines", 1, true) then n = n + 1 end
-    end
-    return n
-end
+local function picks() return select(2, steps.calls():gsub("stageLines", "")) end
 
 test("Space stages the block at the cursor, then the next one, and goes on to the next file after the last", function(t)
     open(t)
@@ -353,13 +347,13 @@ test("a file of which no lines can be picked is taken whole, and the line of key
     steps.says(t, "Space stage file")
     steps.saysNot(t, "v mark lines")
     steps.press(t, "Space")
-    expect(table.concat(fake:calls(), "; ")):contains("stage icon.png")
+    expect(steps.calls()):contains("stage icon.png")
     steps.says(t, " module ")
     expect(s.changes):eq("diff")
     steps.says(t, "Space stage file")
     expect(taken(t)):contains("+    line 5 of the rest") -- all that is changed
     steps.press(t, "Space")
-    expect(table.concat(fake:calls(), "; ")):contains("stage module")
+    expect(steps.calls()):contains("stage module")
     expect(s.changes):eq("files")
 end)
 
@@ -399,7 +393,7 @@ test("in the list Space still takes the file, and the diff beside it shows no ba
     steps.press(t, "Escape")
     expect(taken(t)):eq("")
     steps.press(t, "Space")
-    expect(table.concat(fake:calls(), "; ")):contains("stage docs/notes.md")
+    expect(steps.calls()):contains("stage docs/notes.md")
 end)
 
 test("small screens say what Space does, too", function(t)
@@ -437,7 +431,7 @@ test("a pick that ends leaves the user where they went meanwhile", function(t)
     fake:release()
     steps.settle(t)
     expect(at(t)):eq("+added below")
-    expect(changes.diff.markedFrom):eq(changes.diff.cursor.index)
+    expect(changes.diff.marking.from):eq(changes.diff.cursor.index)
     expect(taken(t)):eq("+added below")
 end)
 

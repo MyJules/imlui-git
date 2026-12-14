@@ -47,7 +47,7 @@ imlui_git ~/code/app  # the one around this folder
 | ? or F1 | Help: all the keys |
 | F5 | Reload now, keeping the place |
 | F6 | Light or dark |
-| Ctrl+Q | Quit |
+| Ctrl+Q | Quit. The changes you asked for are made first; again quits at once |
 
 The cursor goes on to the next change after each part, and to the next file after the last one. When the diff is read
 again, it stays on its line. Of a binary file, one in conflict or one whose changes can't be told apart by lines, Space
@@ -128,8 +128,9 @@ run.
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and
 the signing it asks for. They can't ask anything, as the terminal is the app's: what would need an answer fails and says
 so. Changes are made one after the other, and one that has begun is finished, also when you quit; only fetching and
-pushing can be stopped. If one fails after you have quit, the app says so in the terminal, with the message of a commit
-that isn't made.
+pushing can be stopped. Ctrl+Q waits for those that haven't begun yet too; a second one doesn't, and neither does
+closing the terminal's window. What fails or isn't done after that the app says in the terminal, with the message of a
+commit that isn't made.
 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's

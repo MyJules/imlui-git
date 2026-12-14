@@ -5,7 +5,9 @@ local s = steps.state
 test("branches, remote ones and tags apart, the checked out one first", function(t)
     steps.start(t)
     steps.press(t, "F4")
-    for _, text in ipairs { "Branches 4", "Remote branches 2", "Tags 11", "↑2 ↓1", "↓12", "v2.4.0" } do steps.says(t, text) end
+    for _, text in ipairs { "Branches 4", "Remote branches 2", "Tags 11", "↑2 ↓1", "↓12", "v2.4.0" } do
+        steps.says(t, text)
+    end
     expect(steps.current(t)):contains("* main")
 end)
 

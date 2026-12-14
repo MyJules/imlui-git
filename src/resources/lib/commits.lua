@@ -8,13 +8,19 @@ local s = app.state
 local PAGE = 200   -- commits asked for at once
 local AHEAD = 60   -- rows before the end at which the next ones are asked for
 local FARTHEST = 10000 -- commits asked for to find one again
+local SCREEN = 30  -- rows: about what shows below a list's first visible one
 local TYPING = 200 -- ms without a key before a search starts
 
-local M = { STASHES = "stash@{}" } -- the `ref` for the stashes: no branch or tag can have this name
+local STASHES = "stash@{}" -- the `ref` for the stashes: no branch or tag can have this name
+
+local M = {}
+
+--- Whether the list is the stashes'.
+function M.hasStashes() return s.ref == STASHES end
 
 -- What to ask git:log() for.
 local function query(q)
-    if s.ref == M.STASHES then q.stashes = true else q.ref = s.ref end
+    if M.hasStashes() then q.stashes = true else q.ref = s.ref end
     q.search = s.search
     return q
 end
@@ -79,7 +85,7 @@ M.nextPage = loader.new {
         local page = M.page
         if s.view ~= "commits" or not M.more or page.pending or page.key ~= page.valueKey then return nil end
         local list = M.cursor.list
-        local reached = math.max(M.cursor.index, list and list.firstVisibleIndex + 30 or 0)
+        local reached = math.max(M.cursor.index, list and list.firstVisibleIndex + SCREEN or 0)
         return reached > #M.rows() - AHEAD and loads .. "\0" .. #M.rows() or nil
     end,
     ask = function()
@@ -104,9 +110,16 @@ M.nextPage = loader.new {
 --- The commits of a branch or a tag; "": HEAD's, where they were left.
 function M.showRef(name)
     if s.ref == "" then headPlace = currentId() or searchPlace end
-    returnTo = name == "" and headPlace or nil
     s.ref, s.search = name, ""
+    returnTo = name == "" and M.page.valueKey ~= pageKey() and headPlace or nil
     app.toPart("commits", "list")
+end
+
+function M.showStashes() M.showRef(STASHES) end
+
+--- A branch is gone: HEAD's commits show instead of its ones.
+function M.forget(name)
+    if s.ref == name then s.ref = "" end
 end
 
 --- Starts typing a search, or goes on with the one there is.

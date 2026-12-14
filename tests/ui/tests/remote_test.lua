@@ -4,13 +4,7 @@ local steps = require "steps"
 
 -- What was asked of git that isn't only reading.
 local function asked()
-    local out = {}
-    for _, call in ipairs(fake:calls()) do
-        for _, name in ipairs { "fetch", "integrate", "push ", "abort", "stage", "makeCommit", "switch", "create" } do
-            if call:sub(1, #name) == name then out[#out + 1] = call end
-        end
-    end
-    return table.concat(out, "; ")
+    return steps.calls("fetch", "integrate", "push ", "abort", "stage", "makeCommit", "switch", "create")
 end
 
 local function begin(t, columns, rows)
@@ -28,8 +22,6 @@ test("F fetches, says how far it is, and leaves the rest usable", function(t)
     t:press("F3")
     t:frames(10)
     steps.says(t, "Staged 3")
-    steps.saysNot(t, "Space stage")
-    steps.saysNot(t, "n new")
     steps.saysNot(t, "Space stage")
     steps.saysNot(t, "n new")
     t:press("Space", "P", "C")
@@ -234,7 +226,7 @@ test("a branch without an upstream is published", function(t)
     begin(t)
     fake:setRemotes({ "origin" }, false)
     steps.press(t, "F5", "P")
-    steps.says(t, "main has no upstream to pull from: Shift+P publishes it")
+    steps.says(t, "main has no upstream to pull from: P publishes it")
     steps.press(t, "Shift+P")
     steps.says(t, "Publish main")
     steps.says(t, "2 commits to origin/main")
@@ -284,7 +276,8 @@ test("git's words show when it didn't work", function(t)
         steps.says(t, "Git couldn't push")
         steps.says(t, "Pull first")
         steps.press(t, "Escape")
-        fake:fail("integrate", "Your changes to these files are in the way:\n" .. ("  a file\n"):rep(30) .. "  the last file")
+        fake:fail("integrate",
+            "Your changes to these files are in the way:\n" .. ("  a file\n"):rep(30) .. "  the last file")
         steps.press(t, "P")
         steps.says(t, "are in the way")
         steps.saysNot(t, "the last file")
@@ -319,4 +312,29 @@ test("by mouse, light and small", function(t)
     steps.says(t, "Fetching was stopped")
     fake:release()
     steps.press(t, "F6")
+end)
+
+test("a question that comes late doesn't take the keys from a search", function(t)
+    begin(t)
+    fake:hold("pushPlan")
+    t:press("Shift+P", "Slash")
+    t:frames(2)
+    t:type("fix")
+    fake:release()
+    steps.settle(t)
+    t:frames(20)
+    expect(app.state.box):eq("")
+    steps.press(t, "Enter")
+    expect(asked()):eq("")
+    steps.press(t, "Escape")
+
+    fake:setPull { result = "diverged", ahead = 2, behind = 3, files = {}, usual = "merge" }
+    fake:hold("integrate")
+    t:press("P", "Slash")
+    t:frames(2)
+    t:type("fix")
+    fake:release()
+    steps.settle(t)
+    expect(app.state.box):eq("")
+    steps.says(t, "main and origin/main went apart: p asks how to join them")
 end)

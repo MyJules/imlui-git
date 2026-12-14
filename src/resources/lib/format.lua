@@ -1,7 +1,8 @@
 -- Text for times and counts.
 local M = {}
 
-local STEPS = { { 365 * 86400, "y" }, { 30 * 86400, "mo" }, { 7 * 86400, "w" }, { 86400, "d" }, { 3600, "h" }, { 60, "m" } }
+local DAY = 86400 -- seconds
+local STEPS = { { 365 * DAY, "y" }, { 30 * DAY, "mo" }, { 7 * DAY, "w" }, { DAY, "d" }, { 3600, "h" }, { 60, "m" } }
 
 --- How long ago a Unix time was: "5m ago".
 function M.ago(time)

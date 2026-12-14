@@ -1,7 +1,7 @@
 -- The box a commit is written in.
 local app = require "lib.app"
-local steps = require "steps"
 local writing = require "lib.writing"
+local steps = require "steps"
 
 local function open(t, columns, rows)
     steps.start(t, columns, rows)
@@ -9,12 +9,7 @@ local function open(t, columns, rows)
     steps.press(t, "F3", "Space") -- the conflict's file, resolved
 end
 
-local function made()
-    for _, call in ipairs(fake:calls()) do
-        local message = call:match("^makeCommit (.*)")
-        if message then return message end
-    end
-end
+local function made() return steps.calls("makeCommit") end
 
 test("C, a summary, Enter: the commit is made and everything shows it", function(t)
     open(t, 100, 30)
@@ -22,7 +17,7 @@ test("C, a summary, Enter: the commit is made and everything shows it", function
     steps.says(t, "4 files on main")
     t:type("Make the list faster # 1")
     steps.press(t, "Enter")
-    expect(made()):eq("Make the list faster # 1\n")
+    expect(made()):eq("makeCommit Make the list faster # 1\n")
     steps.says(t, "Committed " )
     steps.saysNot(t, "Description")
     steps.saysNot(t, "Staged 4")
@@ -49,7 +44,7 @@ test("Tab goes to the description and the buttons, and letters are only letters"
     expect(writing.summary):eq("a c f j /")
     expect(writing.description):eq("First line\na")
     steps.press(t, "Tab", "Tab", "Enter") -- Cancel, Commit
-    expect(made()):eq("a c f j /\n\nFirst line\na\n")
+    expect(made()):eq("makeCommit a c f j /\n\nFirst line\na\n")
 end)
 
 test("Escape keeps what was typed in both fields, once", function(t)
@@ -68,7 +63,7 @@ test("Escape keeps what was typed in both fields, once", function(t)
     steps.says(t, "Half a thought")
     steps.says(t, "and more")
     steps.press(t, "End", "Enter")
-    expect(made()):eq("Half a thought\n\nand more\n")
+    expect(made()):eq("makeCommit Half a thought\n\nand more\n")
     steps.press(t, "F3", "A", "C")
     expect(writing.summary .. writing.description):eq("")
 end)
@@ -78,7 +73,7 @@ test("a summary is needed, and a long one only noted", function(t)
     steps.press(t, "C")
     steps.press(t, "Enter")
     steps.says(t, "The summary is missing.")
-    expect(made()):eq(nil)
+    expect(made()):eq("")
     t:type(("x"):rep(72))
     t:frames(2)
     steps.saysNot(t, "fit in most lists")
@@ -109,8 +104,8 @@ test("while git works the box says so and takes no second Enter", function(t)
     steps.says(t, "Git is committing...")
     fake:release()
     steps.settle(t)
-    expect(made()):eq("Slow\n")
-    expect(made()):eq(nil)
+    expect(made()):eq("makeCommit Slow\n")
+    expect(made()):eq("")
     steps.saysNot(t, "Git is committing")
 end)
 
@@ -168,7 +163,7 @@ test("a merge has its message, and needs nothing staged", function(t)
     steps.says(t, "Its two commits belong together.")
     steps.press(t, "Escape", "C")
     steps.press(t, "Enter")
-    expect(made()):eq("Merge branch 'topic'\n\nIts two commits belong together.\n")
+    expect(made()):eq("makeCommit Merge branch 'topic'\n\nIts two commits belong together.\n")
     steps.saysNot(t, "in a merge")
 end)
 
@@ -187,6 +182,35 @@ test("by mouse, light and small", function(t)
     steps.settle(t)
     t:click { type = "Button", text = "Commit" }
     steps.settle(t)
-    expect(made()):eq("Clicked\n\ntoo\n")
+    expect(made()):eq("makeCommit Clicked\n\ntoo\n")
     steps.press(t, "F6")
+end)
+
+test("no commit is written while the branch is switched", function(t)
+    open(t)
+    steps.press(t, "F4")
+    steps.press(t, "Down")
+    fake:hold("switchTo")
+    t:press("S", "F3")
+    t:frames(5)
+    for _, key in ipairs { "C", "Shift+A" } do
+        t:press(key)
+        t:frames(2)
+        steps.says(t, "Switching: wait for it")
+        expect(app.state.box):eq("")
+    end
+    fake:release()
+    steps.settle(t)
+    steps.press(t, "C")
+    steps.says(t, "4 files on feature/search")
+end)
+
+test("a merge that changes no files names the key that commits it", function(t)
+    steps.start(t)
+    fake:startMerge()
+    fake:setFiles({}, {})
+    steps.press(t, "F3", "F5")
+    steps.says(t, "c commits it.")
+    steps.press(t, "C")
+    expect(app.state.box):eq("commit")
 end)
