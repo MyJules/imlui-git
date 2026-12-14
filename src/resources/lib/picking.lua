@@ -2,11 +2,12 @@
 -- hunk around it, or the lines that were marked.
 local app = require "lib.app"
 local changes = require "lib.changes"
-local isChange = require("lib.diff").isChange
+local diff = require "lib.diff"
 local staging = require "lib.staging"
 local work = require "lib.work"
 
 local s = app.state
+local isChange = diff.isChange
 local d = changes.diff
 local M = {}
 

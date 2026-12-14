@@ -11,6 +11,18 @@ local commit = require "lib.commit"
 local repo = require "lib.repo"
 local watching = require "lib.watching"
 
+local branch_box = require "views.branch_box"
+local branches_view = require "views.branches"
+local changes_view = require "views.changes"
+local commit_box = require "views.commit_box"
+local commits_view = require "views.commits"
+local header = require "views.header"
+local help_box = require "views.help_box"
+local hints = require "views.hints"
+local problem_box = require "views.problem_box"
+local question_box = require "views.question_box"
+local stash_box = require "views.stash_box"
+
 keys.bind()
 watching.start()
 
@@ -25,8 +37,8 @@ onFrame(function() -- after the keys: what they changed is asked for at once
     end
 end)
 
-local function view(name)
-    local parts = require("views." .. name)
+-- The view `name`: its parts beside each other, with a line between two that show.
+local function view(name, parts)
     local children = {}
     for i, part in ipairs(parts) do
         if i > 1 then
@@ -39,7 +51,11 @@ local function view(name)
     end
     return Row { spacing = 8, height = "fill", align = "top", table.unpack(children) }
 end
-local views = { commits = view "commits", changes = view "changes", branches = view "branches" }
+local views = {
+    commits = view("commits", commits_view),
+    changes = view("changes", changes_view),
+    branches = view("branches", branches_view),
+}
 
 local function gap() return Spacer { height = 16, visible = look.roomy } end
 
@@ -53,16 +69,16 @@ return ApplicationWindow {
         height = "fill", spacing = 0,
         -- A press that nothing takes takes the keys from the search field.
         onPressedChanged = function(_, pressed) if pressed then app.state.searching = false end end,
-        require "views.header",
+        header,
         gap(),
         Loader { item = function() return views[app.state.view] end },
         gap(),
-        require "views.hints",
+        hints,
     },
-    require "views.commit_box",
-    require "views.branch_box",
-    require "views.stash_box",
-    require "views.question_box",
-    require "views.problem_box",
-    require "views.help_box",
+    commit_box,
+    branch_box,
+    stash_box,
+    question_box,
+    problem_box,
+    help_box,
 }

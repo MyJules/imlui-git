@@ -1,4 +1,5 @@
 -- Going through the parts of the views with the keys and the mouse.
+local commits = require "lib.commits"
 local steps = require "steps"
 local s = steps.state
 
@@ -72,7 +73,7 @@ test("the arrows, Page Up and Down, Home and End move and stop at the ends", fun
     steps.press(t, "PageUp", "PageUp")
     expect(steps.current(t)):contains("[main]")
     steps.press(t, "End")
-    expect(require("lib.commits").cursor.index):eq(200)
+    expect(commits.cursor.index):eq(200)
     steps.press(t, "Home")
     expect(steps.current(t)):contains("[main]")
 end)

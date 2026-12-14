@@ -1,6 +1,7 @@
 -- Putting changes aside, and their list.
 local app = require "lib.app"
 local changes = require "lib.changes"
+local commits = require "lib.commits"
 local stashing = require "lib.stashing"
 local steps = require "steps"
 local s = app.state
@@ -237,7 +238,7 @@ test("Z lists the stashes, Enter shows what is in one, Space brings it back", fu
     steps.says(t, "a.txt")
     steps.says(t, "Z stashes (1)")
     steps.press(t, "Shift+Z")
-    expect(#require("lib.commits").rows()):eq(1)
+    expect(#commits.rows()):eq(1)
     expect(steps.current(t)):contains("WIP on main")
     steps.press(t, "A")
     expect(made()):eq("unstash 57a5 keep")
