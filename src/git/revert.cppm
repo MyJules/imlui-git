@@ -22,7 +22,7 @@ struct GitSays {
 
 /// What reverting does with the files `paths` and those in its folders ("new/").
 [[nodiscard]] std::vector<RevertFile> revertFiles(const GitSays& git, const std::vector<std::string>& paths,
-                                                  bool staged, const std::filesystem::path& root);
+                                                  Section section, const std::filesystem::path& root);
 
 } // namespace git
 
@@ -55,8 +55,9 @@ bool pushes(const std::string& path, const Names& others) {
 
 } // namespace
 
-std::vector<RevertFile> revertFiles(const GitSays& git, const std::vector<std::string>& paths, bool staged,
+std::vector<RevertFile> revertFiles(const GitSays& git, const std::vector<std::string>& paths, Section section,
                                     const fs::path& root) {
+    const bool staged = section == Section::Staged;
     const Names asked{paths.begin(), paths.end()};
     const auto isAsked = [&](std::string_view path) {
         return asked.contains(path) ||
