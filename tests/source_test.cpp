@@ -529,6 +529,9 @@ void testOldGit() {
     Folder folder{"old git"};
     // This program stands in for it: see main().
     fs::copy_file(thisProgram, folder.path / (gitFile.extension() == ".exe" ? "git.exe" : "git"));
+    for (const fs::directory_entry& file : fs::directory_iterator{thisProgram.parent_path()})
+        if (file.path().extension() == ".dll") // a sanitizer's, without which it doesn't start
+            fs::copy_file(file.path(), folder.path / file.path().filename());
     const auto with = [&](const std::string& version) {
         wrap::Environment environment = testEnvironment;
         std::erase_if(environment, [](const auto& variable) { return variable.first == "PATH"; });
@@ -793,7 +796,7 @@ int main(int, char** arguments) {
             std::cout << value << '\n';
             return 0;
         }
-    thisProgram = arguments[0];
+    thisProgram = fs::absolute(arguments[0]);
     testParseLog();
     testParseCommit();
     testParseStatus();
