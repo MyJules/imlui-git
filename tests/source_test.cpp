@@ -204,10 +204,13 @@ void testParseOther() {
     same(git::cleanText("a\r\nb\tc\rd\xFF"), "a\nb\tc\rd\xEF\xBF\xBD", "clean text");
 
     const auto safe = git::safeFilters("system\0filter.lfs.clean\ngit-lfs clean\0"
-                                       "local\0filter.lfs.clean\nevil\0local\0filter.a=b.c.process\nevil\0"sv);
+                                       "local\0filter.lfs.clean\nevil\0local\0filter.a=b.c.process\nevil\0"
+                                       "local\0filter.a=b.c.required\ntrue\0"sv);
     const std::map<std::string, std::string> map{safe.begin(), safe.end()};
-    check(map.size() == 8 && map.at("filter.lfs.clean") == "git-lfs clean", "the user's filter wins");
-    check(map.at("filter.a=b.c.process").empty() && map.at("filter.a=b.c.required") == "false", "another runs nothing");
+    check(map.at("filter.lfs.clean") == "git-lfs clean" && map.at("filter.a=b.c.process").empty() &&
+              map.at("filter.a=b.c.required") == "false",
+          "the user's filter wins, another runs nothing");
+    check(map.size() == 3, "and an empty `process` doesn't take the user's `clean` away");
     check(git::safeFilters("global\0filter.lfs.clean\ngit-lfs clean\0"sv).empty(), "nothing to keep out");
 }
 
@@ -595,6 +598,15 @@ void testErrors() {
           "one made meanwhile is found");
     git::GitProgram missing{folder.path / "x", testEnvironment};
     check(errorOf([&] { (void)missing.refs({}); }).starts_with("There is no folder "), "no folder");
+    {
+        Repo gone{"gone"};
+        auto source = gone.source();
+        check(source.info({}).branch == "main", "a repository");
+        fs::rename(gone.folder.path, folder.path / "elsewhere");
+        check(errorOf([&] { (void)source.info({}); }).starts_with("There is no folder "), "that goes away");
+        fs::rename(folder.path / "elsewhere", gone.folder.path);
+        check(source.info({}).branch == "main", "and comes back");
+    }
     git::GitProgram noGit{folder.path, {{"PATH", ""}}};
     check(errorOf([&] { (void)noGit.info({}); }).contains("git isn't installed"), "no git");
     git::GitProgram inside{folder.path / ".git", testEnvironment};
@@ -688,8 +700,18 @@ void testHostile() {
     same(draw(source.workDiff("new", false, {})), "@.,1|\n+.,1|new\n", "an untracked file");
     check(source.refs({}).size() == 1, "refs");
 
-    check(!fs::exists(ran), "no program of the repository's config ran");
     check(snapshot(repo.folder.path) == before, "nothing was written");
+
+    // A program its config names later doesn't run either.
+    repo.git({"config", "filter.late.clean", evil});
+    repo.write(".git/info/attributes", "* filter=late\n");
+    const auto later = snapshot(repo.folder.path);
+    same(draw(source.status({})), ".M f\n.? new\n", "the work tree, later");
+    same(draw(source.workDiff("f", false, {})), "@1,1|\n 1,1|one\n+.,2|two\n", "a change, later");
+    check(snapshot(repo.folder.path) == later, "still nothing was written");
+
+    check(!fs::exists(ran), "no program of the repository's config ran");
+
     runGit(repo.folder.path, {"diff"});
     check(fs::exists(ran), "(git itself would have run one)");
 }

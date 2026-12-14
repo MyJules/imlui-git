@@ -53,7 +53,8 @@ struct DiffLimits {
 [[nodiscard]] std::vector<std::string> parseNames(std::string_view text);
 
 /// `git config -z --show-scope --get-regexp "^filter\."`: the settings that keep the repository's own config from
-/// naming programs for git to run. A driver it defines gets what the user's or the system's config says, or nothing.
+/// naming programs for git to run. What it says of a driver is replaced by what the user's or the system's says, or
+/// nothing.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view text);
 
 /// The line of git's error output that says what went wrong, for the user.
@@ -418,24 +419,21 @@ std::vector<std::string> parseNames(std::string_view text) {
 
 std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view text) {
     std::map<std::string, std::string> trusted; // of one given twice the last counts, as it does for git
-    std::set<std::string> drivers;              // `filter.<name>.`: the repository's
+    std::set<std::string> untrusted;            // the repository's
     for (Reader reader{text}; !reader.done();) {
         const std::string_view scope = reader.until();
         Reader entry{reader.until()};
-        const std::string key{entry.until('\n')};
+        std::string key{entry.until('\n')};
         if (scope == "system" || scope == "global")
-            trusted[key] = entry.rest();
+            trusted[std::move(key)] = entry.rest();
         else
-            drivers.insert(key.substr(0, key.rfind('.') + 1));
+            untrusted.insert(std::move(key));
     }
     std::vector<std::pair<std::string, std::string>> out;
-    for (const std::string& driver : drivers)
-        for (const std::string variable : {"clean", "smudge", "process", "required"}) {
-            const auto found = trusted.find(driver + variable);
-            out.emplace_back(driver + variable, found != trusted.end()   ? found->second
-                                                : variable == "required" ? "false"
-                                                                         : "");
-        }
+    for (const std::string& key : untrusted) {
+        const auto found = trusted.find(key);
+        out.emplace_back(key, found != trusted.end() ? found->second : key.ends_with(".required") ? "false" : "");
+    }
     return out;
 }
 

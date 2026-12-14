@@ -30,7 +30,6 @@ private:
     struct Repository {
         std::filesystem::path git; ///< the program
         std::filesystem::path root;
-        wrap::Environment environment;
     };
     struct Patch {
         std::string text;
@@ -38,6 +37,12 @@ private:
     };
 
     Repository repository(const std::stop_token& stop);
+    /// `arguments` as they are.
+    wrap::Output runIn(const Repository& at, Arguments arguments, wrap::Environment environment,
+                       const std::stop_token& stop, std::function<bool(std::string_view)> read = {});
+    /// The environment for a command that reads the work tree's files: the filters the repository's config names don't
+    /// run in it. Asked for each time, as the config may change.
+    wrap::Environment withoutFilters(const Repository& at, const std::stop_token& stop);
     /// Runs git at the repository's root. `read`: wrap::Program's.
     wrap::Output run(Arguments arguments, const std::stop_token& stop, std::function<bool(std::string_view)> read = {});
     /// All it prints; throws the error it gave.
@@ -162,12 +167,6 @@ Diff note(std::string text) {
     return diff;
 }
 
-wrap::Output runOrStop(const wrap::Program& program, const std::stop_token& stop) {
-    wrap::Output output = wrap::run(program, stop);
-    if (output.stopped) throw std::runtime_error{"Stopped"};
-    return output;
-}
-
 } // namespace
 
 GitProgram::GitProgram(fs::path folder, wrap::Environment environment)
@@ -177,20 +176,11 @@ GitProgram::Repository GitProgram::repository(const std::stop_token& stop) {
     const std::scoped_lock lock{m_mutex};
     if (m_repository) return *m_repository;
 
-    std::error_code ec;
-    if (!fs::is_directory(m_folder, ec)) throw std::runtime_error{"There is no folder " + pathText(m_folder)};
     const auto program = wrap::findProgram("git", m_environment);
     if (!program) throw std::runtime_error{"git isn't installed, or isn't in PATH"};
-    const auto git = [&](Arguments arguments) {
-        return runOrStop({.file = *program,
-                          .arguments = std::move(arguments),
-                          .folder = m_folder,
-                          .environment = m_environment,
-                          .read = {}},
-                         stop);
-    };
 
-    const wrap::Output top = git({"rev-parse", "--show-toplevel"});
+    const wrap::Output top =
+        runIn({.git = *program, .root = m_folder}, {"rev-parse", "--show-toplevel"}, m_environment, stop);
     if (top.exitCode != 0) {
         if (top.err.contains("not a git repository"))
             throw std::runtime_error{pathText(m_folder) + " isn't in a git repository"};
@@ -200,36 +190,50 @@ GitProgram::Repository GitProgram::repository(const std::stop_token& stop) {
     }
     std::string_view root = top.out;
     if (root.ends_with('\n')) root.remove_suffix(1);
-    Repository found{.git = *program, .root = pathOf(root), .environment = m_environment};
+    m_repository = {.git = *program, .root = pathOf(root)};
+    return *m_repository;
+}
 
-    const wrap::Output filters = git({"config", "-z", "--show-scope", "--get-regexp", "^filter\\."});
+wrap::Output GitProgram::runIn(const Repository& at, Arguments arguments, wrap::Environment environment,
+                               const std::stop_token& stop, std::function<bool(std::string_view)> read) {
+    std::error_code ec;
+    if (!fs::is_directory(at.root, ec)) throw std::runtime_error{"There is no folder " + pathText(at.root)};
+    wrap::Output output = wrap::run({.file = at.git,
+                                     .arguments = std::move(arguments),
+                                     .folder = at.root,
+                                     .environment = std::move(environment),
+                                     .read = std::move(read)},
+                                    stop);
+    if (output.stopped) throw std::runtime_error{"Stopped"};
+    return output;
+}
+
+wrap::Environment GitProgram::withoutFilters(const Repository& at, const std::stop_token& stop) {
+    const wrap::Output filters =
+        runIn(at, {"config", "-z", "--show-scope", "--get-regexp", "^filter\\."}, m_environment, stop);
     if (filters.exitCode > 1) throw std::runtime_error{errorText(filters.err)}; // 1: there are none
     // In the environment rather than with `-c`: a driver's name may hold a `=`.
     const auto safe = safeFilters(filters.out);
-    found.environment.emplace_back("GIT_CONFIG_COUNT", std::to_string(safe.size()));
+    wrap::Environment environment = m_environment;
+    environment.emplace_back("GIT_CONFIG_COUNT", std::to_string(safe.size()));
     for (std::size_t i = 0; i < safe.size(); ++i) {
-        found.environment.emplace_back(std::format("GIT_CONFIG_KEY_{}", i), safe[i].first);
-        found.environment.emplace_back(std::format("GIT_CONFIG_VALUE_{}", i), safe[i].second);
+        environment.emplace_back(std::format("GIT_CONFIG_KEY_{}", i), safe[i].first);
+        environment.emplace_back(std::format("GIT_CONFIG_VALUE_{}", i), safe[i].second);
     }
-    m_repository = std::move(found);
-    return *m_repository;
+    return environment;
 }
 
 wrap::Output GitProgram::run(Arguments arguments, const std::stop_token& stop,
                              std::function<bool(std::string_view)> read) {
-    Repository at = repository(stop);
+    const Repository at = repository(stop);
+    const bool readsFiles = arguments.front() == "status" || arguments.front() == "diff";
     Arguments all{"--no-pager", "--no-optional-locks", "--literal-pathspecs"};
     for (const std::string_view setting : settings) {
         all.emplace_back("-c");
         all.emplace_back(setting);
     }
     append(all, arguments);
-    return runOrStop({.file = std::move(at.git),
-                      .arguments = std::move(all),
-                      .folder = std::move(at.root),
-                      .environment = std::move(at.environment),
-                      .read = std::move(read)},
-                     stop);
+    return runIn(at, std::move(all), readsFiles ? withoutFilters(at, stop) : m_environment, stop, std::move(read));
 }
 
 std::string GitProgram::text(Arguments arguments, const std::stop_token& stop) {
