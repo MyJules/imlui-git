@@ -289,6 +289,18 @@ void testPush() {
     check(r.refs().ends_with("Ours"), "pushed");
 }
 
+/// A hook that starts something for later holds nothing up.
+void testHookLeavesSomething() {
+    Remote r;
+    auto source = r.here.source();
+    r.commit("a", "2\n", "Two");
+    hook(r.here.folder.path / ".git/hooks", "pre-push", "cd /; sleep 20 &"); // not in the folder that goes
+    const auto start = std::chrono::steady_clock::now();
+    source.push(source.pushPlan({}), quiet, {});
+    check(std::chrono::steady_clock::now() - start < 15s, "the push is done when git is");
+    check(r.refs().ends_with("Two"), "and is done");
+}
+
 /// What the remote has is replaced only by a push that was asked about, and only what that was about.
 void testForcePush() {
     Remote r;
@@ -620,6 +632,6 @@ int main() {
         {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged}, {"long talk", testLongTalk},
         {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
         {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate},
-        {"delete", testDelete},        {"force push", testForcePush}};
+        {"delete", testDelete},        {"force push", testForcePush}, {"leaving", testHookLeavesSomething}};
     return runTests(tests);
 }

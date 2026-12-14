@@ -690,6 +690,48 @@ void testProcess() {
     check(!wrap::findProgram("git", {{"PATH", "."}}) && !wrap::findProgram("git", {}), "only absolute folders of PATH");
 }
 
+/// A program that leaves another one running, which has its outputs open still: a hook may do that.
+void testLeftRunning() {
+    Folder folder{"left running"};
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    const auto program = [&](const std::string& script) {
+        return wrap::Program{.file = gitFile,
+                             .arguments = {"-c", "alias.run=!" + script, "run"},
+                             .folder = folder.path,
+                             .environment = testEnvironment,
+                             .read = {},
+                             .readError = {}};
+    };
+    const auto isThere = [&](std::string_view name) { return fs::exists(folder.path / name); };
+    const auto start = Clock::now();
+    const auto output = wrap::run(program("(sleep 6; touch stays) & head -c 3000000 /dev/zero; echo end >&2"), {});
+    check(Clock::now() - start < 5s, "isn't waited for");
+    check(output.out.size() == 3'000'000 && output.err == "end\n" && output.exitCode == 0, "nothing is lost");
+
+    // It had ended by itself before it was to be stopped, and the one left goes then.
+    std::stop_source late;
+    wrap::Program done = program("(sleep 3; touch gone) & echo done");
+    done.read = [&](std::string_view) {
+        std::this_thread::sleep_for(1500ms);
+        late.request_stop();
+        return true;
+    };
+    const auto ended = wrap::run(done, late.get_token());
+    check(ended.exitCode == 0 && !ended.stopped, "what is done isn't called stopped");
+
+    std::stop_source stop;
+    wrap::Program works = program("(sleep 3; touch gone) & echo works; sleep 60");
+    works.read = [&](std::string_view) {
+        stop.request_stop();
+        return true;
+    };
+    check(wrap::run(works, stop.get_token()).stopped, "stopped");
+    while (!isThere("stays") && Clock::now() - start < 30s)
+        std::this_thread::sleep_for(50ms);
+    check(isThere("stays") && !isThere("gone"), "a stop ends all it started, else it goes on");
+}
+
 void testTogether() {
     Repo repo{"together"};
     for (int i = 0; i < 5; ++i) {
@@ -733,7 +775,7 @@ int main(int, char** arguments) {
 
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {
-        {"process", testProcess}, {"empty", testEmpty},       {"history", testHistory},     {"upstream", testUpstream},
+        {"process", testProcess}, {"left running", testLeftRunning}, {"empty", testEmpty},       {"history", testHistory},     {"upstream", testUpstream},
         {"changes", testChanges}, {"conflict", testConflict}, {"submodule", testSubmodule}, {"text", testText},
         {"errors", testErrors},   {"hostile", testHostile},   {"together", testTogether},   {"old git", testOldGit},
         {"elsewhere", testFilesElsewhere}};
