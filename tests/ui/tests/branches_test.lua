@@ -24,6 +24,14 @@ test("Enter shows a branch's commits, Escape goes back to HEAD's where they were
     expect(steps.current(t)):contains("Merge branch 'topic-1'")
 end)
 
+test("HEAD's place is found again far down too", function(t)
+    steps.start(t)
+    steps.press(t, "End", "End")
+    local line = steps.current(t)
+    steps.press(t, "F4", "DownArrow", "Enter", "Escape")
+    expect(steps.current(t)):eq(line)
+end)
+
 test("a search in a branch ends before the branch does", function(t)
     steps.start(t)
     steps.press(t, "F4", "DownArrow", "Enter", "Slash")

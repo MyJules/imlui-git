@@ -6,18 +6,44 @@ local loader = require "lib.loader"
 local s = app.state
 local PAGE = 200   -- commits asked for at once
 local AHEAD = 60   -- rows before the end at which the next ones are asked for
+local FARTHEST = 10000 -- commits asked for to find one again
 local TYPING = 200 -- ms without a key before a search starts
 
 local M = {}
 
-local asked, returnTo, headPlace
+function M.rows() return M.page.value or {} end
+M.cursor = cursor.row(M.rows)
+
+--- The selected commit, or nil.
+function M.current() return M.cursor.item() end
+local function currentId() return M.current() and M.current().id end
+
+local function has(commits, id)
+    for _, commit in ipairs(commits) do
+        if commit.id == id then return true end
+    end
+    return false
+end
+
+local function pageKey() return s.ref .. "\0" .. s.search end
+
+local asked
+-- The commits to go back to: once the next list is there, from a branch, from a search that found nothing.
+local returnTo, headPlace, searchPlace
 local loads = 0 -- how often the first page came: the next one belongs to it
 M.page = loader.new {
-    key = function() return s.view == "commits" and s.ref .. "\0" .. s.search or nil end,
+    key = function() return s.view == "commits" and pageKey() or nil end,
     wait = function() return s.searching and TYPING or 0 end,
     ask = function(again)
-        asked = again and math.max(PAGE, #M.rows()) or PAGE
-        return git:log { ref = s.ref, search = s.search, count = asked }
+        local wanted = returnTo or again and currentId()
+        local function ask(count)
+            asked = count
+            return git:log({ ref = s.ref, search = s.search, count = count }):next(function(commits)
+                if not wanted or #commits < count or count >= FARTHEST or has(commits, wanted) then return commits end
+                return ask(FARTHEST)
+            end)
+        end
+        return ask(again and math.max(PAGE, #M.rows()) or PAGE)
     end,
     done = function(commits, again, old)
         M.more, loads = #commits >= asked, loads + 1
@@ -27,9 +53,6 @@ M.page = loader.new {
         M.cursor.find(function(commit) return commit.id == id end, again and index or 1)
     end,
 }
-function M.rows() return M.page.value or {} end
-M.cursor = cursor.row(M.rows)
-
 local growing
 M.nextPage = loader.new {
     key = function()
@@ -45,28 +68,34 @@ M.nextPage = loader.new {
     end,
     done = function(commits)
         if growing ~= M.rows() then return end -- the first page came again meanwhile
-        table.move(commits, 1, #commits, #growing + 1, growing)
+        local last, new = growing[#growing].id, 1
+        for i, commit in ipairs(commits) do -- commits made meanwhile moved the rest down: some came before
+            if commit.id == last then new = i + 1 end
+        end
+        table.move(commits, new, #commits, #growing + 1, growing)
         M.more = #commits >= PAGE
     end,
 }
 
---- The selected commit, or nil.
-function M.current() return M.cursor.item() end
-local function currentId() return M.current() and M.current().id end
-
 --- The commits of a branch or a tag; "": HEAD's, where they were left.
 function M.showRef(name)
-    if s.ref == "" and s.search == "" then headPlace = currentId() end
+    if s.ref == "" then headPlace = currentId() or searchPlace end
     returnTo = name == "" and headPlace or nil
     s.ref, s.search = name, ""
     app.toPart("commits", "list")
 end
 
+--- Starts typing a search, or goes on with the one there is.
+function M.startSearch()
+    if s.search == "" then searchPlace = currentId() end
+    app.toPart("commits", "list")
+    s.searching = true
+end
+
 --- Takes the search away: the selected commit stays, among all of them.
 function M.endSearch()
-    s.searching = false
-    if s.search == "" then return end
-    returnTo, s.search = currentId(), ""
+    s.searching, s.search = false, ""
+    if M.page.valueKey ~= pageKey() then returnTo = currentId() or searchPlace end
 end
 
 return M

@@ -33,7 +33,7 @@ end
 local OPENS = {
     commits = {
         list = { "open", function() return commits.current() ~= nil end },
-        commit = { "diff", function() return commit.file() ~= nil or commit.details.pending end },
+        commit = { "diff", function() return commit.file() ~= nil or commit.isUnread() end },
     },
     changes = { files = { "diff", function() return changes.cursor.item() ~= nil end } },
     branches = { list = { "commits", function() return branches.cursor.item() ~= nil end } },
@@ -92,8 +92,7 @@ function M.nextPart(by)
 end
 
 function M.search()
-    app.toPart("commits", "list")
-    s.searching = true
+    commits.startSearch()
     searchField:focus()
 end
 

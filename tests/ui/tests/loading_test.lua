@@ -28,6 +28,18 @@ test("the next commits come as the end gets near, once each", function(t)
     steps.saysNot(t, "437+")
 end)
 
+test("commits made meanwhile don't show the ones after them twice", function(t)
+    steps.start(t)
+    fake:addCommits(3)
+    steps.press(t, "End")
+    local seen = {}
+    for _, commit in ipairs(commits.rows()) do
+        expect(seen[commit.id]):eq(nil)
+        seen[commit.id] = true
+    end
+    expect(#commits.rows()):eq(397)
+end)
+
 test("scrolling with the mouse loads them too", function(t)
     steps.start(t)
     t:scroll("commits_list", 60)
@@ -126,6 +138,17 @@ test("F5 keeps the place: the same commit, wherever it is now", function(t)
     expect(steps.current(t)):contains("83a12e3")
     steps.press(t, "Home")
     steps.says(t, "New commit 3")
+end)
+
+test("F5 keeps the commit's file, whatever its labels are now", function(t)
+    steps.start(t)
+    steps.press(t, "Enter", "DownArrow")
+    expect(steps.current(t)):contains("src/app/window.cppm")
+    steps.says(t, "[main]")
+    fake:addCommits(1)
+    steps.press(t, "F5")
+    steps.saysNot(t, "[main]")
+    expect(steps.current(t)):contains("src/app/window.cppm")
 end)
 
 test("F5 far down keeps the commits that were loaded", function(t)

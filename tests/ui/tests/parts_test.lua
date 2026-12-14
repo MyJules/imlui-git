@@ -36,6 +36,21 @@ test("Tab goes round the parts, Shift+Tab the other way", function(t)
     end
 end)
 
+test("Shift+Tab goes to the last part also before the commit was read", function(t)
+    steps.start(t)
+    steps.press(t, "Shift+Tab")
+    expect(s.commits):eq("diff")
+    steps.settle(t) -- the commit, then its diff
+    steps.says(t, "// of docs/getting-started.md")
+end)
+
+test("a commit without files has no diff", function(t)
+    steps.start(t, 130, 24)
+    steps.press(t, "DownArrow", "DownArrow", "DownArrow", "Enter")
+    steps.says(t, "No files changed")
+    steps.says(t, "No file selected")
+end)
+
 test("F2, F3 and F4 show the views, each one where it was left", function(t)
     steps.start(t)
     steps.press(t, "DownArrow", "Enter", "F3")
