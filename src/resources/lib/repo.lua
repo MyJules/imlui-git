@@ -12,6 +12,9 @@ function M.head()
     return info.branch ~= "" and info.branch or info.head:sub(1, 8)
 end
 
+--- Whether git waits for a merge's commit.
+function M.isMerging() return M.info.value ~= nil and M.info.value.merging end
+
 function M.isEmpty() return M.info.value ~= nil and M.info.value.head == "" end
 
 return M

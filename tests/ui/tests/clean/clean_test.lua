@@ -13,3 +13,11 @@ test("says there is nothing to commit, in the middle", function(t)
         end
     end
 end)
+
+test("there is nothing to commit", function(t)
+    steps.start(t)
+    steps.press(t, "F3", "Space", "A")
+    steps.saysNot(t, "C commit")
+    steps.press(t, "C")
+    steps.says(t, "Nothing to commit: the work tree is clean.")
+end)

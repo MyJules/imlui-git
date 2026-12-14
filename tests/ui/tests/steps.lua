@@ -5,6 +5,7 @@ local branches = require "lib.branches"
 local commit = require "lib.commit"
 local commits = require "lib.commits"
 local repo = require "lib.repo"
+local work = require "lib.work"
 
 local M = { state = app.state }
 
@@ -18,7 +19,7 @@ function M.settle(t)
         for _, loader in ipairs(LOADERS) do
             if loader.pending then return false end
         end
-        return true
+        return work.doing() == ""
     end, 5000, "git's answers")
     t:frames(3)
 end

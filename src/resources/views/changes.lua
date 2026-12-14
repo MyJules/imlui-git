@@ -4,11 +4,11 @@ local changes = require "lib.changes"
 local diff = require "views.diff"
 local look = require "lib.look"
 local pane = require "views.pane"
+local repo = require "lib.repo"
 local row = require "views.row"
+local work = require "lib.work"
 
 local files = { view = "changes", part = "files", cursor = changes.cursor }
-
-
 
 return {
     pane {
@@ -21,10 +21,12 @@ return {
                 cells.path(item, function() return look.width("changes", "files") end, 4),
             })
         end,
-        title = function() return "Changes" end,
-        note = function() return "" end,
+        title = function() return repo.isMerging() and "Changes, in a merge" or "Changes" end,
+        note = function() return work.doing() ~= "" and work.doing() .. "..." or "" end,
         message = function()
-            if #changes.rows() == 0 then return "Nothing to commit", "The work tree is clean." end
+            if #changes.rows() > 0 then return nil end
+            if repo.isMerging() then return "The merge changes no files", "C commits it." end
+            return "Nothing to commit", "The work tree is clean."
         end,
     },
     diff {

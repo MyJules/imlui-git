@@ -110,7 +110,7 @@ test("a click beside the field ends the typing: the keys are the list's", functi
     t:press("Slash")
     t:type("fix")
     steps.settle(t)
-    t:click { textContains = "end search" }
+    t:click("searchField", { x = -40, y = 8 }) -- its label
     steps.press(t, "DownArrow")
     expect(s.searching):eq(false)
     expect(commits.cursor.index):eq(2)

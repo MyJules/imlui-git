@@ -1,0 +1,84 @@
+-- Staging and unstaging in the list of changes.
+local changes = require "lib.changes"
+local problem = require "lib.problem"
+local work = require "lib.work"
+
+local M = {}
+
+-- The rows whose file is on its way: they still show where they were.
+local moving = {}
+function changes.arrived() moving = {} end
+
+local function failed(title)
+    return function(text)
+        moving = {}
+        if text:find("\n") then problem.show(title, text) else snackbar(text, { duration = 8000 }) end
+    end
+end
+
+-- The row to go on to from row `index`: the next of its section, else the one before. When there are no more to stage,
+-- one of the next section.
+local function nextRow(index)
+    local rows = changes.rows()
+    local from = rows[index]
+    local function waits(i) return rows[i].path and not moving[rows[i].key] end
+    local function find(first, last, by, fits)
+        for i = first, last, by do
+            if waits(i) and fits(rows[i]) then return i end
+        end
+    end
+    local function inSection(row) return row.section == from.section end
+    return find(index + 1, #rows, 1, inSection) or find(index - 1, 1, -1, inSection)
+        or not from.staged and find(index + 1, #rows, 1, function(row) return not row.staged end)
+end
+
+--- What Space does with the selected file: a word for it, nil for nothing.
+function M.verb()
+    local row = changes.cursor.item()
+    if not row or not row.path then return nil end
+    return row.staged and "unstage" or row.change == "conflicted" and "resolved" or "stage"
+end
+
+--- Stages the selected file, or unstages it.
+function M.toggle()
+    local row = changes.cursor.item()
+    if not M.verb() or moving[row.key] then return end
+    moving[row.key] = true
+    local paths = { row.path }
+    if row.oldPath ~= "" and row.change == "renamed" then paths[2] = row.oldPath end
+    if row.change ~= "conflicted" then -- that one may have to stay
+        local to = nextRow(changes.cursor.index)
+        if to then changes.cursor.to(to) end
+    end
+    work.run(row.staged and {
+        doing = "Unstaging", ask = function() return git:unstage(paths) end,
+        failed = failed("Git couldn't unstage " .. row.path),
+    } or {
+        doing = "Staging", ask = function() return git:stage(paths) end,
+        failed = failed("Git couldn't stage " .. row.path),
+    })
+end
+
+--- What A does: "stage all", "unstage all", nil for nothing.
+function M.allVerb()
+    local staged
+    for _, row in ipairs(changes.rows()) do
+        if row.path and not row.staged and row.change ~= "conflicted" then return "stage all" end
+        staged = staged or row.staged
+    end
+    return staged and "unstage all" or nil
+end
+
+function M.toggleAll()
+    local verb = M.allVerb()
+    if verb == "stage all" then
+        work.run { doing = "Staging", ask = function() return git:stageAll() end, failed = failed "Git couldn't stage the files" }
+    elseif verb then
+        work.run { doing = "Unstaging", ask = function() return git:unstageAll() end, failed = failed "Git couldn't unstage the files" }
+    end
+end
+
+--- Whether files are on their way.
+function M.isBusy() return next(moving) ~= nil or work.doing():find("taging") ~= nil end
+
+return M

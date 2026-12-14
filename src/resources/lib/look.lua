@@ -19,11 +19,16 @@ M.remote = pair("#7DCFFF", "#00677D")
 
 function M.columns() return windowSize() // 8 end
 
+function M.rows() return select(2, windowSize()) // 16 end
+
 --- Whether there is room for empty lines between the parts.
-function M.roomy()
-    local _, height = windowSize()
-    return height // 16 >= 20
-end
+function M.roomy() return M.rows() >= 20 end
+
+--- The width of a box over the screen, and what its border leaves of it.
+function M.boxColumns() return math.min(82, M.columns() - 2) end
+function M.boxRoom() return M.boxColumns() - 8 end
+--- The most rows it may have.
+function M.boxRows() return M.rows() * 9 // 10 end
 
 local WIDE = 110
 local GAP = 3 -- between two parts, with the line in it

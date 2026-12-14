@@ -5,6 +5,7 @@ local diff = require "lib.diff"
 local grouped = require "lib.grouped"
 local loader = require "lib.loader"
 local look = require "lib.look"
+local repo = require "lib.repo"
 
 local M = {}
 
@@ -23,7 +24,7 @@ local function rowOf(file, group)
     local moved = change == "renamed" or change == "copied" -- else its other change is the rename
     return {
         path = file.path, oldPath = moved and file.oldPath or "", staged = group.staged or false, change = change,
-        key = group.title .. "\0" .. file.path,
+        key = group.title .. "\0" .. file.path, section = group.title,
     }
 end
 
@@ -34,11 +35,22 @@ M.status = loader.new {
     done = function(files)
         local current = M.cursor.item()
         rows = grouped(files, GROUPS, rowOf)
+        M.arrived()
         M.cursor.find(function(row) return current and row.key == current.key end, M.cursor.index)
     end,
 }
 function M.rows() return rows end
 M.cursor = cursor.row(M.rows)
+--- Called when the files were read again.
+function M.arrived() end
+
+--- How many files are in a group.
+function M.count(title)
+    for _, row in ipairs(rows) do
+        if row.header == title then return row.count end
+    end
+    return 0
+end
 
 M.diff = diff.new {
     key = function()
@@ -53,7 +65,7 @@ M.diff = diff.new {
 
 --- Files change behind the app's back, so each visit asks again.
 function M.show()
-    if app.state.view ~= "changes" then M.status.stale, M.diff.stale = true, true end
+    if app.state.view ~= "changes" then M.status.stale, M.diff.stale, repo.info.stale = true, true, true end
     app.show("changes")
 end
 

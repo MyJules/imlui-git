@@ -1,17 +1,23 @@
--- The line at the bottom: the keys that work now, as many as fit.
+-- The line at the bottom: the keys that work now, as many as fit. A press on one does what the key does.
 local cells = require "lib.cells"
 local keys = require "lib.keys"
 local look = require "lib.look"
 
-return Text { width = "fill", spans = function()
-    local spans, used = {}, 1
+local function fitting()
+    local out, used = {}, 1
     for _, hint in ipairs(keys.hints()) do
-        local key, what = table.unpack(hint)
-        local width = cells.width(key) + cells.width(what) + 3
-        if used + width > look.columns() then break end
-        used = used + width
-        spans[#spans + 1] = { " " .. key .. " ", color = "primary" }
-        spans[#spans + 1] = { what .. " ", color = "onSurfaceVariant" }
+        local width = cells.width(hint.key) + cells.width(hint.what) + 3
+        if used + width <= look.columns() then
+            used = used + width
+            out[#out + 1] = hint
+        end
     end
-    return spans
-end }
+    return out
+end
+
+return Row { spacing = 0, height = 16, Repeater { model = fitting, delegate = function(hint)
+    return Text {
+        spans = { { " " .. hint.key .. " ", color = "primary" }, { hint.what .. " ", color = "onSurfaceVariant" } },
+        onPressedChanged = function(_, pressed) if pressed and hint.run then hint.run() end end,
+    }
+end } }

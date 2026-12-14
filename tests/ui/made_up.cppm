@@ -114,7 +114,9 @@ constexpr std::array<std::pair<const char*, const char*>, 5> authors{{{"Ada Love
                                                                       {"Maximiliane von Hohenstein", "max@example.com"}}};
 
 /// The time between commits grows: minutes at the top, weeks at the bottom.
-std::int64_t timeOf(int commit) { return now - 240 - static_cast<std::int64_t>(std::pow(commit, 2.4) * 60.0); }
+std::int64_t timeOf(int commit) {
+    return commit < 0 ? now : now - 240 - static_cast<std::int64_t>(std::pow(commit, 2.4) * 60.0);
+}
 
 /// `commit`: 0 is the newest at the start, newer ones are below 0.
 git::Commit commitAt(int commit) {
@@ -123,7 +125,7 @@ git::Commit commitAt(int commit) {
     c.shortId = c.id.substr(0, 7);
     const auto n = static_cast<std::size_t>(commit + 1000);
     std::tie(c.author, c.email) = authors[n % authors.size()];
-    c.time = commit < 0 ? now : timeOf(commit);
+    c.time = timeOf(commit);
     c.subject = commit < 0 ? std::format("New commit {}", -commit) : subjects[n % subjects.size()];
     if (commit + 1 < historyLength) c.parents.push_back(idOf(commit + 1));
     if (commit % 12 == 3) {
