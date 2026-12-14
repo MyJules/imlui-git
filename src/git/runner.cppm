@@ -1,0 +1,347 @@
+// Runs the `git` program in one repository, in two ways: locked down to look at something, and as the user's own
+// command to change something.
+export module git.runner;
+
+import std;
+
+import git.disk;
+import git.messages;
+import git.parse;
+import git.text_pieces;
+import git.types;
+import wrap.process;
+
+export namespace git {
+
+using Arguments = std::vector<std::string>;
+
+/// Adds `more` to the end of `to`.
+template <class To, class More>
+void append(To& to, const More& more) {
+    for (const auto& element : more)
+        to.emplace_back(element);
+}
+
+class Git {
+public:
+    struct Repository {
+        std::filesystem::path root; ///< its work tree
+        std::filesystem::path own;  ///< the folder git keeps this work tree's state in
+    };
+
+    /// The repository around `folder`. It is looked for when it is first asked something: there may be none yet.
+    Git(std::filesystem::path folder, wrap::Environment environment);
+
+    Repository repository(const std::stop_token& stop = {});
+
+    /// Only looks: git is kept from writing (even its index), asking, paging, fetching and running the programs that a
+    /// repository's config names, and the user's config doesn't change what it prints. `take`: wrap::Program::read.
+    wrap::Output read(Arguments arguments, const std::stop_token& stop = {},
+                      std::function<bool(std::string_view)> take = {});
+    /// All it prints; throws the error it gave.
+    std::string readText(Arguments arguments, const std::stop_token& stop = {});
+    /// The settings that keep it from running a filter that the repository's config names.
+    std::vector<std::pair<std::string, std::string>> filtersOff(const std::stop_token& stop);
+
+    /// Does what git does on the user's command line, with the hooks, filters, signing and credential helpers of the
+    /// user and of the repository. Only the terminal is the app's: whatever would ask there fails instead. It runs to
+    /// its end, whatever happens to the app. Also for what only looks but gets an `input`. `extra`: more variables.
+    wrap::Output change(Arguments arguments, std::string_view input = {}, wrap::Errors errors = wrap::Errors::Together,
+                        const wrap::Environment& extra = {});
+    /// The same, and throws what it says went wrong.
+    void changeOrThrow(Arguments arguments, std::string_view input = {});
+    /// The same, and returns all it prints but its errors.
+    std::string changeText(Arguments arguments, std::string_view input = {}, const wrap::Environment& extra = {});
+    /// The same for a command that talks to a remote: killed by `stop`. Output::err comes without the progress.
+    wrap::Output talk(Arguments arguments, const Progress& progress, const std::stop_token& stop);
+
+private:
+    struct Found {
+        std::filesystem::path program;
+        Repository repository;
+        /// Options that name the repository, where git wouldn't find it from its root.
+        Arguments options{};
+    };
+    Found find(const std::stop_token& stop);
+    wrap::Output look(const Found& at, Arguments arguments, wrap::Environment environment, const std::stop_token& stop,
+                      std::function<bool(std::string_view)> take = {});
+    /// For a command that reads the work tree's files. Asked for each time, as the config may change.
+    wrap::Environment withoutFilters(const std::stop_token& stop);
+
+    const std::filesystem::path m_folder;
+    const wrap::Environment m_toLook, m_toChange;
+    std::mutex m_mutex;
+    std::optional<Found> m_found; ///< guarded by m_mutex
+};
+
+} // namespace git
+
+module :private;
+
+namespace git {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr std::pair oldestGit{2, 31};
+constexpr std::size_t maxTalk = 64 * 1024; ///< what is kept of the errors of a fetch or a push
+
+/// Settings that keep git from running programs, writing, or printing by the user's taste.
+constexpr std::string_view settings[] = {
+    "core.quotePath=false",
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "core.abbrev=auto",
+    "core.warnAmbiguousRefs=true", // a branch and a tag of one name get longer ones
+    "diff.autoRefreshIndex=false", // or `git diff` writes the index
+    "i18n.logOutputEncoding=UTF-8",
+    "log.diffMerges=first-parent",
+    "log.follow=false",
+    "log.mailmap=true",
+    "log.showRoot=true",
+    "log.showSignature=false",
+};
+
+/// The GIT_ variables kept to look: how git and its config are found. The others say which repository, or what to run.
+constexpr std::string_view keptToLook[] = {"GIT_EXEC_PATH",           "GIT_CONFIG_GLOBAL",
+                                           "GIT_CONFIG_SYSTEM",       "GIT_CONFIG_NOSYSTEM",
+                                           "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"};
+
+/// Those dropped to change: which repository, what the output looks like, or which program shows or edits a text.
+constexpr std::string_view droppedToChange[] = {"GIT_DIR",
+                                                "GIT_WORK_TREE",
+                                                "GIT_INDEX_FILE",
+                                                "GIT_OBJECT_DIRECTORY",
+                                                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                                                "GIT_COMMON_DIR",
+                                                "GIT_NAMESPACE",
+                                                "GIT_PREFIX",
+                                                "GIT_QUARANTINE_PATH",
+                                                "GIT_SHALLOW_FILE",
+                                                "GIT_GRAFT_FILE",
+                                                "GIT_LITERAL_PATHSPECS",
+                                                "GIT_GLOB_PATHSPECS",
+                                                "GIT_NOGLOB_PATHSPECS",
+                                                "GIT_ICASE_PATHSPECS",
+                                                "GIT_EDITOR",
+                                                "GIT_SEQUENCE_EDITOR",
+                                                "GIT_PAGER",
+                                                "GIT_TERMINAL_PROMPT",
+                                                "GPG_TTY",
+                                                "LANGUAGE",
+                                                "SSH_ASKPASS_REQUIRE"};
+
+/// A variable's name as Windows compares it.
+std::string upper(std::string_view text) {
+    std::string out;
+    for (const char c : text)
+        out += c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    return out;
+}
+
+wrap::Environment environmentToLook(wrap::Environment environment) {
+    std::erase_if(environment, [](const auto& variable) {
+        const std::string name = upper(variable.first);
+        return name == "LC_ALL" || name == "LANGUAGE" ||
+               (name.starts_with("GIT_") && !std::ranges::contains(keptToLook, name));
+    });
+    environment.emplace_back("LC_ALL", "C"); // its messages are read
+    environment.emplace_back("GIT_TERMINAL_PROMPT", "0");
+    // A partial clone must not fetch what it lacks: that writes, and runs what the remote's address names.
+    environment.emplace_back("GIT_NO_LAZY_FETCH", "1");
+    environment.emplace_back("GIT_ALLOW_PROTOCOL", "none");
+    return environment;
+}
+
+wrap::Environment environmentToChange(wrap::Environment environment) {
+    bool asks = false; // the user has a program that asks in a window
+    std::erase_if(environment, [&](const auto& variable) {
+        const std::string name = upper(variable.first);
+        asks |= name == "SSH_ASKPASS" && !variable.second.empty();
+        return name.starts_with("GIT_TRACE") || std::ranges::contains(droppedToChange, name);
+    });
+    environment.emplace_back("LANGUAGE", "en"); // its messages are read
+    environment.emplace_back("GIT_EDITOR", "false");
+    environment.emplace_back("GIT_TERMINAL_PROMPT", "0");
+    environment.emplace_back("SSH_ASKPASS_REQUIRE", "force"); // ssh would ask in the terminal
+    if (!asks) {
+        std::erase_if(environment, [](const auto& variable) { return upper(variable.first) == "SSH_ASKPASS"; });
+        environment.emplace_back("SSH_ASKPASS", "false");
+    }
+    return environment;
+}
+
+/// What the user would type for it: "git commit".
+std::string commandOf(const Arguments& arguments) {
+    for (auto argument = arguments.begin(); argument != arguments.end(); ++argument)
+        if (*argument == "-c")
+            ++argument;
+        else if (!argument->starts_with('-'))
+            return "git " + *argument;
+    return "git";
+}
+
+} // namespace
+
+Git::Git(fs::path folder, wrap::Environment environment)
+    : m_folder{std::move(folder)}, m_toLook{environmentToLook(environment)},
+      m_toChange{environmentToChange(std::move(environment))} {}
+
+Git::Found Git::find(const std::stop_token& stop) {
+    const std::scoped_lock lock{m_mutex};
+    if (m_found) return *m_found;
+
+    const auto program = wrap::findProgram("git", m_toLook);
+    if (!program) throw std::runtime_error{"git isn't installed, or isn't in PATH"};
+
+    Found found{.program = *program, .repository = {.root = m_folder, .own = {}}};
+    const auto ask = [&](Arguments arguments) { return look(found, std::move(arguments), m_toLook, stop); };
+    // An older one doesn't know GIT_CONFIG_COUNT, and would run the filters that a repository's config names.
+    if (const wrap::Output version = ask({"version"}); parseVersion(version.out) < oldestGit)
+        throw std::runtime_error{std::format("This needs git {}.{} or newer, and there is {}", oldestGit.first,
+                                             oldestGit.second, cleanText(firstLine(version.out)))};
+    // One by one: a folder's name may have a newline in it.
+    const wrap::Output top = ask({"rev-parse", "--show-toplevel"});
+    if (top.exitCode != 0) {
+        if (top.err.contains("not a git repository"))
+            throw std::runtime_error{cleanText(textOf(m_folder)) + " isn't in a git repository"};
+        if (top.err.contains("must be run in a work tree"))
+            throw std::runtime_error{"This repository has no work tree: it is a bare one, or the .git folder itself"};
+        throw std::runtime_error{errorText(top.err)};
+    }
+    const auto folder = [](const wrap::Output& output) {
+        return pathOf(std::string_view{output.out}.substr(0, output.out.size() - (output.out.ends_with('\n') ? 1 : 0)));
+    };
+    Repository& repository = found.repository;
+    repository.own = folder(ask({"rev-parse", "--absolute-git-dir"}));
+    repository.root = folder(top);
+    if (repository.root != m_folder) {
+        // With core.worktree the files may be where git finds no repository, or another one.
+        const wrap::Output there = ask({"rev-parse", "--absolute-git-dir"});
+        if (there.exitCode != 0 || folder(there) != repository.own)
+            found.options = {"--git-dir=" + textOf(repository.own), "--work-tree=" + textOf(repository.root)};
+    }
+    m_found = std::move(found);
+    return *m_found;
+}
+
+Git::Repository Git::repository(const std::stop_token& stop) { return find(stop).repository; }
+
+wrap::Output Git::look(const Found& at, Arguments arguments, wrap::Environment environment, const std::stop_token& stop,
+                       std::function<bool(std::string_view)> take) {
+    std::error_code ec;
+    if (!fs::is_directory(at.repository.root, ec))
+        throw std::runtime_error{"There is no folder " + cleanText(textOf(at.repository.root))};
+    arguments.insert_range(arguments.begin(), at.options);
+    wrap::Output output = wrap::run({.file = at.program,
+                                     .arguments = std::move(arguments),
+                                     .folder = at.repository.root,
+                                     .environment = std::move(environment),
+                                     .read = std::move(take)},
+                                    stop);
+    if (output.stopped) throw std::runtime_error{"Stopped"};
+    return output;
+}
+
+std::vector<std::pair<std::string, std::string>> Git::filtersOff(const std::stop_token& stop) {
+    const wrap::Output filters =
+        look(find(stop), {"config", "-z", "--show-scope", "--get-regexp", "^filter\\."}, m_toLook, stop);
+    if (filters.exitCode > 1) throw std::runtime_error{errorText(filters.err)}; // 1: there are none
+    return safeFilters(filters.out);
+}
+
+wrap::Environment Git::withoutFilters(const std::stop_token& stop) {
+    // In the environment rather than with `-c`: a driver's name may hold a `=`.
+    const auto safe = filtersOff(stop);
+    wrap::Environment environment = m_toLook;
+    environment.emplace_back("GIT_CONFIG_COUNT", std::to_string(safe.size()));
+    for (std::size_t i = 0; i < safe.size(); ++i) {
+        environment.emplace_back(std::format("GIT_CONFIG_KEY_{}", i), safe[i].first);
+        environment.emplace_back(std::format("GIT_CONFIG_VALUE_{}", i), safe[i].second);
+    }
+    return environment;
+}
+
+wrap::Output Git::read(Arguments arguments, const std::stop_token& stop, std::function<bool(std::string_view)> take) {
+    const Found at = find(stop);
+    const bool readsFiles = arguments.front() == "status" || arguments.front() == "diff";
+    Arguments all{"--no-pager", "--no-optional-locks", "--literal-pathspecs"};
+    for (const std::string_view setting : settings) {
+        all.emplace_back("-c");
+        all.emplace_back(setting);
+    }
+    append(all, arguments);
+    return look(at, std::move(all), readsFiles ? withoutFilters(stop) : m_toLook, stop, std::move(take));
+}
+
+std::string Git::readText(Arguments arguments, const std::stop_token& stop) {
+    wrap::Output output = read(std::move(arguments), stop);
+    if (output.exitCode != 0) throw std::runtime_error{errorText(output.err)};
+    return std::move(output.out);
+}
+
+wrap::Output Git::change(Arguments arguments, std::string_view input, wrap::Errors errors,
+                         const wrap::Environment& extra) {
+    const Found at = find({});
+    arguments.insert_range(arguments.begin(), at.options);
+    wrap::Environment environment = m_toChange;
+    for (const auto& [name, value] : extra) {
+        std::erase_if(environment, [&](const auto& variable) { return variable.first == name; });
+        environment.emplace_back(name, value);
+    }
+    return wrap::runToEnd({.file = at.program,
+                           .arguments = std::move(arguments),
+                           .folder = at.repository.root,
+                           .environment = std::move(environment)},
+                          input, errors);
+}
+
+void Git::changeOrThrow(Arguments arguments, std::string_view input) {
+    const std::string command = commandOf(arguments);
+    const wrap::Output output = change(std::move(arguments), input);
+    if (output.exitCode != 0) throw std::runtime_error{failureText(output.out, command)};
+}
+
+std::string Git::changeText(Arguments arguments, std::string_view input, const wrap::Environment& extra) {
+    const std::string command = commandOf(arguments);
+    wrap::Output output = change(std::move(arguments), input, wrap::Errors::Apart, extra);
+    if (output.exitCode != 0) throw std::runtime_error{failureText(output.err, command)};
+    return std::move(output.out);
+}
+
+wrap::Output Git::talk(Arguments arguments, const Progress& progress, const std::stop_token& stop) {
+    const Found at = find(stop);
+    arguments.insert_range(arguments.begin(), at.options);
+    std::string line, last, errors;
+    const auto endLine = [&] {
+        if (std::string news = progressText(line); news.empty()) {
+            (errors += line) += '\n';
+            // The last ones are kept: they say how it ended.
+            if (errors.size() > 2 * maxTalk) errors.erase(0, errors.size() - maxTalk);
+        } else if (news != last) {
+            last = std::move(news);
+            progress(last);
+        }
+        line.clear();
+    };
+    const auto read = [&](std::string_view bytes) {
+        for (const char c : bytes)
+            if (c == '\r' || c == '\n')
+                endLine();
+            else
+                line += c;
+    };
+    wrap::Output output = wrap::run({.file = at.program,
+                                     .arguments = std::move(arguments),
+                                     .folder = at.repository.root,
+                                     .environment = m_toChange,
+                                     .readError = read},
+                                    stop);
+    if (output.stopped) throw std::runtime_error{"Stopped"};
+    endLine();
+    output.err = std::move(errors);
+    return output;
+}
+
+} // namespace git

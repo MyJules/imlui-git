@@ -1,8 +1,8 @@
 // Reverting files through the git program, over repositories made here: what isn't asked about has to survive.
 import std;
 
+import git.disk;
 import git.git_program;
-import git.revert;
 import git.types;
 import git_testing;
 import wrap.process;
@@ -219,9 +219,7 @@ void testRevertInTheWay() {
     const auto link = wrap::run({.file = R"(C:\Windows\System32\cmd.exe)",
                                  .arguments = {"/d", "/c", "mklink", "/J", "folder", outside.path.string()},
                                  .folder = repo.folder.path,
-                                 .environment = testEnvironment,
-                                 .read = {},
-                                 .readError = {}},
+                                 .environment = testEnvironment},
                                 {});
     check(link.exitCode == 0, "a junction: " + link.out + link.err);
 #else
@@ -291,7 +289,7 @@ void testRevertNames() {
     auto source = repo.source();
     std::vector<std::string> names{"-a", "--all", "a b", "ünï 日本", "[a-z]", "#x", "sp ace/in it", "!not", "'q'"};
 #if !defined(_WIN32)
-    names.append_range(std::vector<std::string>{":(top)x", "*", "a\nb", "\"", "caf\xE9", "back\\slash"});
+    names.append_range(std::vector<std::string>{":(top)x", "*", "a\nb", "\"", "caf\xE9", "caf\xE8", "back\\slash"});
 #endif
     const auto writeAll = [&](std::string_view text) {
         for (const std::string& name : names) {

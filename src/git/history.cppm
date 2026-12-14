@@ -1,0 +1,126 @@
+// What was committed: the list of commits, one of them, and the branches and tags.
+export module git.history;
+
+import std;
+
+import git.commit_search;
+import git.file_diffs;
+import git.messages;
+import git.parse;
+import git.path_text;
+import git.queries;
+import git.runner;
+import git.text_pieces;
+import git.types;
+import wrap.process;
+
+export namespace git {
+
+[[nodiscard]] std::vector<Commit> listCommits(Git& git, const LogQuery& query, const std::stop_token& stop);
+[[nodiscard]] CommitDetails commitDetails(Git& git, const std::string& id, const std::stop_token& stop);
+/// Branches, remote branches and tags.
+[[nodiscard]] std::vector<Ref> listRefs(Git& git, const std::stop_token& stop);
+/// The one an amend would replace; throws when that isn't to be done now.
+[[nodiscard]] LastCommit lastCommit(Git& git, const std::stop_token& stop);
+
+} // namespace git
+
+module :private;
+
+namespace git {
+
+namespace {
+
+/// For the labels of commits: the same names refs() has.
+constexpr std::string_view labelOptions[] = {"--decorate=full", "--decorate-refs=HEAD", "--decorate-refs=refs/heads/",
+                                             "--decorate-refs=refs/remotes/", "--decorate-refs=refs/tags/"};
+
+} // namespace
+
+std::vector<Commit> listCommits(Git& git, const LogQuery& query, const std::stop_token& stop) {
+    const int skip = std::max(0, query.skip), count = std::max(0, query.count);
+    if (count == 0 || (query.stashes && !exists(git, "refs/stash", stop))) return {};
+    const bool searches = !query.search.empty();
+    Arguments arguments{"log", "-z", "--no-color", std::format("--format={}", searches ? searchFormat : commitFormat)};
+    append(arguments, labelOptions);
+    if (!searches) {
+        arguments.push_back(std::format("--skip={}", skip));
+        arguments.push_back(std::format("--max-count={}", count));
+    }
+    // git keeps them as one ref's earlier values.
+    if (query.stashes) arguments.emplace_back("--walk-reflogs");
+    append(arguments, Arguments{"--end-of-options",
+                                query.stashes       ? "refs/stash"
+                                : query.ref.empty() ? "HEAD"
+                                                    : query.ref,
+                                "--"});
+    if (!query.path.empty()) arguments.push_back(gitPath(query.path));
+
+    CommitSearch search{query.search, skip, count};
+    std::function<bool(std::string_view)> read;
+    if (searches) read = [&](std::string_view more) { return search.read(more); };
+    const wrap::Output output = git.read(std::move(arguments), stop, std::move(read));
+    if (output.exitCode != 0 && !output.enough) {
+        // HEAD may be a branch without commits yet.
+        if (query.ref.empty() && git.read({"rev-parse", "--verify", "--quiet", "HEAD"}, stop).exitCode != 0) return {};
+        throw std::runtime_error{errorText(output.err)};
+    }
+    return searches ? std::move(search.found()) : parseLog(output.out);
+}
+
+CommitDetails commitDetails(Git& git, const std::string& id, const std::stop_token& stop) {
+    Arguments arguments{
+        "show", "-z", "-m", "--first-parent", "--raw", "--numstat", std::format("--format={}", detailsFormat)};
+    append(arguments, labelOptions);
+    append(arguments, diffOptions);
+    append(arguments, Arguments{"--end-of-options", commitRevision(id), "--"});
+    CommitDetails details = parseCommit(git.readText(std::move(arguments), stop));
+    if (const std::string untracked = untrackedOf(git, id, details.commit.parents.size(), stop); !untracked.empty()) {
+        Arguments more{"show", "-z", "--raw", "--numstat", "--format="};
+        append(more, diffOptions);
+        append(more, Arguments{"--end-of-options", untracked, "--"});
+        append(details.files, parseFiles(git.readText(std::move(more), stop)));
+    }
+    for (CommitFile& file : details.files) {
+        file.path = shownPath(file.path);
+        file.oldPath = shownPath(file.oldPath);
+    }
+    return details;
+}
+
+std::vector<Ref> listRefs(Git& git, const std::stop_token& stop) {
+    return parseRefs(git.readText(
+        {"for-each-ref", std::format("--format={}", refFormat), "refs/heads", "refs/remotes", "refs/tags"}, stop));
+}
+
+LastCommit lastCommit(Git& git, const std::stop_token& stop) {
+    LastCommit last;
+    last.id = commitToAmend(git, stop);
+    const auto fields = parseNames(
+        git.readText({"log", "-1", "-z", "--no-color", "--no-decorate", "--format=tformat:%h%x00%B", last.id}, stop));
+    if (!fields.empty()) last.shortId = fields[0];
+    if (fields.size() > 1) last.message = cleanText(fields[1]);
+
+    // One walk for all the branches; most often that is all.
+    if (!git.readText({"rev-list", "--max-count=1", last.id, "--not", "--remotes"}, stop).empty()) return last;
+    const auto shortName = [&](std::string_view ref) { return cleanText(ref.substr(remoteRefs.size())); };
+    const std::string upstream{
+        firstLine(git.read({"rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"}, stop).out)};
+    if (upstream.starts_with(remoteRefs) &&
+        git.read({"merge-base", "--is-ancestor", last.id, upstream}, stop).exitCode == 0) {
+        last.pushed = shortName(upstream);
+        return last;
+    }
+    // "remotes/origin/main~2". It is fast, but goes by the commits' times, which may be wrong.
+    std::string name = git.readText(
+        {"name-rev", "--name-only", "--refs=refs/remotes/*", "--exclude=refs/remotes/*/HEAD", last.id}, stop);
+    name = "refs/" + name.substr(0, name.find_first_of("~^\n"));
+    if (!name.starts_with(remoteRefs))
+        name = firstLine(git.readText(
+            {"for-each-ref", "--count=1", "--format=%(refname)", "--contains=" + last.id, std::string{remoteRefs}},
+            stop));
+    if (name.starts_with(remoteRefs)) last.pushed = shortName(name);
+    return last;
+}
+
+} // namespace git

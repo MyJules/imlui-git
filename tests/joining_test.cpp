@@ -13,8 +13,8 @@ using namespace git_testing;
 using namespace std::string_literals;
 using enum git::RefKind;
 
-/// main with the commits One, Main 1 and Main 2, and topic with One, Topic 1 and Topic 2. With `clash` all of them write
-/// `a`, else each a file of its own.
+/// main with the commits One, Main 1 and Main 2, and topic with One, Topic 1 and Topic 2. With `clash` all of them
+/// write `a`, else each a file of its own.
 struct Forked : Repo {
     explicit Forked(bool clash) : Repo{"forked"} {
         write("a", "one\n");
@@ -50,34 +50,52 @@ void testMerge() {
     repo.git({"update-ref", "refs/remotes/origin/main", "main~1"});
     check(source.distance(Branch, "topic", {}) == git::Distance{2, 2, 1}, "how far apart");
     same(errorOf([&] { (void)source.distance(Branch, "nothing", {}); }), "There is no branch nothing", "no branch");
-    same(errorOf([&] { (void)source.mergeIn(Tag, "topic", {}); }), "There is no tag topic", "nor a tag");
+    same(errorOf([&] { (void)mergeIn(source, Tag, "topic"); }), "There is no tag topic", "nor a tag");
     repo.write("a", "not committed\n");
-    same(draw(source.mergeIn(Branch, "topic", {})), "merged", "merged");
+    same(draw(mergeIn(source, Branch, "topic")), "merged", "merged");
     same(repo.git({"log", "-1", "--format=%s"}), "Merge branch 'topic'", "with a commit");
     same(repo.git({"status", "--short"}), " M a", "beside what isn't committed");
-    same(draw(source.mergeIn(Branch, "topic", {})), "up to date", "once");
+    same(draw(mergeIn(source, Branch, "topic")), "up to date", "once");
     repo.git({"checkout", "-q", "a"});
 
     repo.git({"switch", "-q", "topic"});
     repo.write("main1", "in the way\n");
-    check(errorOf([&] { (void)source.mergeIn(Branch, "main", {}); }).contains("main1"), "an untracked file in the way");
+    check(errorOf([&] { (void)mergeIn(source, Branch, "main"); }).contains("main1"), "an untracked file in the way");
     same(read(repo, "main1"), "in the way\n", "stays");
     fs::remove(repo.folder.path / "main1");
-    same(draw(source.mergeIn(Branch, "main", {})), "forward", "nothing of its own");
+    same(draw(mergeIn(source, Branch, "main")), "forward", "nothing of its own");
     same(repo.git({"rev-parse", "main"}), repo.git({"rev-parse", "topic"}), "the same commit");
     repo.git({"reset", "-q", "--hard", "HEAD^2"});
     repo.git({"config", "merge.ff", "false"});
-    same(draw(source.mergeIn(Branch, "main", {})), "merged", "or with a commit, where the user wants that");
+    same(draw(mergeIn(source, Branch, "main")), "merged", "or with a commit, where the user wants that");
     repo.git({"switch", "-q", "--detach"});
-    same(errorOf([&] { (void)source.mergeIn(Branch, "main", {}); }), "HEAD is on no branch", "no branch");
+    same(errorOf([&] { (void)mergeIn(source, Branch, "main"); }), "HEAD is on no branch", "no branch");
+}
+
+/// A repository may have branches whose names look like options.
+void testOptionNames() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.git({"branch", "-q", "upstream"});
+    repo.git({"branch", "-q", "--set-upstream-to=upstream"});
+    for (const std::string name : {"--allow-unrelated-histories", "--squash", "--abort"}) {
+        repo.git({"update-ref", "refs/heads/" + name, "topic"});
+        const std::string before = repo.git({"rev-parse", "HEAD"});
+        same(draw(mergeIn(source, Branch, name)), "merged", "a merge of " + name);
+        same(repo.git({"rev-parse", "HEAD^2"}), repo.git({"rev-parse", "topic"}), "is of that branch");
+        repo.git({"reset", "-q", "--hard", before});
+        same(draw(rebaseOnto(source, Branch, name)), "rebased", "a rebase onto " + name);
+        same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "is onto that branch");
+        repo.git({"reset", "-q", "--hard", before});
+    }
 }
 
 void testMergeConflicts() {
     Forked repo{true};
     auto source = repo.source();
-    same(draw(source.mergeIn(Branch, "topic", {})), "conflicts a", "conflicts");
-    check(errorOf([&] { (void)source.mergeIn(Branch, "topic", {}); }).starts_with("A merge isn't finished") &&
-              errorOf([&] { (void)source.rebaseOnto(Branch, "topic", {}); }).starts_with("A merge isn't finished"),
+    same(draw(mergeIn(source, Branch, "topic")), "conflicts a", "conflicts");
+    check(errorOf([&] { (void)mergeIn(source, Branch, "topic"); }).starts_with("A merge isn't finished") &&
+              errorOf([&] { (void)rebaseOnto(source, Branch, "topic"); }).starts_with("A merge isn't finished"),
           "one at a time");
     repo.write("a", "both\n");
     source.stage({"a"}, {});
@@ -89,26 +107,26 @@ void testRebase() {
     Forked repo{false};
     auto source = repo.source();
     repo.write("a", "not committed\n");
-    same(errorOf([&] { (void)source.rebaseOnto(Branch, "topic", {}); }),
+    same(errorOf([&] { (void)rebaseOnto(source, Branch, "topic"); }),
          "A rebase needs these to be committed or stashed first:\n  a", "with changes");
     repo.git({"checkout", "-q", "a"});
-    same(draw(source.rebaseOnto(Branch, "topic", {})), "rebased", "rebased");
+    same(draw(rebaseOnto(source, Branch, "topic")), "rebased", "rebased");
     same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "on top");
     same(source.info({}).branch, "main", "still on it");
-    same(draw(source.rebaseOnto(Branch, "topic", {})), "up to date", "once");
+    same(draw(rebaseOnto(source, Branch, "topic")), "up to date", "once");
     repo.git({"switch", "-q", "topic"});
-    same(draw(source.rebaseOnto(Branch, "main", {})), "forward", "nothing of its own");
-    same(errorOf([&] { (void)source.continueRebase(false, {}); }), "There is no rebase to go on with", "none");
+    same(draw(rebaseOnto(source, Branch, "main")), "forward", "nothing of its own");
+    same(errorOf([&] { (void)continueRebase(source, false); }), "There is no rebase to go on with", "none");
 }
 
 void testRebaseConflicts() {
     Forked repo{true};
     auto source = repo.source();
     const std::string before = repo.git({"rev-parse", "main"});
-    same(draw(source.rebaseOnto(Branch, "topic", {})), "rebase conflicts a", "conflicts");
+    same(draw(rebaseOnto(source, Branch, "topic")), "rebase conflicts a", "conflicts");
     git::Info info = source.info({});
     check(info.rebasing && info.rebased == "main" && info.step == 1 && info.steps == 2, "at the first commit");
-    check(errorOf([&] { (void)source.continueRebase(false, {}); }).starts_with("There are unresolved conflicts:"),
+    check(errorOf([&] { (void)continueRebase(source, false); }).starts_with("There are unresolved conflicts:"),
           "not resolved yet");
     const git::Signs signs = source.signs({});
     source.abortRebase({});
@@ -116,31 +134,61 @@ void testRebaseConflicts() {
     check(!info.rebasing && info.branch == "main" && info.head == before && status(repo).empty(), "all as before");
     check(source.signs({}).history != signs.history, "which shows");
 
-    (void)source.rebaseOnto(Branch, "topic", {});
+    (void)rebaseOnto(source, Branch, "topic");
     repo.write("a", "resolved\n");
     source.stage({"a"}, {});
     repo.write("a", "and changed again\n");
-    check(!errorOf([&] { (void)source.continueRebase(false, {}); }).empty() && source.info({}).step == 1,
+    check(!errorOf([&] { (void)continueRebase(source, false); }).empty() && source.info({}).step == 1,
           "a change that isn't staged stops it");
     same(read(repo, "a"), "and changed again\n", "and stays");
     source.stage({"a"}, {});
-    same(draw(source.continueRebase(false, {})), "rebase conflicts a", "the next one");
+    same(draw(continueRebase(source, false)), "rebase conflicts a", "the next one");
     same(source.info({}).step, 2, "is the second");
     repo.write("a", "main2\n");
     source.stage({"a"}, {});
-    same(draw(source.continueRebase(false, {})), "rebased", "done");
+    same(draw(continueRebase(source, false)), "rebased", "done");
     same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "both are there");
     same(repo.git({"log", "-2", "--format=%B"}), "Main 2\n\nMain 1", "with their messages alone");
     check(source.info({}).branch == "main" && status(repo).empty(), "on the branch");
 
     // Without one of them.
     repo.git({"reset", "-q", "--hard", before});
-    (void)source.rebaseOnto(Branch, "topic", {});
-    same(draw(source.continueRebase(true, {})), "rebase conflicts a", "skipped, and the next one has conflicts");
+    (void)rebaseOnto(source, Branch, "topic");
+    same(draw(continueRebase(source, true)), "rebase conflicts a", "skipped, and the next one has conflicts");
     repo.write("a", "topic2\n"); // as it is there already: nothing is left of the commit
     source.stage({"a"}, {});
-    same(draw(source.continueRebase(false, {})), "rebased", "an empty one");
+    same(draw(continueRebase(source, false)), "rebased", "an empty one");
     same(repo.history(), "Topic 2,Topic 1,One", "isn't made");
+}
+
+/// While a question was open something else was checked out, or the rebase went on: in another terminal, or by a switch
+/// that took long.
+void testOldQuestion() {
+    Forked repo{true};
+    auto source = repo.source();
+    const git::Checkout asked{"main", repo.git({"rev-parse", "main"})};
+    repo.git({"branch", "-q", "twin"});
+    const auto refused = [&](std::string_view why, std::string_view what) {
+        const std::string before = repo.git({"rev-parse", "HEAD"});
+        for (const std::string& error : {errorOf([&] { (void)source.mergeIn(Branch, "topic", asked, {}); }),
+                                         errorOf([&] { (void)source.rebaseOnto(Branch, "topic", asked, {}); })})
+            same(error, std::string{why} + " by now, so nothing was done. Look at it again.", what);
+        check(repo.git({"rev-parse", "HEAD"}) == before && !source.info({}).merging, "nothing is done");
+    };
+    repo.git({"switch", "-q", "twin"});
+    refused("Another branch is checked out", "a branch at the same commit");
+    repo.git({"switch", "-q", "main"});
+    repo.commit("More");
+    refused("main has other commits", "another commit");
+    repo.git({"reset", "-q", "--hard", asked.id});
+
+    same(draw(source.rebaseOnto(Branch, "topic", asked, {})), "rebase conflicts a", "a rebase that waits");
+    const int step = source.info({}).step;
+    (void)runGit(repo.folder.path, {"rebase", "--skip"});
+    for (const bool skip : {true, false})
+        same(errorOf([&] { (void)source.continueRebase(skip, step, {}); }),
+             "The rebase is at another commit by now, so nothing was done. Look at it again.", "went on elsewhere");
+    same(source.info({}).step, 2, "it is where it was");
 }
 
 /// One that was started in a terminal, and stops where the user wanted it to.
@@ -151,7 +199,7 @@ void testOthersRebase() {
     (void)runGit(repo.folder.path, {"rebase", "-i", "topic"}, {{"GIT_SEQUENCE_EDITOR", "sh .git/edit.sh"}});
     const git::Info info = source.info({});
     check(info.rebasing && info.rebased == "main" && info.step == 1 && info.steps == 2, "it is shown");
-    same(draw(source.continueRebase(false, {})), "rebased", "and goes on");
+    same(draw(continueRebase(source, false)), "rebased", "and goes on");
     same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "to the end");
 }
 
@@ -160,9 +208,11 @@ void testOthersRebase() {
 int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {{"merge", testMerge},
+                                                             {"option names", testOptionNames},
                                                              {"merge conflicts", testMergeConflicts},
                                                              {"rebase", testRebase},
                                                              {"rebase conflicts", testRebaseConflicts},
+                                                             {"old question", testOldQuestion},
                                                              {"another's rebase", testOthersRebase}};
     return runTests(tests);
 }

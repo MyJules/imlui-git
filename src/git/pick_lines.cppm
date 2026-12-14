@@ -23,13 +23,13 @@ struct PatchFile {
 [[nodiscard]] std::optional<PatchFile> patchFile(std::string_view patch);
 
 /// Diff::stamp for the whole patch; "" when its lines can't be picked.
-[[nodiscard]] std::string patchStamp(std::string_view patch, bool staged);
+[[nodiscard]] std::string patchStamp(std::string_view patch, Section section);
 
 /// The version to have in the index. `lines`: places in parseDiff(patch).lines, from 1 on. `staged`: these are taken
 /// back from what is staged, else they are added to it. `old`: the version before the patch. Throws when a line isn't
 /// an added or a deleted one.
 [[nodiscard]] std::string pickLines(std::string_view old, std::string_view patch, const std::vector<int>& lines,
-                                    bool staged);
+                                    Section section);
 
 } // namespace git
 
@@ -97,15 +97,15 @@ std::optional<PatchFile> patchFile(std::string_view patch) {
     return file;
 }
 
-std::string patchStamp(std::string_view patch, bool staged) {
+std::string patchStamp(std::string_view patch, Section section) {
     const auto file = patchFile(patch);
     // A file that was only named to git may look like another one's new name. That one's lines would be staged too.
-    if (!file || (file->renamed && !staged)) return {};
-    return std::format("{}{}..{} {:x}", staged ? "staged " : "", file->oldId, file->newId,
+    if (!file || (file->renamed && section == Section::Unstaged)) return {};
+    return std::format("{}{}..{} {:x}", section == Section::Staged ? "staged " : "", file->oldId, file->newId,
                        std::hash<std::string_view>{}(patch));
 }
 
-std::string pickLines(std::string_view old, std::string_view patch, const std::vector<int>& lines, bool staged) {
+std::string pickLines(std::string_view old, std::string_view patch, const std::vector<int>& lines, Section section) {
     std::vector<std::string_view> raw;
     const Diff diff = parseDiff(patch, false, {}, &raw);
     std::vector<bool> picked(diff.lines.size());
@@ -117,6 +117,7 @@ std::string pickLines(std::string_view old, std::string_view patch, const std::v
         picked[at] = true;
     }
 
+    const bool staged = section == Section::Staged;
     Lines text;
     int next = 1; // the line `old` goes on with
     const auto take = [&] {

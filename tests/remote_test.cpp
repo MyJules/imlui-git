@@ -1,6 +1,7 @@
 // Fetching, pulling, pushing and switching branches through the git program. The remotes are folders made here too.
 import std;
 
+import git.disk;
 import git.git_program;
 import git.source;
 import git.types;
@@ -62,12 +63,6 @@ std::string subjects(Repo& repo, const std::string& ref = "HEAD") {
     return out;
 }
 
-void hook(const fs::path& hooks, std::string_view name, std::string_view script) {
-    fs::create_directories(hooks);
-    std::ofstream{hooks / name, std::ios::binary} << "#!/bin/sh\n" << script << "\n";
-    fs::permissions(hooks / name, fs::perms::owner_exec, fs::perm_options::add);
-}
-
 // Fetching and pulling
 
 void testFetch() {
@@ -110,6 +105,25 @@ void testFetch() {
     check(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }).contains("no upstream"), "nor anything to merge");
     r.here.git({"switch", "-q", "--detach"});
     same(errorOf([&] { (void)source.integrate(PullWay::Ask, {}); }), "HEAD is on no branch", "no branch");
+}
+
+/// What went wrong is told also after more progress, and more new branches, than anyone keeps.
+void testLongTalk() {
+    Remote r;
+    auto source = r.here.source();
+    const std::string upload = git::textOf(r.here.folder.path / ".git/upload.sh");
+    r.here.git({"config", "remote.origin.uploadpack", "sh '" + upload + "'"});
+    const auto says = [&](std::string_view script) { std::ofstream{upload, std::ios::binary} << script << "\n"; };
+    for (const std::string_view line :
+         {R"(Receiving objects:  50%% (%d/99)\r)", R"( * [new branch] %d -> origin/b\n)"}) {
+        says(std::format("i=0; while [ $i -lt 5000 ]; do i=$((i + 1)); printf '{}' $i$i$i$i; done >&2\n"
+                         "echo 'fatal: the disk is full' >&2; exit 1",
+                         line));
+        const std::string error = errorOf([&] { source.fetch(true, quiet, {}); });
+        check(error.contains("the disk is full"),
+              "the reason: " + error.substr(error.size() - std::min(error.size(), 200uz)));
+        check(!error.contains("Receiving"), "without the progress");
+    }
 }
 
 void testPull() {
@@ -166,6 +180,12 @@ void testDiverged() {
     check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "what the user usually does");
     r.here.git({"config", "branch.main.rebase", "false"});
     check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "for this branch");
+    r.here.git({"config", "branch.main.rebase", ""});
+    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Merge, "an empty value is no");
+    r.here.git({"config", "--unset", "branch.main.rebase"});
+    r.here.git({"config", "--unset", "pull.rebase"});
+    std::ofstream{r.here.folder.path / ".git/config", std::ios::app} << "[pull]\n\trebase\n";
+    check(source.integrate(PullWay::Ask, {}).usual == PullWay::Rebase, "a name alone is yes");
     check(source.integrate(PullWay::Merge, {}).result == PullResult::Merged, "merged");
     check(r.here.git({"log", "-1", "--format=%p"}).contains(' '), "a merge commit");
     r.here.git({"reset", "-q", "--hard", "HEAD~1"});
@@ -265,6 +285,18 @@ void testPush() {
     check(r.refs().ends_with("Ours"), "pushed");
 }
 
+/// A hook that starts something for later holds nothing up.
+void testHookLeavesSomething() {
+    Remote r;
+    auto source = r.here.source();
+    r.commit("a", "2\n", "Two");
+    hook(r.here.folder.path / ".git/hooks", "pre-push", "cd /; sleep 20 &"); // not in the folder that goes
+    const auto start = std::chrono::steady_clock::now();
+    source.push(source.pushPlan({}), quiet, {});
+    check(std::chrono::steady_clock::now() - start < 15s, "the push is done when git is");
+    check(r.refs().ends_with("Two"), "and is done");
+}
+
 /// What the remote has is replaced only by a push that was asked about, and only what that was about.
 void testForcePush() {
     Remote r;
@@ -318,8 +350,9 @@ void testForcePush() {
     plan = source.pushPlan({});
     check(plan.replaced == 1 && plan.foreign == 0, "what isn't fetched isn't known");
     const std::string refused = push(plan);
-    check(refused.starts_with("origin/main has changed on the remote since it was last fetched, so nothing was pushed."),
-          "what nobody was asked about: " + refused);
+    check(
+        refused.starts_with("origin/main has changed on the remote since it was last fetched, so nothing was pushed."),
+        "what nobody was asked about: " + refused);
     check(there().starts_with("Theirs\nLater\n"), "stays");
     source.fetch(true, quiet, {});
     check(push(plan).contains("nothing was pushed"), "also when it is fetched since the question");
@@ -364,7 +397,8 @@ void testForcePush() {
     r.here.git({"commit", "-q", "--amend", "-m", "Again"});
     r.here.git({"config", "push.default", "simple"});
     plan = source.pushPlan({});
-    check(plan.publish && plan.replaced == 0 && plan.there.empty(), "published under its own name: nothing is replaced");
+    check(plan.publish && plan.replaced == 0 && plan.there.empty(),
+          "published under its own name: nothing is replaced");
 }
 
 void testPublish() {
@@ -445,17 +479,18 @@ void testSigningIn() {
     check(errorOf([&] { mine.fetch(true, quiet, {}); }).starts_with("own my-askpass"), "the user's own");
 
     // It can be stopped, with what it started.
-    asksAs("sleep 60; touch finished");
+    asksAs("touch '" + ssh + ".begun'; sleep 60; touch finished");
     std::stop_source stop;
     const auto start = std::chrono::steady_clock::now();
     {
         const std::jthread later{[&] {
-            std::this_thread::sleep_for(800ms);
+            waitFor(ssh + ".begun");
             stop.request_stop();
         }};
         same(errorOf([&] { source.fetch(true, quiet, stop.get_token()); }), "Stopped", "one that never answers");
     }
     check(std::chrono::steady_clock::now() - start < 10s, "isn't waited for");
+    same(source.finish([] {}), "", "nor told when the app is quit later");
 
     r.here.git({"config", "--unset", "core.sshCommand"});
     r.here.git({"config", "remote.origin.url", "http://someone:s3cret@127.0.0.1:1/x.git?token=s3cret"});
@@ -592,10 +627,18 @@ void testDelete() {
 
 int main() {
     if (!startGitTests()) return 1;
-    const std::pair<std::string_view, void (*)()> tests[] = {
-        {"fetch", testFetch},          {"pull", testPull},     {"diverged", testDiverged},
-        {"conflicts", testConflicts},  {"push", testPush},     {"publish", testPublish},
-        {"signing in", testSigningIn}, {"switch", testSwitch}, {"create", testCreate},
-        {"delete", testDelete},        {"force push", testForcePush}};
+    const std::pair<std::string_view, void (*)()> tests[] = {{"fetch", testFetch},
+                                                             {"pull", testPull},
+                                                             {"diverged", testDiverged},
+                                                             {"long talk", testLongTalk},
+                                                             {"conflicts", testConflicts},
+                                                             {"push", testPush},
+                                                             {"publish", testPublish},
+                                                             {"signing in", testSigningIn},
+                                                             {"switch", testSwitch},
+                                                             {"create", testCreate},
+                                                             {"delete", testDelete},
+                                                             {"force push", testForcePush},
+                                                             {"leaving", testHookLeavesSomething}};
     return runTests(tests);
 }

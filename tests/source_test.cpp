@@ -2,8 +2,12 @@
 // Module-only, like the app: no test framework, a failed check prints and the exit code is 1.
 import std;
 
+import git.commit_search;
+import git.disk;
 import git.git_program;
+import git.messages;
 import git.parse;
+import git.path_text;
 import git.types;
 import git_testing;
 import wrap.process;
@@ -17,6 +21,9 @@ using namespace std::string_view_literals;
 using git::Change;
 using git::LineKind;
 using git::RefKind;
+
+fs::path thisProgram;
+constexpr std::string_view versionVariable = "TEST_GIT_VERSION";
 
 // Fixed text
 
@@ -155,6 +162,27 @@ void testParseOther() {
           "the user's filter wins, another runs nothing");
     check(map.size() == 3, "and an empty `process` doesn't take the user's `clean` away");
     check(git::safeFilters("global\0filter.lfs.clean\ngit-lfs clean\0"sv).empty(), "nothing to keep out");
+
+    check(git::parseVersion("git version 2.54.0.windows.1\n") == std::pair{2, 54}, "git's version");
+    check(git::parseVersion("git version 3.1\n") == std::pair{3, 1}, "a short one");
+    check(git::parseVersion("something else 2.40\n") == std::pair{0, 0}, "none");
+}
+
+/// Each name is another text, and comes back from it: two of them must never name one file.
+void testPathTexts() {
+    same(git::shownPath("sp ace/ünï 日本"), "sp ace/ünï 日本", "as it is");
+    same(git::shownPath("caf\xE9/\xE6\x97x"), "caf\\351/\\346\\227x", "bytes that are no character");
+    same(git::shownPath("back\\slash\\3\\08"), "back\\slash\\3\\08", "a backslash");
+    same(git::shownPath("caf\\351"), "caf\\134351", "one that looks like such a byte");
+    const std::vector<std::string> names{"caf\xE9", "caf\xE8", "caf\\351",    "caf\\134351",  "caf\xEF\xBF\xBD",
+                                         "a",       "\\",      "\\\xE9",      "\\3\xE9",      "\\35\xE9",
+                                         "\xE9",    "\xFF\\3", "\\\\351\xC3", "\xC3\xA9\xC3", "\\1341\\377"};
+    std::set<std::string> texts;
+    for (const std::string& name : names) {
+        const std::string text = git::shownPath(name);
+        check(texts.insert(text).second, "another text: " + text);
+        check(git::gitPath(text) == name, "and back: " + text);
+    }
 }
 
 void testSearch() {
@@ -436,7 +464,7 @@ void testText() {
 #if !defined(_WIN32) // where names are bytes
     std::ofstream{repo.folder.path / "caf\xE9.txt"} << "name\n";
     std::ofstream{repo.folder.path / "two\nlines\t\"x\""} << "name\n";
-    const std::string shown = "caf\xEF\xBF\xBD.txt";
+    const std::string shown = "caf\\351.txt";
     const auto files = source.status({});
     check(std::ranges::contains(files, shown, &git::WorkFile::path), "a name that isn't UTF-8 is shown as it can be");
     same(draw(source.workDiff(shown, false, {})), "@.,1|\n+.,1|name\n", "and is still found");
@@ -495,6 +523,55 @@ void testErrors() {
     std::stop_source stop;
     stop.request_stop();
     same(errorOf([&] { (void)source.info(stop.get_token()); }), "Stopped", "stopped before it starts");
+}
+
+void testOldGit() {
+    Folder folder{"old git"};
+    // This program stands in for it: see main().
+    fs::copy_file(thisProgram, folder.path / (gitFile.extension() == ".exe" ? "git.exe" : "git"));
+    const auto with = [&](const std::string& version) {
+        wrap::Environment environment = testEnvironment;
+        std::erase_if(environment, [](const auto& variable) { return variable.first == "PATH"; });
+        environment.emplace_back("PATH", git::textOf(folder.path));
+        environment.emplace_back(versionVariable, version);
+        git::GitProgram source{folder.path, environment};
+        return errorOf([&] { (void)source.status({}); });
+    };
+    check(with("git version 2.30.2").starts_with("This needs git 2.31 or newer, and there is git version 2.30.2"),
+          "an old git");
+    check(with("git version 1.9.5.msysgit.1").starts_with("This needs git 2.31 or newer"), "a very old one");
+    check(!with("git version 2.31.0").contains("This needs"), "the oldest that will do");
+}
+
+/// With `core.worktree` the files are where git finds another repository, or none.
+void testFilesElsewhere() {
+    Repo here{"elsewhere"}, other{"another"};
+    here.write("a", "1\n");
+    here.commit("Here");
+    other.write("b", "1\n");
+    other.commit("Another");
+    Folder plain{"plain"};
+    for (const fs::path& files : {other.folder.path, plain.path}) {
+        here.git({"config", "core.worktree", git::textOf(files)});
+        auto source = here.source();
+        same(subjects(source.log({}, {})), "Here", "its own commits");
+        std::ofstream{files / "a"} << "2\n";
+        check(std::ranges::contains(source.status({}), "a", &git::WorkFile::path), "its files are there");
+        same(source.workDiff("a", false, {}).lines.size(), 3, "a diff");
+        source.stage({"a"}, {});
+        source.makeCommit("Here again", {});
+        same(subjects(source.log({}, {})), "Here again, Here", "a commit");
+        same(other.git({"log", "--format=%s"}), "Another", "not in the other one");
+        here.git({"reset", "-q", "--hard", "HEAD~1"});
+    }
+#if !defined(_WIN32)
+    Folder odd{"new\nline"};
+    runGit(odd.path, {"init", "-q", "-b", "main"});
+    std::ofstream{odd.path / "a"} << "1\n";
+    git::GitProgram source{odd.path, testEnvironment};
+    source.stageAll({});
+    check(!source.makeCommit("One", {}).empty() && !source.info({}).merging, "a folder with a newline in its name");
+#endif
 }
 
 /// A repository whose config names programs to run, and a user's config that changes what git prints.
@@ -580,20 +657,16 @@ void testProcess() {
     // Killed with the programs it started, at once.
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    const wrap::Program slow{.file = gitFile,
-                             .arguments = {"-c", "alias.slow=!echo started; sleep 60; touch finished", "slow"},
-                             .folder = folder.path,
-                             .environment = testEnvironment,
-                             .read = {},
-                             .readError = {}};
+    wrap::Program slow{.file = gitFile,
+                       .arguments = {"-c", "alias.slow=!echo started; sleep 60; touch finished", "slow"},
+                       .folder = folder.path,
+                       .environment = testEnvironment};
     std::stop_source stop;
-    {
-        const std::jthread later{[&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds{1000});
-            stop.request_stop();
-        }};
-        check(wrap::run(slow, stop.get_token()).stopped, "stopped");
-    }
+    slow.read = [&](std::string_view) {
+        stop.request_stop();
+        return true;
+    };
+    check(wrap::run(slow, stop.get_token()).stopped, "stopped");
     wrap::Program enough = slow;
     enough.read = [](std::string_view) { return false; };
     check(wrap::run(enough, {}).enough, "enough was read");
@@ -601,18 +674,92 @@ void testProcess() {
     same(errorOf([&] { (void)wrap::run(enough, {}); }), "from read", "an exception goes through");
     check(Clock::now() - start < std::chrono::seconds{30}, "none was waited for");
     check(errorOf([&] {
-              (void)wrap::run({.file = folder.path / "none.exe",
-                               .arguments = {},
-                               .folder = {},
-                               .environment = {},
-                               .read = {},
-                               .readError = {}},
-                              {});
+              (void)wrap::run({.file = folder.path / "none.exe", .arguments = {}, .folder = {}, .environment = {}}, {});
           }).contains("none.exe"),
           "a program that isn't there");
 
     // Git in the current folder isn't the one in PATH.
     check(!wrap::findProgram("git", {{"PATH", "."}}) && !wrap::findProgram("git", {}), "only absolute folders of PATH");
+}
+
+/// A program that leaves another one running, which has its outputs open still: a hook may do that.
+void testLeftRunning() {
+    Folder folder{"left running"};
+    using namespace std::chrono_literals;
+    const auto program = [&](const std::string& script) {
+        return wrap::Program{.file = gitFile,
+                             .arguments = {"-c", "alias.run=!" + script, "run"},
+                             .folder = folder.path,
+                             .environment = testEnvironment};
+    };
+    const auto isThere = [&](std::string_view name) { return fs::exists(folder.path / name); };
+    // It goes on until the test lets it, or for a minute.
+    const auto output =
+        wrap::run(program("(for i in $(seq 600); do [ -e go ] && break; sleep 0.1; done; touch stays) & "
+                          "head -c 3000000 /dev/zero; echo end >&2"),
+                  {});
+    check(!isThere("stays"), "isn't waited for");
+    check(output.out.size() == 3'000'000 && output.err == "end\n" && output.exitCode == 0, "nothing is lost");
+
+    // It had ended by itself before it was to be stopped, and the one left goes then.
+    std::stop_source late;
+    wrap::Program done = program("(sleep 4; touch gone) & echo done");
+    done.read = [&](std::string_view) {
+        std::this_thread::sleep_for(1500ms);
+        late.request_stop();
+        return true;
+    };
+    const auto ended = wrap::run(done, late.get_token());
+    check(ended.exitCode == 0 && !ended.stopped, "what is done isn't called stopped");
+
+    std::stop_source stop;
+    wrap::Program works = program("(sleep 4; touch gone) & echo works; sleep 60");
+    works.read = [&](std::string_view) {
+        stop.request_stop();
+        return true;
+    };
+    check(wrap::run(works, stop.get_token()).stopped, "stopped");
+    std::this_thread::sleep_for(5s);
+    check(!isThere("gone"), "a stop ends all it started");
+    std::ofstream{folder.path / "go"};
+    waitFor(folder.path / "stays"); // else it goes on
+}
+
+/// Work trees that are laid out in another way, and the longer ids.
+void testOtherKinds() {
+    Repo repo{"kinds"};
+    repo.write("a", "1\n");
+    repo.commit("First");
+    const Folder place{"linked"};
+    repo.git({"worktree", "add", "-q", "-b", "other", (place.path / "tree").string()});
+    git::GitProgram linked{place.path / "tree", testEnvironment};
+    same(linked.info({}).branch, "other", "a linked work tree");
+    std::ofstream{place.path / "tree/a", std::ios::binary} << "2\n";
+    linked.stage({"a"}, {});
+    linked.makeCommit("Second", {});
+    same(subjects(linked.log({}, {})), "Second, First", "a commit in it");
+    same(subjects(repo.source().log({}, {})), "First", "and not in the main one");
+
+    const Folder folder{"sha256"};
+    check(runGit(folder.path, {"init", "-q", "-b", "main", "--object-format=sha256"}).exitCode == 0, "SHA-256");
+    git::GitProgram source{folder.path, testEnvironment};
+    const auto write = [&](std::string_view text) { std::ofstream{folder.path / "a", std::ios::binary} << text; };
+    write("1\n2\n");
+    source.stageAll({});
+    source.makeCommit("First", {});
+    same(source.log({}, {}).at(0).id.size(), 64uz, "its ids");
+    write("one\n2\n");
+    source.stageLines("a", source.workDiff("a", false, {}).stamp, {2, 3}, {});
+    same(draw(source.status({})), "M. a\n", "lines staged");
+    source.stash({}, {});
+    same(draw(source.status({})), "", "a stash");
+    git::LogQuery all;
+    all.stashes = true;
+    const auto stashes = source.log(all, {});
+    check(stashes.size() == 1 && source.unstash(stashes.at(0).id, false, {}).conflicts.empty(), "and back");
+    same(draw(source.status({})), "M. a\n", "staged still");
+    source.revert(source.revertPlan({"a"}, true, {}), {});
+    same(draw(source.status({})), "", "reverted");
 }
 
 void testTogether() {
@@ -640,19 +787,28 @@ void testTogether() {
 
 } // namespace
 
-int main() {
+int main(int, char** arguments) {
+    for (const auto& [name, value] : wrap::environment())
+        if (name == versionVariable) { // testOldGit() runs this as git
+            std::cout << value << '\n';
+            return 0;
+        }
+    thisProgram = arguments[0];
     testParseLog();
     testParseCommit();
     testParseStatus();
     testParseRefs();
     testParseDiff();
     testParseOther();
+    testPathTexts();
     testSearch();
 
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {
-        {"process", testProcess}, {"empty", testEmpty},       {"history", testHistory},     {"upstream", testUpstream},
-        {"changes", testChanges}, {"conflict", testConflict}, {"submodule", testSubmodule}, {"text", testText},
-        {"errors", testErrors},   {"hostile", testHostile},   {"together", testTogether}};
+        {"process", testProcess},   {"left running", testLeftRunning}, {"empty", testEmpty},
+        {"history", testHistory},   {"upstream", testUpstream},        {"changes", testChanges},
+        {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
+        {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
+        {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere}};
     return runTests(tests);
 }

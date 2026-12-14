@@ -7,9 +7,6 @@ import git.types;
 
 export namespace git {
 
-/// How far a long call is ("Receiving objects: 42%"), told from any thread.
-using Progress = std::function<void(std::string)>;
-
 /// Every call is on a worker thread, several at once, and may take long: it returns early once `stop` is requested.
 /// Failures throw std::runtime_error with a message for the user.
 class Source {
@@ -34,8 +31,8 @@ public:
     /// Throws when there is none, or a merge has to be committed first.
     [[nodiscard]] virtual LastCommit lastCommit(std::stop_token stop) = 0;
 
-    // Those that change the repository: one at a time, the others wait. `stop` ends only what waits or talks to a
-    // remote: a change that was begun is finished, also when the app quits.
+    // These change the repository, one at a time: the others wait. `stop` ends one that waits, or that talks to a
+    // remote. Any other one is finished once it has begun, also when the app quits.
 
     /// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
     virtual void stage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
@@ -80,13 +77,15 @@ public:
     virtual void abortMerge(std::stop_token stop) = 0;
     /// How far the checked out branch and another branch or tag are apart.
     [[nodiscard]] virtual Distance distance(RefKind kind, const std::string& name, std::stop_token stop) = 0;
-    /// Brings another branch's commits into the checked out one. Without commits of its own that one just moves forward.
-    virtual Pulled mergeIn(RefKind kind, const std::string& name, std::stop_token stop) = 0;
-    /// Makes the checked out branch's commits again on top of another branch.
-    virtual Pulled rebaseOnto(RefKind kind, const std::string& name, std::stop_token stop) = 0;
-    /// Goes on with a rebase whose conflicts are resolved and staged, or, with `skip`, without the commit it is at.
-    virtual Pulled continueRebase(bool skip, std::stop_token stop) = 0;
-    /// All is as before the rebase then.
+    /// Brings another branch's commits into the checked out one, which has to be `into` still. Without commits of its
+    /// own that one just moves forward.
+    virtual Pulled mergeIn(RefKind kind, const std::string& name, const Checkout& into, std::stop_token stop) = 0;
+    /// Makes the commits of the checked out branch, which has to be `rebased` still, again on top of another branch.
+    virtual Pulled rebaseOnto(RefKind kind, const std::string& name, const Checkout& rebased, std::stop_token stop) = 0;
+    /// Goes on with a rebase whose conflicts are resolved and staged, or, with `skip`, without the commit it is at. It
+    /// has to be at this `step` still, Info's.
+    virtual Pulled continueRebase(bool skip, int step, std::stop_token stop) = 0;
+    /// The branch is as before the rebase then. What was changed in its files since is lost, as with abortMerge().
     virtual void abortRebase(std::stop_token stop) = 0;
     [[nodiscard]] virtual PushPlan pushPlan(std::stop_token stop) = 0;
     /// The branch `plan` names, and nothing else, if it is at the same commit still. Commits on the remote are replaced

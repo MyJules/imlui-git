@@ -42,9 +42,15 @@ struct Program {
     std::filesystem::path folder;       ///< where it runs
     Environment environment;            ///< all of it
     /// Gets the output as it comes; false: that is enough, the program is killed. Without one it goes to Output::out.
-    std::function<bool(std::string_view)> read;
-    /// Gets the error output as it comes, besides Output::err. Maybe on another thread than `read`, never after run().
-    std::function<void(std::string_view)> readError;
+    std::function<bool(std::string_view)> read{};
+    /// Gets the error output as it comes, besides Output::err.
+    std::function<void(std::string_view)> readError{};
+};
+
+/// Where a program's error output goes.
+enum class Errors {
+    Together, ///< to Output::out, in order with the other one
+    Apart     ///< to Output::err
 };
 
 struct Output {
@@ -52,16 +58,17 @@ struct Output {
     std::string out;      ///< empty with Program::read
     std::string err;      ///< its first 64 KB
     bool enough = false;  ///< killed because Program::read had enough
-    bool stopped = false; ///< killed by the stop token
+    bool stopped = false; ///< killed by the stop token; false when it had ended by itself before
 };
 
-/// Runs `program`, without input, and waits for it. Once `stop` is requested it is killed, with the programs it
-/// started, and waited for. Throws std::runtime_error when it can't be started, and whatever Program::read throws.
+/// Runs `program`, without input, and waits for it alone: what it leaves running goes on. Once `stop` is requested it
+/// is killed, with all it started, and waited for. Throws std::runtime_error when it can't be started, and whatever
+/// Program::read throws.
 Output run(const Program& program, const std::stop_token& stop);
 
 /// Runs `program` with `input`, and waits for it alone, not for what it started. Nothing ends it early: it goes on when
-/// this process ends. Output::out has both of its outputs in order, unless `apart` sends the errors to Output::err.
-Output runToEnd(const Program& program, std::string_view input, bool apart = false);
+/// this process ends.
+Output runToEnd(const Program& program, std::string_view input, Errors errors = Errors::Together);
 
 } // namespace wrap
 
@@ -73,16 +80,18 @@ namespace {
 
 constexpr std::size_t maxError = 64 * 1024;
 constexpr std::size_t pipeChunk = 64 * 1024;
+constexpr int killedCode = 128 + 9; ///< what a killed program's exit code is: SIGKILL is 9
 
-void appendError(std::string& err, std::string_view bytes) {
-    err += bytes.substr(0, maxError - std::min(maxError, err.size()));
+void takeOutput(const Program& program, Output& output, std::string_view bytes) {
+    if (program.read)
+        output.enough = !program.read(bytes);
+    else
+        output.out += bytes;
 }
 
-/// Gives `bytes` to who wants them; false: enough.
-bool take(const Program& program, Output& output, std::string_view bytes) {
-    if (program.read) return program.read(bytes);
-    output.out += bytes;
-    return true;
+void takeError(const Program& program, Output& output, std::string_view bytes) {
+    output.err += bytes.substr(0, maxError - std::min(maxError, output.err.size()));
+    if (program.readError) program.readError(bytes);
 }
 
 void checkArguments(const Program& program) {
@@ -181,26 +190,82 @@ Handle temporaryFile() {
 
 void rewind(HANDLE file) { SetFilePointerEx(file, {}, nullptr, FILE_BEGIN); }
 
-/// A pipe whose writing end the program inherits.
+/// A pipe whose writing end the program inherits. It has a name, which nobody is told, as only such a one can be read
+/// without waiting for it.
 struct Pipe {
     Handle read, write;
     Pipe() {
+        static std::atomic<unsigned> made = 0;
+        const std::wstring name = std::format(L"\\\\.\\pipe\\imlui_git.{}.{}", GetCurrentProcessId(), ++made);
+        HANDLE ours = CreateNamedPipeW(
+            name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, static_cast<DWORD>(pipeChunk), 0, nullptr);
+        if (ours == INVALID_HANDLE_VALUE) fail("Can't make a pipe");
+        read.reset(ours);
         SECURITY_ATTRIBUTES inherited{
             .nLength = sizeof(SECURITY_ATTRIBUTES), .lpSecurityDescriptor = nullptr, .bInheritHandle = TRUE};
-        HANDLE ends[2]{};
-        if (!CreatePipe(&ends[0], &ends[1], &inherited, 0)) fail("Can't make a pipe");
-        read.reset(ends[0]);
-        write.reset(ends[1]);
-        SetHandleInformation(read.get(), HANDLE_FLAG_INHERIT, 0);
+        HANDLE theirs =
+            CreateFileW(name.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, &inherited, OPEN_EXISTING, 0, nullptr);
+        if (theirs == INVALID_HANDLE_VALUE) fail("Can't make a pipe");
+        write.reset(theirs);
     }
 };
 
-/// Calls `take` with what comes out of `pipe` until it ends or `take` returns false.
-void readAll(HANDLE pipe, const std::function<bool(std::string_view)>& take) {
+/// Reads a pipe while something else is waited for too.
+class PipeReader {
+public:
+    explicit PipeReader(HANDLE pipe) : m_pipe{pipe}, m_event{CreateEventW(nullptr, TRUE, FALSE, nullptr)} {
+        if (!m_event) fail("Can't read a program's output");
+        start();
+    }
+    ~PipeReader() {
+        if (!m_open) return;
+        // The buffer mustn't go while Windows may write to it.
+        CancelIoEx(m_pipe, &m_reading);
+        DWORD count = 0;
+        GetOverlappedResult(m_pipe, &m_reading, &count, TRUE);
+    }
+    PipeReader(const PipeReader&) = delete;
+    PipeReader& operator=(const PipeReader&) = delete;
+
+    [[nodiscard]] bool isOpen() const { return m_open; }
+    /// Set once there is something, or the pipe has ended.
+    [[nodiscard]] HANDLE event() const { return m_event.get(); }
+    /// Gives `use` what there is. Returns whether event() was set.
+    template <class Use>
+    bool read(Use use) {
+        if (!m_open || WaitForSingleObject(m_event.get(), 0) != WAIT_OBJECT_0) return false;
+        DWORD count = 0;
+        m_open = GetOverlappedResult(m_pipe, &m_reading, &count, FALSE) != FALSE;
+        if (count > 0) use(std::string_view{m_buffer.data(), count});
+        if (m_open) start();
+        return true;
+    }
+
+private:
+    void start() {
+        m_reading = {};
+        m_reading.hEvent = m_event.get(); // ReadFile resets it
+        m_open = ReadFile(m_pipe, m_buffer.data(), static_cast<DWORD>(m_buffer.size()), nullptr, &m_reading) ||
+                 GetLastError() == ERROR_IO_PENDING;
+    }
+
+    HANDLE m_pipe;
+    Handle m_event;
+    OVERLAPPED m_reading{};
+    std::vector<char> m_buffer = std::vector<char>(pipeChunk);
+    bool m_open = false;
+};
+
+/// What the program has written to the file.
+std::string readBack(HANDLE file) {
+    rewind(file);
+    std::string text;
     std::vector<char> buffer(pipeChunk);
     DWORD count = 0;
-    while (ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
-        if (!take({buffer.data(), count})) return;
+    while (ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr) && count > 0)
+        text.append(buffer.data(), count);
+    return text;
 }
 
 /// What a new process gets besides its command line. Keeps pointers to the handles it is given.
@@ -360,6 +425,10 @@ public:
         siginfo_t info{};
         while (::waitid(P_PID, static_cast<id_t>(m_pid), &info, WEXITED | WNOWAIT) != 0 && errno == EINTR) {}
     }
+    [[nodiscard]] bool hasEnded() const {
+        siginfo_t info{};
+        return ::waitid(P_PID, static_cast<id_t>(m_pid), &info, WEXITED | WNOWAIT | WNOHANG) == 0 && info.si_pid != 0;
+    }
     int wait() {
         int status = 0;
         while (::waitpid(m_pid, &status, 0) < 0 && errno == EINTR) {}
@@ -473,30 +542,30 @@ Output run(const Program& program, const std::stop_token& stop) {
     out.write.reset();
     err.write.reset();
 
-    const auto kill = [&] { TerminateJobObject(job.get(), 1); };
+    const auto kill = [&] { TerminateJobObject(job.get(), killedCode); };
     const std::stop_callback onStop{stop, kill};
     {
-        // Both read at once: a program that fills the one nobody reads would wait forever.
-        const std::jthread errors{[&] {
-            readAll(err.read.get(), [&](std::string_view bytes) {
-                appendError(output.err, bytes);
-                if (program.readError) program.readError(bytes);
-                return true;
-            });
-        }};
-        try {
-            readAll(out.read.get(), [&](std::string_view bytes) {
-                output.enough = !take(program, output, bytes);
-                return !output.enough;
-            });
-        } catch (...) {
-            kill(); // before `errors` is joined
-            throw;
+        // Until the program ends, not the pipes: what it leaves running may have them too.
+        PipeReader outputs{out.read.get()}, errors{err.read.get()};
+        bool ended = false;
+        while (!output.enough) {
+            const bool hasOutput = outputs.read([&](std::string_view bytes) { takeOutput(program, output, bytes); });
+            const bool hasError = errors.read([&](std::string_view bytes) { takeError(program, output, bytes); });
+            if (hasOutput || hasError) continue;
+            if (ended) break; // all it has written is read
+
+            std::array<HANDLE, 3> waited{process.get()};
+            DWORD count = 1;
+            for (const PipeReader* reader : {&outputs, &errors})
+                if (reader->isOpen()) waited[count++] = reader->event();
+            const DWORD woken = WaitForMultipleObjects(count, waited.data(), FALSE, INFINITE);
+            if (woken == WAIT_FAILED) fail("Can't read a program's output");
+            ended = woken == WAIT_OBJECT_0;
         }
         if (output.enough) kill();
     }
     output.exitCode = exitCode(process.get());
-    output.stopped = stop.stop_requested();
+    output.stopped = stop.stop_requested() && output.exitCode == killedCode;
     if (!output.enough && !output.stopped) {
         // What it left running on purpose stays, as git's credential cache.
         limits.BasicLimitInformation.LimitFlags = 0;
@@ -505,8 +574,9 @@ Output run(const Program& program, const std::stop_token& stop) {
     return output;
 }
 
-Output runToEnd(const Program& program, std::string_view input, bool apart) {
+Output runToEnd(const Program& program, std::string_view input, Errors errors) {
     checkArguments(program);
+    const bool apart = errors == Errors::Apart;
     const Handle in = temporaryFile(), out = temporaryFile(), err = apart ? temporaryFile() : Handle{};
     DWORD count = 0;
     if (!WriteFile(in.get(), input.data(), static_cast<DWORD>(input.size()), &count, nullptr))
@@ -519,15 +589,8 @@ Output runToEnd(const Program& program, std::string_view input, bool apart) {
 
     Output output;
     output.exitCode = exitCode(process.get());
-    const auto read = [](const Handle& file, std::string& text) {
-        rewind(file.get());
-        readAll(file.get(), [&](std::string_view bytes) {
-            text += bytes;
-            return !bytes.empty();
-        });
-    };
-    read(out, output.out);
-    if (apart) read(err, output.err);
+    output.out = readBack(out.get());
+    if (apart) output.err = readBack(err.get());
     return output;
 }
 
@@ -581,11 +644,21 @@ Output run(const Program& program, const std::stop_token& stop) {
         std::vector<char> buffer(pipeChunk);
         std::array<pollfd, 2> pipes{pollfd{.fd = out.read.get(), .events = POLLIN, .revents = 0},
                                     pollfd{.fd = err.read.get(), .events = POLLIN, .revents = 0}};
+        // Most often the pipes end with the program. What it leaves running may have them too, so now and then it is
+        // asked for, and then only what it has written is read.
+        constexpr int betweenLooks = 100; // ms
+        bool ended = false;
         // A closed pipe's descriptor is made negative, which poll() leaves out.
         while (!output.enough && (pipes[0].fd >= 0 || pipes[1].fd >= 0)) {
-            if (::poll(pipes.data(), pipes.size(), -1) < 0) {
+            const int ready = ::poll(pipes.data(), pipes.size(), ended ? 0 : betweenLooks);
+            if (ready < 0) {
                 if (errno == EINTR) continue;
                 fail("Can't read a program's output", errno);
+            }
+            if (ready == 0) {
+                if (ended) break;
+                ended = child.hasEnded();
+                continue;
             }
             for (pollfd& pipe : pipes) {
                 if (pipe.fd < 0 || pipe.revents == 0) continue;
@@ -596,24 +669,24 @@ Output run(const Program& program, const std::stop_token& stop) {
                     continue;
                 }
                 const std::string_view bytes{buffer.data(), static_cast<std::size_t>(count)};
-                if (&pipe == &pipes[1]) {
-                    appendError(output.err, bytes);
-                    if (program.readError) program.readError(bytes);
-                } else if (!take(program, output, bytes))
-                    output.enough = true;
+                if (&pipe == &pipes[0])
+                    takeOutput(program, output, bytes);
+                else
+                    takeError(program, output, bytes);
             }
         }
         if (output.enough) child.kill();
         child.waitForEnd(); // `stop` still kills it here
     }
     output.exitCode = child.wait();
-    output.stopped = stop.stop_requested();
+    output.stopped = stop.stop_requested() && output.exitCode == killedCode;
     return output;
 }
 
-Output runToEnd(const Program& program, std::string_view input, bool apart) {
+Output runToEnd(const Program& program, std::string_view input, Errors errors) {
     checkArguments(program);
-    const File in = temporaryFile(input), out = temporaryFile(), err = temporaryFile();
+    const bool apart = errors == Errors::Apart;
+    const File in = temporaryFile(input), out = temporaryFile(), err = apart ? temporaryFile() : File{};
     SpawnSetup setup{program.folder};
     setup.use(::fileno(in.get()), STDIN_FILENO);
     setup.use(::fileno(out.get()), STDOUT_FILENO);
@@ -628,7 +701,7 @@ Output runToEnd(const Program& program, std::string_view input, bool apart) {
             text.append(buffer.data(), count);
     };
     read(out, output.out);
-    read(err, output.err);
+    if (apart) read(err, output.err);
     return output;
 }
 

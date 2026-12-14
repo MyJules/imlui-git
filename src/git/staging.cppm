@@ -1,0 +1,153 @@
+// What goes into the index, and out of it again: whole files, or lines of one.
+export module git.staging;
+
+import std;
+
+import git.disk;
+import git.file_diffs;
+import git.parse;
+import git.path_text;
+import git.pick_lines;
+import git.queries;
+import git.runner;
+import git.text_pieces;
+import git.types;
+
+export namespace git {
+
+/// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
+void stage(Git& git, const std::vector<std::string>& paths);
+void unstage(Git& git, const std::vector<std::string>& paths);
+/// All but the files in conflict.
+void stageAll(Git& git);
+void unstageAll(Git& git);
+
+/// Stages these lines of what isn't staged in `path`, or unstages them of what is: places in Diff::lines from 1 on, of
+/// added and deleted ones. Throws when the diff isn't the one with this `stamp` any more.
+void pickLinesOf(Git& git, const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                 Section section);
+
+/// The files are in the index as in the last commit then. `names` are git's paths.
+void resetFiles(Git& git, const std::vector<std::string>& names);
+
+} // namespace git
+
+module :private;
+
+namespace git {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// Whether a file has lines as git writes them around a conflict.
+bool hasMarkers(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::symlink_status(path, ec))) return false;
+    std::ifstream file{path, std::ios::binary};
+    for (std::string line; std::getline(file, line);)
+        if (line.starts_with("<<<<<<< ") || line.starts_with("||||||| ") || line.starts_with(">>>>>>> ")) return true;
+    return false;
+}
+
+void addFiles(Git& git, const std::vector<std::string>& names) {
+    if (!names.empty())
+        git.changeOrThrow({"--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"},
+                          pathspecs(names));
+}
+
+} // namespace
+
+void resetFiles(Git& git, const std::vector<std::string>& names) {
+    // Never without names: git would forget that a merge is going on.
+    if (!names.empty())
+        git.changeOrThrow({"--literal-pathspecs", "reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"},
+                          pathspecs(names));
+}
+
+void stage(Git& git, const std::vector<std::string>& paths) {
+    const std::vector<std::string> conflicted = conflicts(git);
+    std::vector<std::string> names;
+    for (const std::string& path : paths) {
+        names.push_back(gitPath(path));
+        if (std::ranges::contains(conflicted, names.back()) && hasMarkers(git.repository().root / pathOf(names.back())))
+            throw std::runtime_error{path + " still has conflict markers"};
+    }
+    addFiles(git, names);
+}
+
+void unstage(Git& git, const std::vector<std::string>& paths) {
+    const std::vector<std::string> conflicted = conflicts(git);
+    std::vector<std::string> names;
+    for (const std::string& path : paths) {
+        names.push_back(gitPath(path));
+        // The versions to choose from would be gone.
+        if (std::ranges::contains(conflicted, names.back())) throw std::runtime_error{path + " is in conflict"};
+    }
+    resetFiles(git, names);
+}
+
+void stageAll(Git& git) {
+    if (conflicts(git).empty()) return git.changeOrThrow({"add", "--all"});
+    std::vector<std::string> names;
+    for (const WorkFile& file : workFiles(git, Untracked::ByFolder)) {
+        if (!file.unstaged || file.unstaged == Change::Conflicted) continue;
+        names.push_back(file.path);
+        if (file.unstaged == Change::Renamed) names.push_back(file.oldPath);
+    }
+    addFiles(git, names);
+}
+
+void unstageAll(Git& git) {
+    std::vector<std::string> names;
+    for (const WorkFile& file : workFiles(git, Untracked::None)) {
+        if (!file.staged || file.unstaged == Change::Conflicted) continue;
+        names.push_back(file.path);
+        if (!file.oldPath.empty()) names.push_back(file.oldPath);
+    }
+    resetFiles(git, names);
+}
+
+void pickLinesOf(Git& git, const std::string& path, const std::string& stamp, const std::vector<int>& lines,
+                 Section section) {
+    const bool staged = section == Section::Staged;
+    const std::string name = gitPath(path);
+    const auto changed = [&] { return std::runtime_error{path + " has changed since: look at it again"}; };
+    const std::runtime_error whole{"Of " + path + " only all can be staged or unstaged"};
+    if (stamp.empty()) throw whole;
+    const WorkPatch work = workPatch(git, name, section);
+    const auto file = patchFile(work.text);
+    if (work.diff.stamp != stamp || !file) throw changed();
+
+    // What the index has has to be the diff's one side: "H 100644 id 0<tab>path", "H" without any flag.
+    const std::string &inIndex = staged ? file->newMode : file->oldMode,
+                      &other = staged ? file->oldMode : file->newMode;
+    const std::string& id = staged ? file->newId : file->oldId;
+    bool known = false;
+    for (const std::string& entry : parseNames(git.readText({"ls-files", "--stage", "-v", "-z", "--", name}))) {
+        if (!entry.ends_with("\t" + name)) continue;
+        known = true;
+        if (!entry.starts_with("H ")) throw std::runtime_error{"git is told not to look at " + path};
+        // One that was only named to git has an entry too, of an empty file.
+        if (inIndex.empty() ? staged || work.untracked : !entry.contains(" " + id + " ")) throw changed();
+    }
+    if (!known && !inIndex.empty()) throw whole; // the diff is of a file in the folder that this one replaces
+    if (work.untracked && !ignoredOf(git, {name}).empty()) throw std::runtime_error{"git is told to ignore " + path};
+
+    // The new file is written as it is, rather than by `git apply`: that has no say then in line ends, filters and
+    // whitespace, by the user's config or the attributes, nor does it have to find the place again.
+    const std::string old = file->oldMode.empty() ? "" : git.readText({"cat-file", "blob", file->oldId});
+    const std::string now = pickLines(old, work.text, lines, section);
+    if (now.empty() && other.empty())
+        return git.changeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs({name}));
+    const std::string blob = firstLine(git.changeText({"hash-object", "-w", "--stdin"}, now));
+    std::string mode = inIndex.empty() ? other : inIndex;
+    if (work.untracked && isOff(setting(git, "core.fileMode"))) mode = "100644"; // as `git add`
+    Arguments arguments{"update-index", "--add"};
+    // As `git add` a file takes the place of a folder that is gone. Nothing staged has to give way to one that returns.
+    if (!staged) arguments.emplace_back("--replace");
+    append(arguments, Arguments{"--cacheinfo", std::format("{},{},{}", mode, blob, name)});
+    git.changeOrThrow(std::move(arguments));
+}
+
+} // namespace git

@@ -12,11 +12,6 @@ namespace fs = std::filesystem;
 using namespace git_testing;
 using namespace std::chrono_literals;
 
-void hook(const Repo& repo, std::string_view name, std::string_view script) {
-    repo.write(std::format(".git/hooks/{}", name), std::format("#!/bin/sh\n{}\n", script));
-    fs::permissions(repo.folder.path / ".git/hooks" / name, fs::perms::owner_exec, fs::perm_options::add);
-}
-
 void testLastCommit() {
     Repo repo{"last commit"};
     auto source = repo.source();
@@ -124,13 +119,14 @@ void testAmend() {
     same(amend("Detached"), "", "on no branch");
     same(show("%s"), "Detached", "too");
 
-    hook(repo, "pre-commit", "sleep 2; echo no; exit 1");
+    const Gate gate{repo};
+    hook(repo, "pre-commit", std::format("{}echo no; exit 1", Gate::wait));
     std::stop_source stop;
     const std::string last = source.lastCommit({}).id;
     const std::jthread lost{[&] { (void)errorOf([&] { source.amend(last, "Kept", stop.get_token()); }); }};
-    std::this_thread::sleep_for(500ms);
+    gate.waitForHook();
     stop.request_stop();
-    same(source.finish([] {}), "no\n\nThe message was:\n\nKept", "what failed, with the message");
+    same(source.finish([&] { gate.open(); }), "no\n\nThe message was:\n\nKept", "what failed, with the message");
 }
 
 /// While git is in the middle of something another commit than the one that is meant could be replaced.

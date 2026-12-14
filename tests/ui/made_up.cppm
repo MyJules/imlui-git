@@ -46,9 +46,11 @@ public:
     git::Pulled integrate(git::PullWay way, std::stop_token stop) override;
     void abortMerge(std::stop_token stop) override;
     git::Distance distance(git::RefKind kind, const std::string& name, std::stop_token stop) override;
-    git::Pulled mergeIn(git::RefKind kind, const std::string& name, std::stop_token stop) override;
-    git::Pulled rebaseOnto(git::RefKind kind, const std::string& name, std::stop_token stop) override;
-    git::Pulled continueRebase(bool skip, std::stop_token stop) override;
+    git::Pulled mergeIn(git::RefKind kind, const std::string& name, const git::Checkout& into,
+                        std::stop_token stop) override;
+    git::Pulled rebaseOnto(git::RefKind kind, const std::string& name, const git::Checkout& rebased,
+                           std::stop_token stop) override;
+    git::Pulled continueRebase(bool skip, int step, std::stop_token stop) override;
     void abortRebase(std::stop_token stop) override;
     git::PushPlan pushPlan(std::stop_token stop) override;
     void push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) override;
@@ -95,9 +97,9 @@ private:
         std::string subject;
         std::vector<git::WorkFile> files;
     };
-    std::vector<Stash> m_stashes; ///< the newest first
-    int m_stashed = 0;            ///< ever
-    bool m_clashing = false;      ///< stashes come back with conflicts
+    std::vector<Stash> m_stashes;          ///< the newest first
+    int m_stashed = 0;                     ///< ever
+    bool m_clashing = false;               ///< stashes come back with conflicts
     int m_newer = 0;                       ///< commits made since the start
     std::map<int, std::string> m_messages; ///< of those made here
     std::set<int> m_replaced;              ///< by an amended one
@@ -106,16 +108,19 @@ private:
     git::Signs m_signs;
     std::vector<git::WorkFile> m_files;
     std::map<std::string, ChangedText> m_texts; ///< of those that were asked for
-    std::set<std::string> m_marked; ///< those with conflict markers
-    std::set<std::string> m_apart;  ///< submodules and other repositories
+    std::set<std::string> m_marked;             ///< those with conflict markers
+    std::set<std::string> m_apart;              ///< submodules and other repositories
     bool m_merging = false;
+    /// As git::GitProgram refuses when something else is checked out than the user was asked about.
+    void requireCheckout(const git::Checkout& asked) const;
+
     int m_step = 0; ///< of a rebase that waits, of two
     git::Distance m_distance{.ours = 2, .theirs = 3, .pushed = 0};
     /// What `pulled` with conflicts leaves.
     void leaveConflicts(const git::Pulled& pulled);
     int m_unmerged = 0;              ///< commits only a branch has
     std::set<std::string> m_deleted; ///< branches
-    std::string m_branch; ///< HEAD's, once it was switched to
+    std::string m_branch;            ///< HEAD's, once it was switched to
     git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
     int m_ahead = 2, m_behind = 1;
     int m_onlyThere = 0, m_foreign = 0; ///< commits a push would replace, and those of them that were never here
@@ -187,8 +192,9 @@ constexpr std::array subjects{
     "Keep the selection over a reload",
     "Docs: how to build on Linux",
 };
-constexpr std::string_view newestBody = "It was asked for on every frame, which a slow disk made visible.\n\n- The watcher "
-                                        "tells when it changed.\n- Für große Ordner wichtig.\n";
+constexpr std::string_view newestBody =
+    "It was asked for on every frame, which a slow disk made visible.\n\n- The watcher "
+    "tells when it changed.\n- Für große Ordner wichtig.\n";
 constexpr std::array<std::pair<const char*, const char*>, 5> authors{
     {{"Ada Lovelace", "ada@example.com"},
      {"Zoë Müller", "zoe@example.com"},
@@ -639,8 +645,8 @@ void Repository::commitStaged() {
 }
 
 git::Signs Repository::signsNow() const {
-    git::Signs all{std::format("{} {} {} {} {} {} {} {}", m_newer, ahead(), m_behind, m_branch, m_merging, m_step, m_stashed,
-                               m_stashes.size()),
+    git::Signs all{std::format("{} {} {} {} {} {} {} {}", m_newer, ahead(), m_behind, m_branch, m_merging, m_step,
+                               m_stashed, m_stashes.size()),
                    std::format("{}", m_edits)};
     const auto number = [](std::optional<git::Change> change) { return change ? static_cast<int>(*change) : -1; };
     for (const git::WorkFile& file : m_files)
@@ -798,8 +804,15 @@ git::Distance Repository::distance(git::RefKind, const std::string& name, std::s
     return m_distance;
 }
 
-git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, std::stop_token stop) {
+void Repository::requireCheckout(const git::Checkout& asked) const {
+    if (asked != git::Checkout{m_branch.empty() ? "main" : m_branch, idOf(head())})
+        throw std::runtime_error{"asked about " + asked.branch + " at " + asked.id};
+}
+
+git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, const git::Checkout& into,
+                                std::stop_token stop) {
     answer("mergeIn " + name, stop);
+    requireCheckout(into);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
     pulled.result = pulled.files.empty() ? git::PullResult::Merged : git::PullResult::Conflicts;
@@ -807,8 +820,10 @@ git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, std::stop
     return pulled;
 }
 
-git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, std::stop_token stop) {
+git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, const git::Checkout& rebased,
+                                   std::stop_token stop) {
     answer("rebaseOnto " + name, stop);
+    requireCheckout(rebased);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
     pulled.result = pulled.files.empty() ? git::PullResult::Rebased : git::PullResult::RebaseConflicts;
@@ -816,9 +831,10 @@ git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, std::s
     return pulled;
 }
 
-git::Pulled Repository::continueRebase(bool skip, std::stop_token stop) {
+git::Pulled Repository::continueRebase(bool skip, int step, std::stop_token stop) {
     answer(skip ? "continueRebase skip" : "continueRebase", stop);
     const std::scoped_lock lock{m_mutex};
+    if (step != m_step) throw std::runtime_error{std::format("asked about step {}, not {}", step, m_step)};
     git::Pulled pulled = m_pull;
     if (m_step == 1) { // the second one has conflicts too
         pulled.result = git::PullResult::RebaseConflicts;
