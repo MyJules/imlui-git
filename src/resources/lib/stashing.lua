@@ -98,7 +98,7 @@ function M.open()
     if obstacle then return say(obstacle) end
     M.problem, M.part = "", "everything"
     findParts()
-    if counts() == 0 then M.untracked = true end
+    M.untracked = counts() == 0 -- with nothing else there, they are what is meant
     app.state.box = "stash"
     stashMessage:focus()
 end
