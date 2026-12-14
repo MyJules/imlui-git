@@ -1,0 +1,97 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "clang-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      }
+    },
+    {
+      "name": "clang-debug",
+      "inherits": "clang-base",
+      "displayName": "Clang Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "clang-release",
+      "inherits": "clang-base",
+      "displayName": "Clang Release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "clang-ship",
+      "inherits": "clang-base",
+      "displayName": "Clang Release, shipped: everything embedded, no source paths",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IMLUI_DEV_PATHS": "OFF"
+      }
+    },
+    {
+      "name": "clang-pak",
+      "inherits": "clang-base",
+      "displayName": "Clang Release, shipped with .pak archives: nothing embedded, every manifest packed next to the executable",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IMLUI_DEV_PATHS": "OFF",
+        "IMLUI_EMBED_RESOURCES": "OFF",
+        "IMLUI_PACK_RESOURCES": "ON"
+      }
+    },
+    {
+      "name": "clang-small",
+      "inherits": "clang-base",
+      "displayName": "Clang MinSizeRel, shipped and as small as possible: optimized for size, LTO, everything embedded, no source paths",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON",
+        "IMLUI_DEV_PATHS": "OFF"
+      }
+    },
+    {
+      "name": "clang-asan",
+      "inherits": "clang-base",
+      "displayName": "Clang Debug + AddressSanitizer + UBSan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
+        "IMLUI_SANITIZERS": "address,undefined"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "clang-debug",
+      "configurePreset": "clang-debug"
+    },
+    {
+      "name": "clang-release",
+      "configurePreset": "clang-release"
+    },
+    {
+      "name": "clang-ship",
+      "configurePreset": "clang-ship"
+    },
+    {
+      "name": "clang-pak",
+      "configurePreset": "clang-pak"
+    },
+    {
+      "name": "clang-small",
+      "configurePreset": "clang-small"
+    },
+    {
+      "name": "clang-asan",
+      "configurePreset": "clang-asan"
+    }
+  ]
+}
