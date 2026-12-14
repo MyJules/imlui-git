@@ -20,6 +20,16 @@
       }
     },
     {
+      "name": "clang-linux-debug",
+      "inherits": "clang-base",
+      "displayName": "Clang Debug on Linux, with libc++",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-stdlib=libc++",
+        "CMAKE_EXE_LINKER_FLAGS": "-stdlib=libc++"
+      }
+    },
+    {
       "name": "clang-release",
       "inherits": "clang-base",
       "displayName": "Clang Release",
@@ -72,6 +82,10 @@
     {
       "name": "clang-debug",
       "configurePreset": "clang-debug"
+    },
+    {
+      "name": "clang-linux-debug",
+      "configurePreset": "clang-linux-debug"
     },
     {
       "name": "clang-release",
