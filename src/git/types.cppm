@@ -153,6 +153,21 @@ struct RevertPlan {
     bool operator==(const RevertPlan&) const = default;
 };
 
+/// What of the changes goes in a stash.
+enum class StashPart {
+    Everything, ///< all that is staged or not, and the untracked files if they are asked for
+    Staged,     ///< what is staged, and nothing else
+    File        ///< one file, what is staged of it and what isn't
+};
+
+struct StashRequest {
+    StashPart part = StashPart::Everything;
+    std::string path;       ///< of File's; "new/" for the untracked files in it
+    bool untracked = false; ///< with Everything: the untracked files too
+    std::string message;    ///< "": git's own
+    bool operator==(const StashRequest&) const = default;
+};
+
 /// What came of bringing a stash back.
 struct Unstashed {
     std::vector<std::string> conflicts; ///< the files in conflict; with any the stash is still there
@@ -225,6 +240,14 @@ export template <> struct imlui::EnumNames<git::RevertWay> {
         {git::RevertWay::Leave, "leave"},
     };
 };
+export template <> struct imlui::EnumNames<git::StashPart> {
+    static constexpr std::string_view name = "GitStashPart";
+    static constexpr std::pair<git::StashPart, std::string_view> values[] = {
+        {git::StashPart::Everything, "everything"},
+        {git::StashPart::Staged, "staged"},
+        {git::StashPart::File, "file"},
+    };
+};
 export template <> struct imlui::EnumNames<git::RefKind> {
     static constexpr std::string_view name = "GitRefKind";
     static constexpr std::pair<git::RefKind, std::string_view> values[] = {
@@ -267,6 +290,13 @@ export template <> struct imlui::LuaFields<git::Distance> {
     static constexpr std::tuple fields{imlui::field("ours", &git::Distance::ours),
                                        imlui::field("theirs", &git::Distance::theirs),
                                        imlui::field("pushed", &git::Distance::pushed)};
+};
+export template <> struct imlui::LuaFields<git::StashRequest> {
+    static constexpr std::string_view name = "GitStashRequest";
+    static constexpr std::tuple fields{imlui::field("part", &git::StashRequest::part),
+                                       imlui::field("path", &git::StashRequest::path),
+                                       imlui::field("untracked", &git::StashRequest::untracked),
+                                       imlui::field("message", &git::StashRequest::message)};
 };
 export template <> struct imlui::LuaFields<git::Unstashed> {
     static constexpr std::string_view name = "GitUnstashed";

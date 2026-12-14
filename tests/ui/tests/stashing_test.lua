@@ -69,6 +69,147 @@ test("the box at every size, and the untracked files by mouse", function(t)
     steps.says(t, "Nothing to commit")
 end)
 
+-- Selects the row with `text`, and opens the box on it.
+local function openOn(t, text)
+    steps.press(t, "Home")
+    for _ = 1, #changes.rows() do
+        if steps.current(t):find(text, 1, true) then break end
+        steps.press(t, "Down")
+    end
+    expect(steps.current(t)):contains(text)
+    steps.press(t, "Z")
+end
+
+local function choose(t, text)
+    t:click { type = "RadioButton", text = text }
+    steps.settle(t)
+end
+
+test("everything is what z takes, whatever was chosen the last time", function(t)
+    open(t, 100, 30)
+    openOn(t, "b.txt")
+    steps.says(t, "(\u{2022}) Everything")
+    steps.says(t, "( ) Only what is staged")
+    steps.says(t, "( ) Only b.txt")
+    choose(t, "Only b.txt")
+    steps.says(t, "(\u{2022}) Only b.txt")
+    steps.press(t, "Escape")
+    steps.press(t, "Z")
+    steps.says(t, "(\u{2022}) Everything")
+    steps.says(t, "2 changed files. 1 untracked file stays.")
+    steps.press(t, "Enter")
+    expect(made()):eq("stash ''")
+end)
+
+test("only what is staged, by keyboard", function(t)
+    open(t, 100, 30)
+    steps.press(t, "Z")
+    steps.press(t, "Tab")
+    steps.press(t, "Down")
+    steps.press(t, "Space")
+    steps.says(t, "1 staged file. What isn't staged stays.")
+    steps.saysNot(t, "Untracked files too")
+    t:type("Half") -- the message has the keys again
+    steps.press(t, "Enter")
+    expect(made()):eq("stash staged 'Half'")
+    steps.says(t, "Stashed: Half")
+    expect(changes.count("Staged")):eq(0)
+    expect(changes.count("Not staged")):eq(2)
+    expect(changes.count("Untracked")):eq(1)
+end)
+
+test("only the selected file, with a message that is there already", function(t)
+    open(t, 100, 30)
+    openOn(t, "b.txt")
+    t:type("Mine")
+    steps.press(t, "Tab")
+    steps.press(t, "Down")
+    steps.press(t, "Down")
+    steps.press(t, "Space")
+    steps.says(t, "1 file, all its changes. All else stays.")
+    steps.press(t, "Enter")
+    expect(made()):eq("stash file b.txt 'Mine'")
+    steps.saysNot(t, "b.txt")
+    steps.says(t, "a.txt")
+    openOn(t, "new.txt")
+    t:click "stashUntracked" -- no matter for one file
+    choose(t, "Only new.txt")
+    steps.says(t, "1 untracked file. All else stays.")
+    t:click "stashButton"
+    steps.settle(t)
+    expect(made()):eq("stash file new.txt ''")
+end)
+
+test("the file is the one that was selected when the box opened", function(t)
+    open(t, 100, 30)
+    openOn(t, "b.txt")
+    fake:setFiles({ { path = "a.txt", oldPath = "", unstaged = "modified" },
+                    { path = "z.txt", oldPath = "", unstaged = "modified" } }, {})
+    changes.status.stale = true -- as after a change made elsewhere
+    steps.settle(t)
+    expect(changes.cursor.item().path):ne("b.txt")
+    choose(t, "Only b.txt")
+    steps.press(t, "Enter")
+    expect(made()):eq("stash file b.txt ''")
+end)
+
+test("only what makes sense can be chosen", function(t)
+    local function parts(files)
+        steps.start(t, 100, 30)
+        fake:setFiles(files, {})
+        steps.press(t, "F3", "F5")
+        steps.press(t, "Home", "Z")
+        local out = table.concat(stashing.parts, " ")
+        local _, shown = t:screen():gsub("%(.-%) [EO]%l+", "")
+        expect(shown):eq(#stashing.parts)
+        steps.press(t, "Escape")
+        return out
+    end
+    local a = { path = "a", oldPath = "", staged = "modified" }
+    local b = { path = "b", oldPath = "", staged = "modified" }
+    local c = { path = "c", oldPath = "", unstaged = "modified" }
+    local both = { path = "d", oldPath = "", staged = "modified", unstaged = "modified" }
+    local new = { path = "e", oldPath = "", unstaged = "untracked" }
+    expect(parts { a }):eq("")
+    expect(parts { c }):eq("")
+    expect(parts { new }):eq("")
+    expect(parts { both }):eq("everything staged")
+    expect(parts { a, b }):eq("everything file")
+    expect(parts { a, new }):eq("everything staged file")
+    expect(parts { c, new }):eq("everything file")
+end)
+
+test("a part fits in small screens, with a long path and with a problem", function(t)
+    local long = ("folder/"):rep(20) .. "name.txt"
+    for _, size in ipairs { { 80, 24 }, { 60, 16 } } do
+        open(t, table.unpack(size))
+        fake:setFiles({ { path = long, oldPath = "", unstaged = "modified", staged = "modified" },
+                        { path = "new.txt", oldPath = "", unstaged = "untracked" } }, {})
+        steps.press(t, "F5")
+        openOn(t, "name.txt")
+        steps.says(t, "Only what is staged")
+        steps.says(t, "Only \u{2026}")
+        steps.says(t, "/folder/name.txt  ")
+        steps.says(t, "Untracked files too")
+        steps.says(t, "Cancel     Stash")
+        steps.press(t, "Tab")
+        steps.press(t, "Down")
+        steps.press(t, "Space")
+        fake:fail("stash", "What is staged can't be stashed alone:\n  a: a submodule\n  b: a submodule\n  c: a submodule")
+        steps.press(t, "Enter")
+        steps.says(t, "What is staged can't be stashed alone:")
+        steps.says(t, "Only what is staged")
+        steps.says(t, "Cancel     Stash")
+        steps.press(t, "PageDown")
+        steps.press(t, "PageDown")
+        steps.says(t, "c: a submodule")
+        choose(t, "Everything")
+        steps.saysNot(t, "can't be stashed alone") -- that was of the other one
+        fake:mend()
+        steps.press(t, "Escape")
+    end
+end)
+
 test("Z lists the stashes, Enter shows what is in one, Space brings it back", function(t)
     open(t, 120, 30)
     steps.press(t, "Z")

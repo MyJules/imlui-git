@@ -42,7 +42,7 @@ public:
     imlui::Future<std::string> makeCommit(std::string message);
     imlui::Future<std::string> amend(std::string id, std::string message);
     imlui::Future<std::string> preparedMessage();
-    imlui::Future<void> stash(std::string message, bool untracked);
+    imlui::Future<void> stash(StashRequest request);
     imlui::Future<Unstashed> unstash(std::string id, bool keep);
     imlui::Future<void> dropStash(std::string id);
     imlui::Future<void> fetch(bool all);
@@ -123,9 +123,10 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
              "staged; answers with its short id.")
         .method("preparedMessage", &Viewer::preparedMessage)
         .doc("The message git has ready for the next commit, as for a merge; an empty one without.")
-        .method("stash", &Viewer::stash, {"message", "untracked"})
-        .doc("Puts all that isn't committed aside as a stash, with `untracked` the untracked files too. The message may "
-             "be empty.")
+        .method("stash", &Viewer::stash, {"request"})
+        .doc("Puts what isn't committed aside as a stash: `git:stash { message = \"Half done\" }` all of it, with "
+             "`untracked = true` the untracked files too; with `part = \"staged\"` only what is staged, with "
+             "`part = \"file\"` only the file `path`.")
         .method("unstash", &Viewer::unstash, {"id", "keep"})
         .doc("Brings a stash back into the files and, unless `keep`, removes it. After conflicts it is still there.")
         .method("dropStash", &Viewer::dropStash, {"id"})
@@ -241,10 +242,9 @@ imlui::Future<std::string> Viewer::preparedMessage() {
     return runAsync([source = m_source](std::stop_token stop) { return source->preparedMessage(stop); });
 }
 
-imlui::Future<void> Viewer::stash(std::string message, bool untracked) {
-    return runAsync([source = m_source, message = std::move(message), untracked](std::stop_token stop) {
-        source->stash(message, untracked, stop);
-    });
+imlui::Future<void> Viewer::stash(StashRequest request) {
+    return runAsync(
+        [source = m_source, request = std::move(request)](std::stop_token stop) { source->stash(request, stop); });
 }
 imlui::Future<Unstashed> Viewer::unstash(std::string id, bool keep) {
     return runAsync([source = m_source, id = std::move(id), keep](std::stop_token stop) {
