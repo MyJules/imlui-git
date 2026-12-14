@@ -1,6 +1,7 @@
 -- Reverting files in the list of changes. What they had can't be got back, so it is always asked first, and the
 -- question says what git:revertPlan() found: the list may be older.
 local app = require "lib.app"
+local box = require "lib.box"
 local cells = require "lib.cells"
 local changes = require "lib.changes"
 local look = require "lib.look"
@@ -97,7 +98,7 @@ local function ask(plan, title, text, answer, before, failure)
 end
 
 -- Whether its answer comes too late to ask something.
-local function isOver() return app.state.box ~= "" or app.state.view ~= "changes" end
+local function isOver() return box.isAnyOpen() or app.state.view ~= "changes" end
 
 local function askAbout(row, plan)
     local by, n = sorted(plan)

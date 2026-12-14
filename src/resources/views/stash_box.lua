@@ -1,12 +1,13 @@
 -- The box changes are put aside in.
-local app = require "lib.app"
+local box = require "lib.box"
+local dialog = require "views.dialog"
 local long_text = require "views.long_text"
 local look = require "lib.look"
 local stashing = require "lib.stashing"
 
 local MARK = 4 -- columns before a radio button's text
 
-local function close() if app.state.box == "stash" then app.state.box = "" end end
+local function close() box.close "stash" end
 local function isFree() return not stashing.making end
 -- On a small screen a problem takes the place of the texts.
 local function showsTexts() return stashing.problem == "" or look.roomy() end
@@ -15,11 +16,8 @@ local function problemRows()
     return look.boxRows() - others
 end
 
-return Dialog {
+return dialog("stash", {
     title = "Stash", spacing = 0,
-    width = function() return look.boxColumns() * 8 end,
-    open = function() return app.state.box == "stash" end,
-    onClosed = close,
     Text { text = stashing.what, width = "fill", wrap = true, color = "onSurfaceVariant", visible = showsTexts },
     Text { "Message, if it needs one", color = "onSurfaceVariant", visible = showsTexts },
     TextField { id = "stashMessage", width = "fill", text = bind(stashing, "message"), onAccepted = stashing.make,
@@ -40,4 +38,4 @@ return Dialog {
         Button { "Cancel", variant = "text", onClicked = close },
         Button { "Stash", id = "stashButton", enabled = isFree, onClicked = stashing.make },
     },
-}
+})

@@ -1,5 +1,6 @@
 -- The box a commit is written in.
-local app = require "lib.app"
+local box = require "lib.box"
+local dialog = require "views.dialog"
 local cells = require "lib.cells"
 local long_text = require "views.long_text"
 local look = require "lib.look"
@@ -9,8 +10,7 @@ local LONG = 72 -- characters that lists of commits have room for
 local FIXED = 10 -- rows of the box beside what is said first, the description and what git said
 local LOW = 20 -- rows of the box that are too few for all of it
 
-local function isOpen() return app.state.box == "commit" end
-local function close() if isOpen() then app.state.box = "" end end
+local function close() box.close "commit" end
 
 -- Escape in a field takes back what was typed there. Here it closes the box, and the text stays for the next time.
 local function field(name, props)
@@ -52,10 +52,8 @@ local length = Text {
     visible = function() return cells.width(writing.summary) > LONG end, color = "onSurfaceVariant",
 }
 
-return Dialog {
+return dialog("commit", {
     title = function() return writing.amending and "Amend the last commit" or "Commit" end, spacing = 0,
-    width = function() return look.boxColumns() * 8 end,
-    open = isOpen, onClosed = close,
     Text { text = writing.what, color = "onSurfaceVariant", width = "fill", wrap = true },
     Text { text = warning, color = "error", width = "fill", wrap = true,
            visible = function() return warning() ~= "" end },
@@ -75,4 +73,4 @@ return Dialog {
         Button { text = function() return writing.amending and "Amend" or "Commit" end, id = "commitButton",
                  enabled = function() return not writing.committing end, onClicked = writing.commit },
     },
-}
+})

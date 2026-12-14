@@ -1,5 +1,6 @@
 -- The branch being named, to be made at the selected branch or commit.
 local app = require "lib.app"
+local box = require "lib.box"
 local branches = require "lib.branches"
 local commits = require "lib.commits"
 local work = require "lib.work"
@@ -22,13 +23,13 @@ function M.canStart() return selected() ~= nil end
 
 function M.open()
     if M.making then
-        app.state.box = "branch"
+        box.open "branch"
         return
     end
     if work.isTaken() or not M.canStart() then return end
     start, M.from = selected()
     M.name, M.problem = "", ""
-    app.state.box = "branch"
+    box.open "branch"
     branchName:focus()
 end
 
@@ -42,14 +43,14 @@ function M.make()
     M.making, M.problem = true, ""
     local function failed(text)
         M.making, M.problem = false, text
-        app.state.box = "branch"
+        box.open "branch"
         branchName:focus()
     end
     work.run {
         doing = "Making the branch", movesHead = true, ask = function() return git:createBranch(name, start) end,
         done = function()
             M.making = false
-            if app.state.box == "branch" then app.state.box = "" end
+            box.close "branch"
             snackbar("On the new branch " .. name)
         end,
         failed = failed, dropped = failed,

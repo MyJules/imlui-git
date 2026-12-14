@@ -1,7 +1,6 @@
 -- The help: lib/help.lua's lines, in as many rows as fit.
-local app = require "lib.app"
+local dialog = require "views.dialog"
 local help = require "lib.help"
-local look = require "lib.look"
 
 local list = ListView {
     spacing = 0, itemHeight = 16, model = help.rows,
@@ -17,11 +16,8 @@ local list = ListView {
 }
 help.view.list = list
 
-return Dialog {
+return dialog("help", {
     title = "Keys",
-    width = function() return look.boxColumns() * 8 end,
-    open = function() return app.state.box == "help" end,
-    onClosed = help.close,
     list,
     actions = { Button { "Close", onClicked = help.close } },
-}
+})

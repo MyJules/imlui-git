@@ -1,5 +1,6 @@
 -- Stashes: putting aside what isn't committed, and what to do with them in their list, which takes the commits' place.
 local app = require "lib.app"
+local box = require "lib.box"
 local cells = require "lib.cells"
 local changes = require "lib.changes"
 local commits = require "lib.commits"
@@ -89,7 +90,7 @@ end
 --- Opens the box, or says why there is nothing to stash.
 function M.open()
     if M.making then
-        app.state.box = "stash"
+        box.open "stash"
         return
     end
     if work.isTaken() then return end
@@ -98,7 +99,7 @@ function M.open()
     M.problem, M.part = "", "everything"
     findParts()
     M.untracked = counts() == 0 -- with nothing else there, they are what is meant
-    app.state.box = "stash"
+    box.open "stash"
     stashMessage:focus()
 end
 
@@ -112,7 +113,7 @@ function M.make()
     local message = M.message:match("^%s*(.-)%s*$")
     local function failed(text)
         M.making, M.problem = false, text
-        app.state.box = "stash"
+        box.open "stash"
         stashMessage:focus()
     end
     work.run {
@@ -123,7 +124,7 @@ function M.make()
         end,
         done = function()
             M.making, M.message = false, ""
-            if app.state.box == "stash" then app.state.box = "" end
+            box.close "stash"
             app.state.changes = "files" -- the diff that had the keys is gone
             snackbar("Stashed" .. (message ~= "" and ": " .. message or "") .. ". Z lists the stashes")
         end,

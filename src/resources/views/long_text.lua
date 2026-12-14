@@ -1,5 +1,6 @@
 -- Text as it was printed, in a box: in as many rows as it needs, but at most `rows()`. PageUp and PageDown scroll it.
 local app = require "lib.app"
+local box = require "lib.box"
 local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 
@@ -40,7 +41,7 @@ function M.new(o)
     watch(o.state, o.key, show)
     watch(app.state, "box", show)
     onFrame(function()
-        if frames > 0 and app.state.box == o.box and o.state[o.key] ~= "" then
+        if frames > 0 and box.isOpen(o.box) and o.state[o.key] ~= "" then
             frames = frames - 1
             view.first()
         end

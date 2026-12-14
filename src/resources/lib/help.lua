@@ -1,5 +1,6 @@
 -- The help: every key and what it does, in a box. lib/keys.lua fills it.
 local app = require "lib.app"
+local box = require "lib.box"
 local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 local look = require "lib.look"
@@ -11,9 +12,9 @@ local M = { parts = {} } -- { title, { key, what }... }s
 
 function M.show()
     app.state.searching = false
-    app.state.box = "help"
+    box.open "help"
 end
-function M.close() if app.state.box == "help" then app.state.box = "" end end
+function M.close() box.close "help" end
 
 local rows, columns
 --- The help's lines: { title }, { key, what } or, between two parts, {}.

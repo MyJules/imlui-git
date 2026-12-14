@@ -1,5 +1,6 @@
 -- A question in a box.
 local app = require "lib.app"
+local box = require "lib.box"
 local tell = require "lib.tell"
 
 local M = state { title = "", text = "", choices = {}, chosen = 1, answers = {} }
@@ -9,7 +10,7 @@ local M = state { title = "", text = "", choices = {}, chosen = 1, answers = {} 
 function M.ask(q)
     M.title, M.text, M.answers = q.title, q.text, q.answers
     M.choices, M.chosen = q.choices or {}, q.chosen or 1
-    app.state.box = "question"
+    box.open "question"
     local first = { questionAnswer1, questionAnswer2 }
     (first[q.first] or questionCancel):focus()
 end
@@ -30,10 +31,10 @@ function M.after(future, about, ask)
 end
 
 --- Whether a question may show now, as it would take the keys from what is typed.
-function M.canAsk() return app.state.box == "" and not app.state.searching end
+function M.canAsk() return not box.isAnyOpen() and not app.state.searching end
 
 function M.answer(i)
-    app.state.box = ""
+    box.close "question"
     M.answers[i].run(M.choices[M.chosen])
 end
 
