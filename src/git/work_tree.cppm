@@ -60,6 +60,8 @@ Info repositoryInfo(Git& git, const std::stop_token& stop) {
         if (state.branch.starts_with(branchRefs)) info.rebased = cleanText(state.branch.substr(branchRefs.size()));
     }
     info.remotes = remotes(git, stop);
+    if (!git.isAtLeast(2, 35, stop) && exists(git, "refs/stash", stop)) // `git status` doesn't count them yet
+        info.stashes = countCommits(git, {"--walk-reflogs", "refs/stash"}, stop);
     return info;
 }
 

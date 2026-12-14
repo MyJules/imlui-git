@@ -3,6 +3,7 @@ import std;
 
 import git.disk;
 import git.git_program;
+import git.parse;
 import git.source;
 import git.types;
 import git_testing;
@@ -80,7 +81,9 @@ void testFetch() {
                  },
                  {});
     check(source.info({}).behind == 1 && source.refs({}).size() == 3, "what is new there");
-    check(!told.empty() && told.back().ends_with(": 100%"), "its progress");
+    const std::string version = runGit(r.here.folder.path, {"version"}).out;
+    if (git::parseVersion(version) >= std::pair{2, 35}) // an older one keeps it to itself with several remotes
+        check(!told.empty() && told.back().ends_with(": 100%"), "its progress");
     same(subjects(r.here), "One", "nothing else");
 
     // Pruned only by the user's wish.

@@ -33,6 +33,8 @@ public:
     Git(std::filesystem::path folder, wrap::Environment environment);
 
     Repository repository(const std::stop_token& stop = {});
+    /// Whether it is this version or a newer one, for what an older one that will do can't.
+    bool isAtLeast(int major, int minor, const std::stop_token& stop = {});
 
     /// Only looks: git is kept from writing (even its index), asking, paging, fetching and running the programs that a
     /// repository's config names, and the user's config doesn't change what it prints. `take`: wrap::Program::read.
@@ -58,6 +60,7 @@ public:
 private:
     struct Found {
         std::filesystem::path program;
+        std::pair<int, int> version{};
         Repository repository;
         /// Options that name the repository, where git wouldn't find it from its root.
         Arguments options{};
@@ -198,7 +201,9 @@ Git::Found Git::find(const std::stop_token& stop) {
     Found found{.program = *program, .repository = {.root = m_folder, .own = {}}};
     const auto ask = [&](Arguments arguments) { return look(found, std::move(arguments), m_toLook, stop); };
     // An older one doesn't know GIT_CONFIG_COUNT, and would run the filters that a repository's config names.
-    if (const wrap::Output version = ask({"version"}); parseVersion(version.out) < oldestGit)
+    const wrap::Output version = ask({"version"});
+    found.version = parseVersion(version.out);
+    if (found.version < oldestGit)
         throw std::runtime_error{std::format("This needs git {}.{} or newer, and there is {}", oldestGit.first,
                                              oldestGit.second, cleanText(firstLine(version.out)))};
     // One by one: a folder's name may have a newline in it.
@@ -227,6 +232,10 @@ Git::Found Git::find(const std::stop_token& stop) {
 }
 
 Git::Repository Git::repository(const std::stop_token& stop) { return find(stop).repository; }
+
+bool Git::isAtLeast(int major, int minor, const std::stop_token& stop) {
+    return find(stop).version >= std::pair{major, minor};
+}
 
 wrap::Output Git::look(const Found& at, Arguments arguments, wrap::Environment environment, const std::stop_token& stop,
                        std::function<bool(std::string_view)> take) {

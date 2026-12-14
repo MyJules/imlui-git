@@ -32,8 +32,12 @@ namespace git {
 namespace {
 
 /// For the labels of commits: the same names refs() has.
-constexpr std::string_view labelOptions[] = {"--decorate=full", "--decorate-refs=HEAD", "--decorate-refs=refs/heads/",
-                                             "--decorate-refs=refs/remotes/", "--decorate-refs=refs/tags/"};
+Arguments labelOptions(Git& git, const std::stop_token& stop) {
+    // An older one never names HEAD when it is told what to name. parseLabels() leaves out what is too much.
+    if (!git.isAtLeast(2, 35, stop)) return {"--decorate=full"};
+    return {"--decorate=full", "--decorate-refs=HEAD", "--decorate-refs=refs/heads/", "--decorate-refs=refs/remotes/",
+            "--decorate-refs=refs/tags/"};
+}
 
 } // namespace
 
@@ -42,7 +46,7 @@ std::vector<Commit> listCommits(Git& git, const LogQuery& query, const std::stop
     if (count == 0 || (query.stashes && !exists(git, "refs/stash", stop))) return {};
     const bool searches = !query.search.empty();
     Arguments arguments{"log", "-z", "--no-color", std::format("--format={}", searches ? searchFormat : commitFormat)};
-    append(arguments, labelOptions);
+    append(arguments, labelOptions(git, stop));
     if (!searches) {
         arguments.push_back(std::format("--skip={}", skip));
         arguments.push_back(std::format("--max-count={}", count));
@@ -71,7 +75,7 @@ std::vector<Commit> listCommits(Git& git, const LogQuery& query, const std::stop
 CommitDetails commitDetails(Git& git, const std::string& id, const std::stop_token& stop) {
     Arguments arguments{
         "show", "-z", "-m", "--first-parent", "--raw", "--numstat", std::format("--format={}", detailsFormat)};
-    append(arguments, labelOptions);
+    append(arguments, labelOptions(git, stop));
     append(arguments, diffOptions);
     append(arguments, Arguments{"--end-of-options", commitRevision(id), "--"});
     CommitDetails details = parseCommit(git.readText(std::move(arguments), stop));

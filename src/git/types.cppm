@@ -26,7 +26,7 @@ struct Info {
     bool rebasing = false;   ///< a rebase waits: for resolved conflicts, or for what it was told to stop for
     std::string rebased;     ///< the branch it is of; "" without one. `branch` is "" meanwhile
     int step = 0, steps = 0; ///< where it is: the 2nd commit of 5
-    int stashes = 0;         ///< 0 too where git is older than 2.35
+    int stashes = 0;
     std::vector<std::string> remotes;
     bool operator==(const Info&) const = default;
 };
