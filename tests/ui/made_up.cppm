@@ -433,39 +433,47 @@ void Repository::unstageAll(std::stop_token stop) {
 git::RevertPlan Repository::revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) {
     answer(std::format("revertPlan {:n:s}", paths), stop);
     using enum git::Change;
+    using enum git::RevertWay;
     const std::scoped_lock lock{m_mutex};
     git::RevertPlan plan;
     plan.staged = staged;
     for (const git::WorkFile& file : m_files) {
         const auto change = staged ? file.staged : file.unstaged;
-        if (!std::ranges::contains(paths, file.path) || !change || file.unstaged == Conflicted) continue;
-        if (m_apart.contains(file.path)) {
-            plan.left.push_back(file.path);
-            continue;
-        }
-        if (change == Untracked && file.path.ends_with('/')) // a folder of two files
-            plan.deleted.append_range(std::array{file.path + "one", file.path + "two"});
+        if (!std::ranges::contains(paths, file.path) || !change) continue;
+        const bool both = file.staged && file.unstaged,
+                   isNew = change == Added || change == Renamed || change == Untracked;
+        const auto add = [&](const std::string& path, git::RevertWay way, git::Change what, std::string why = {}) {
+            plan.files.push_back(
+                {path, way, std::move(why), what, what != Deleted, both && path == file.path, "as it is"});
+        };
+        if (change == Conflicted)
+            add(file.path, Leave, Conflicted, "in conflict");
+        else if (m_apart.contains(file.path))
+            add(file.path, Leave, *change, "a submodule");
+        else if (file.path.ends_with('/')) // a folder of two files
+            for (const char* name : {"one", "two"})
+                add(file.path + name, Delete, Untracked);
         else
-            (change == Added || change == Renamed || change == Untracked ? plan.deleted : plan.restored)
-                .push_back(file.path);
-        if (change == Renamed) plan.restored.push_back(file.oldPath);
-        if (staged && file.unstaged) ++plan.edited;
+            add(file.path, isNew ? Delete : Restore, change == Renamed ? Added : *change);
+        if (change == Renamed) add(file.oldPath, Restore, Deleted);
     }
     return plan;
 }
 
 void Repository::revert(const git::RevertPlan& plan, std::stop_token stop) {
-    answer(std::format("revert {}: back {:n:s}; gone {:n:s}", plan.staged ? "staged" : "not staged", plan.restored,
-                       plan.deleted),
-           stop);
+    std::vector<std::string> back, gone;
+    for (const git::RevertFile& file : plan.files) {
+        if (file.way == git::RevertWay::Restore) back.push_back(file.path);
+        if (file.way == git::RevertWay::Delete) gone.push_back(file.path);
+    }
+    answer(std::format("revert {}: back {:n:s}; gone {:n:s}", plan.staged ? "staged" : "not staged", back, gone), stop);
     const std::scoped_lock lock{m_mutex};
+    back.append_range(gone);
     std::erase_if(m_files, [&](git::WorkFile& file) {
-        const auto has = [&](const std::vector<std::string>& paths) {
-            return std::ranges::any_of(paths, [&](const std::string& p) {
-                return p == file.path || (file.path.ends_with('/') && p.starts_with(file.path));
-            });
-        };
-        if (!has(plan.restored) && !has(plan.deleted)) return false;
+        if (std::ranges::none_of(back, [&](const std::string& path) {
+                return path == file.path || (file.path.ends_with('/') && path.starts_with(file.path));
+            }))
+            return false;
         file.unstaged.reset();
         if (plan.staged) file.staged.reset();
         return !file.staged;

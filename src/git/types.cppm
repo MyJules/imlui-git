@@ -105,14 +105,29 @@ struct LogQuery {
     bool operator==(const LogQuery&) const = default;
 };
 
+/// What a revert does with a file.
+enum class RevertWay {
+    Restore, ///< back to the last commit, or to what is staged
+    Delete,  ///< for good: there is no other version of it
+    Unstage, ///< only what is staged of it goes: it is ignored, or isn't on the disk
+    Leave    ///< nothing, as reverting it could lose what isn't its own
+};
+
+struct RevertFile {
+    std::string path;
+    RevertWay way = RevertWay::Leave;
+    std::string why; ///< it is left alone: "a submodule"
+    Change change = Change::Modified;
+    bool there = false; ///< it is on the disk
+    bool both = false;  ///< it has changes in the other section too
+    std::string stamp;  ///< what git and the disk have of it: another one means that it has changed
+    bool operator==(const RevertFile&) const = default;
+};
+
 /// What a revert does, with every file it is about.
 struct RevertPlan {
-    bool staged = false;               ///< back to the last commit, else to what is staged
-    std::vector<std::string> restored; ///< as they were there
-    std::vector<std::string> deleted;  ///< for good: they are in no commit, and not staged either
-    std::vector<std::string> kept;     ///< ignored files: they stay, and only what is staged of them is undone
-    std::vector<std::string> left;     ///< submodules, other repositories and what is behind a link: not touched
-    int edited = 0;                    ///< of what is staged: files with changes that aren't, which are lost too
+    bool staged = false; ///< back to the last commit, else to what is staged
+    std::vector<RevertFile> files;
     bool operator==(const RevertPlan&) const = default;
 };
 
@@ -166,6 +181,15 @@ export template <> struct imlui::EnumNames<git::PullResult> {
         {git::PullResult::RebaseConflicts, "rebaseConflicts"},
     };
 };
+export template <> struct imlui::EnumNames<git::RevertWay> {
+    static constexpr std::string_view name = "GitRevertWay";
+    static constexpr std::pair<git::RevertWay, std::string_view> values[] = {
+        {git::RevertWay::Restore, "restore"},
+        {git::RevertWay::Delete, "delete"},
+        {git::RevertWay::Unstage, "unstage"},
+        {git::RevertWay::Leave, "leave"},
+    };
+};
 export template <> struct imlui::EnumNames<git::RefKind> {
     static constexpr std::string_view name = "GitRefKind";
     static constexpr std::pair<git::RefKind, std::string_view> values[] = {
@@ -208,13 +232,18 @@ export template <> struct imlui::LuaFields<git::Pulled> {
         imlui::field("behind", &git::Pulled::behind), imlui::field("files", &git::Pulled::files),
         imlui::field("usual", &git::Pulled::usual)};
 };
-export template <>
-struct imlui::LuaFields<git::RevertPlan> {
-    static constexpr std::string_view name = "GitRevertPlan";
+export template <> struct imlui::LuaFields<git::RevertFile> {
+    static constexpr std::string_view name = "GitRevertFile";
     static constexpr std::tuple fields{
-        imlui::field("staged", &git::RevertPlan::staged),   imlui::field("restored", &git::RevertPlan::restored),
-        imlui::field("deleted", &git::RevertPlan::deleted), imlui::field("kept", &git::RevertPlan::kept),
-        imlui::field("left", &git::RevertPlan::left),       imlui::field("edited", &git::RevertPlan::edited)};
+        imlui::field("path", &git::RevertFile::path),     imlui::field("way", &git::RevertFile::way),
+        imlui::field("why", &git::RevertFile::why),       imlui::field("change", &git::RevertFile::change),
+        imlui::field("there", &git::RevertFile::there),   imlui::field("both", &git::RevertFile::both),
+        imlui::field("stamp", &git::RevertFile::stamp)};
+};
+export template <> struct imlui::LuaFields<git::RevertPlan> {
+    static constexpr std::string_view name = "GitRevertPlan";
+    static constexpr std::tuple fields{imlui::field("staged", &git::RevertPlan::staged),
+                                       imlui::field("files", &git::RevertPlan::files)};
 };
 export template <> struct imlui::LuaFields<git::PushPlan> {
     static constexpr std::string_view name = "GitPushPlan";

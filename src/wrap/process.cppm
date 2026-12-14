@@ -60,8 +60,8 @@ struct Output {
 Output run(const Program& program, const std::stop_token& stop);
 
 /// Runs `program` with `input`, and waits for it alone, not for what it started. Nothing ends it early: it goes on when
-/// this process ends. Output::out has both of its outputs in order.
-Output runToEnd(const Program& program, std::string_view input);
+/// this process ends. Output::out has both of its outputs in order, unless `apart` sends the errors to Output::err.
+Output runToEnd(const Program& program, std::string_view input, bool apart = false);
 
 } // namespace wrap
 
@@ -505,25 +505,29 @@ Output run(const Program& program, const std::stop_token& stop) {
     return output;
 }
 
-Output runToEnd(const Program& program, std::string_view input) {
+Output runToEnd(const Program& program, std::string_view input, bool apart) {
     checkArguments(program);
-    const Handle in = temporaryFile(), out = temporaryFile();
+    const Handle in = temporaryFile(), out = temporaryFile(), err = apart ? temporaryFile() : Handle{};
     DWORD count = 0;
     if (!WriteFile(in.get(), input.data(), static_cast<DWORD>(input.size()), &count, nullptr))
         fail("Can't write a temporary file");
     rewind(in.get());
-    std::array<HANDLE, 3> handles{in.get(), out.get(), out.get()};
+    std::array<HANDLE, 3> handles{in.get(), out.get(), apart ? err.get() : out.get()};
     Attributes attributes{1};
     attributes.setStandard(handles);
     const Handle process = start(program, attributes);
 
     Output output;
     output.exitCode = exitCode(process.get());
-    rewind(out.get());
-    readAll(out.get(), [&](std::string_view bytes) {
-        output.out += bytes;
-        return !bytes.empty();
-    });
+    const auto read = [](const Handle& file, std::string& text) {
+        rewind(file.get());
+        readAll(file.get(), [&](std::string_view bytes) {
+            text += bytes;
+            return !bytes.empty();
+        });
+    };
+    read(out, output.out);
+    if (apart) read(err, output.err);
     return output;
 }
 
@@ -607,20 +611,24 @@ Output run(const Program& program, const std::stop_token& stop) {
     return output;
 }
 
-Output runToEnd(const Program& program, std::string_view input) {
+Output runToEnd(const Program& program, std::string_view input, bool apart) {
     checkArguments(program);
-    const File in = temporaryFile(input), out = temporaryFile();
+    const File in = temporaryFile(input), out = temporaryFile(), err = temporaryFile();
     SpawnSetup setup{program.folder};
     setup.use(::fileno(in.get()), STDIN_FILENO);
     setup.use(::fileno(out.get()), STDOUT_FILENO);
-    setup.use(::fileno(out.get()), STDERR_FILENO);
+    setup.use(::fileno(apart ? err.get() : out.get()), STDERR_FILENO);
     Child child{start(program, setup)};
     Output output;
     output.exitCode = child.wait();
-    std::rewind(out.get());
     std::vector<char> buffer(pipeChunk);
-    while (const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), out.get()))
-        output.out.append(buffer.data(), count);
+    const auto read = [&](const File& file, std::string& text) {
+        std::rewind(file.get());
+        while (const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), file.get()))
+            text.append(buffer.data(), count);
+    };
+    read(out, output.out);
+    read(err, output.err);
     return output;
 }
 

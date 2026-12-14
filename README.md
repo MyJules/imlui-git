@@ -41,8 +41,9 @@ imlui_git ~/code/app  # the one around this folder
 With the mouse, a click selects, a second click opens and the wheel scrolls. A click on a key in the last line does what
 the key does.
 
-What was reverted can't be got back. Ignored files are never deleted or overwritten, and files in conflict, submodules
-and other repositories inside this one are left alone.
+What was reverted can't be got back. Left alone are files in conflict, submodules, other repositories inside this one,
+files git is told not to look at (`skip-worktree`, `assume-unchanged`) and what changed while the question was open; the
+app says so. Ignored files are never deleted or overwritten.
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. A rebase with conflicts is undone at once, and everything is as it was.
@@ -96,4 +97,5 @@ temporary folder, and the UI tests (`tests/ui/tests/`).
 - A submodule shows which commit it is at, not the uncommitted work in it.
 - A bare repository isn't shown.
 - A change of a file's line ends alone shows the same text removed and added.
+- With `core.ignorecase=false` on Windows a name in other letters is taken for another file, also by a revert.
 - macOS is untested.

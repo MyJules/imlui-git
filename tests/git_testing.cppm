@@ -144,6 +144,29 @@ export {
         [[nodiscard]] git::GitProgram source() const { return git::GitProgram{folder.path, testEnvironment}; }
     };
 
+    std::string read(const Repo& repo, std::string_view name) {
+        std::ifstream file{repo.folder.path / pathOf(name), std::ios::binary};
+        return file ? std::string{std::istreambuf_iterator{file}, {}} : "(none)";
+    }
+
+    /// git's own short status: what a source's calls have to lead to.
+    std::string status(Repo& repo) { return repo.git({"-c", "core.quotePath=false", "status", "--short"}); }
+
+    /// main and topic both changed `f`, and topic is being merged.
+    void startMerge(Repo& repo) {
+        repo.write("f", "base\n");
+        repo.write("g", "base\n");
+        repo.commit("Base");
+        repo.git({"switch", "-q", "-c", "topic"});
+        repo.write("f", "theirs\n");
+        repo.write("g", "theirs\n");
+        repo.commit("Theirs");
+        repo.git({"switch", "-q", "main"});
+        repo.write("f", "ours\n");
+        repo.commit("Ours");
+        check(runGit(repo.folder.path, {"merge", "-q", "topic"}).exitCode != 0, "a conflict");
+    }
+
     /// What `call` throws, or "".
     std::string errorOf(const std::function<void()>& call) {
         try {

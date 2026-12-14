@@ -44,19 +44,21 @@ private:
     template <class Change>
     auto changing(const std::stop_token& stop, Change change);
     /// Runs git to its end, whatever happens to the app.
-    wrap::Output write(Arguments arguments, std::string_view input = {});
+    /// `apart`: wrap::runToEnd()'s, for an output that is read by this program.
+    wrap::Output write(Arguments arguments, std::string_view input = {}, bool apart = false);
     /// The same; throws what it says went wrong.
     void writeOrThrow(Arguments arguments, std::string_view input = {});
 
     void add(const std::vector<std::string>& names);
     void reset(const std::vector<std::string>& names);
     /// What a revert would do with files as they are now.
-    RevertFiles toRevert(const std::vector<std::string>& names, bool staged, const std::stop_token& stop);
+    std::vector<RevertFile> toRevert(const std::vector<std::string>& names, bool staged, const std::stop_token& stop);
     /// Those of `names` that git is told to ignore, whether it tracks them or not.
     std::vector<std::string> ignored(const std::vector<std::string>& names);
-    /// Deletes files if they are untracked, and the folders that leaves empty.
-    void clean(std::vector<std::string> names);
-    void restore(const std::vector<std::string>& names, bool staged);
+    /// Deletes files if they are untracked, and the folders that leaves empty. Adds why it couldn't to `said`.
+    void clean(const std::vector<std::string>& names, std::string& said);
+    /// Returns why it couldn't, "" if it could.
+    std::string restore(const std::vector<std::string>& names, bool staged);
     std::vector<std::string> conflicts();
     /// conflicts() for the app.
     std::vector<std::string> shownConflicts();
@@ -148,20 +150,6 @@ std::string pathspecs(const std::vector<std::string>& paths) {
     return out;
 }
 
-/// Those of `paths` that are in `others` too.
-std::vector<std::string> common(const std::vector<std::string>& paths, const std::vector<std::string>& others) {
-    const std::set<std::string_view> known{others.begin(), others.end()};
-    std::vector<std::string> out;
-    std::ranges::copy_if(paths, std::back_inserter(out), [&](const std::string& path) { return known.contains(path); });
-    return out;
-}
-
-/// Takes those of `paths` away that are in `others`.
-void drop(std::vector<std::string>& paths, const std::vector<std::string>& others) {
-    const std::set<std::string> known{others.begin(), others.end()};
-    std::erase_if(paths, [&](const std::string& path) { return known.contains(path); });
-}
-
 /// Whether a file has lines as git writes them around a conflict.
 bool hasMarkers(const fs::path& path) {
     std::error_code ec;
@@ -214,7 +202,7 @@ std::string GitProgram::finish(const std::function<void()>& waits) {
     return std::exchange(m_lost, {});
 }
 
-wrap::Output GitProgram::write(Arguments arguments, std::string_view input) {
+wrap::Output GitProgram::write(Arguments arguments, std::string_view input, bool apart) {
     const Repository at = repository({});
     return wrap::runToEnd({.file = at.git,
                            .arguments = std::move(arguments),
@@ -222,11 +210,11 @@ wrap::Output GitProgram::write(Arguments arguments, std::string_view input) {
                            .environment = m_environment,
                            .read = {},
                            .readError = {}},
-                          input);
+                          input, apart);
 }
 
 void GitProgram::writeOrThrow(Arguments arguments, std::string_view input) {
-    const std::vector<std::string> names{"add", "reset", "commit", "merge", "rebase", "switch", "clean", "restore"};
+    const std::vector<std::string> names{"add", "reset", "commit", "merge", "rebase", "switch", "update-index"};
     const auto name = std::ranges::find_first_of(arguments, names);
     const std::string command = "git " + (name == arguments.end() ? arguments.front() : *name);
     const wrap::Output output = write(std::move(arguments), input);
@@ -311,21 +299,21 @@ void GitProgram::reset(const std::vector<std::string>& names) {
                      pathspecs(names));
 }
 
-RevertFiles GitProgram::toRevert(const std::vector<std::string>& names, bool staged, const std::stop_token& stop) {
-    // Without renames: then each path has its own change.
-    RevertFiles files = revertFiles(
-        text({"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"},
-             stop),
-        names, staged);
-    Places places{repository(stop).root};
-    files.left.append_range(take(files.deleted, [&](const std::string& path) { return !places.reaches(path); }));
-
-    std::vector<std::string> there = files.single;
-    std::erase_if(there, [&](const std::string& path) { return !places.isFree(path) || !places.exists(path); });
-    files.kept = ignored(there);
-    for (auto* others : {&files.deleted, &files.restored, &files.edited})
-        drop(*others, files.kept);
-    return files;
+std::vector<RevertFile> GitProgram::toRevert(const std::vector<std::string>& names, bool staged,
+                                             const std::stop_token& stop) {
+    const GitSays says{// Without renames: then each path has its own change.
+                       .status = text({"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all",
+                                       "--ignore-submodules=dirty"},
+                                      stop),
+                       .flags = text({"ls-files", "-v", "-z"}, stop),
+                       .ignored = [&](const std::vector<std::string>& some) { return ignored(some); },
+                       .added =
+                           [&] {
+                               return parseNames(text({"diff", "--cached", "--ita-visible-in-index", "--diff-filter=A",
+                                                       "--no-renames", "--name-only", "-z"},
+                                                      stop));
+                           }};
+    return revertFiles(says, names, staged, repository(stop).root);
 }
 
 std::vector<std::string> GitProgram::ignored(const std::vector<std::string>& names) {
@@ -334,73 +322,91 @@ std::vector<std::string> GitProgram::ignored(const std::vector<std::string>& nam
     std::vector<std::string> here;
     for (const std::string& name : names)
         here.push_back("./" + name);
-    const wrap::Output output = write({"check-ignore", "--no-index", "-z", "--stdin"}, pathspecs(here));
-    if (output.exitCode > 1) throw std::runtime_error{failureText(output.out, "git check-ignore")}; // 1: none
+    const wrap::Output output = write({"check-ignore", "--no-index", "-z", "--stdin"}, pathspecs(here), true);
+    if (output.exitCode > 1) throw std::runtime_error{failureText(output.err, "git check-ignore")}; // 1: none
     std::vector<std::string> found = parseNames(output.out);
     for (std::string& name : found)
         name.erase(0, 2);
-    return common(names, found);
+    return found;
 }
 
 RevertPlan GitProgram::revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) {
     std::vector<std::string> names;
     for (const std::string& path : paths)
         names.push_back(bytes(path));
-    RevertFiles files = toRevert(names, staged, stop);
-    for (auto* some : {&files.restored, &files.deleted, &files.kept, &files.left})
-        for (std::string& path : *some)
-            path = shown(std::move(path));
-    return {.staged = staged,
-            .restored = std::move(files.restored),
-            .deleted = std::move(files.deleted),
-            .kept = std::move(files.kept),
-            .left = std::move(files.left),
-            .edited = static_cast<int>(files.edited.size())};
+    RevertPlan plan{.staged = staged, .files = toRevert(names, staged, stop)};
+    for (RevertFile& file : plan.files)
+        file.path = shown(std::move(file.path));
+    return plan;
 }
 
 void GitProgram::revert(const RevertPlan& plan, std::stop_token stop) {
     changing(stop, [&] {
-        std::vector<std::string> restored, deleted, kept;
-        for (const auto& [from, to] :
-             {std::pair{&plan.restored, &restored}, {&plan.deleted, &deleted}, {&plan.kept, &kept}})
-            for (const std::string& path : *from)
-                to->push_back(bytes(path));
-        std::vector<std::string> names = restored;
-        names.append_range(deleted);
-        names.append_range(kept);
-        // What is another thing now than the user was told stays.
-        const RevertFiles now = toRevert(names, plan.staged, {});
-        restored = common(restored, now.restored);
-        deleted = common(deleted, now.deleted);
-        kept = common(kept, now.kept);
+        std::vector<RevertFile> files = plan.files;
+        std::erase_if(files, [](const RevertFile& file) { return file.way == RevertWay::Leave; });
+        std::vector<std::string> names;
+        for (RevertFile& file : files)
+            names.push_back(file.path = bytes(file.path));
+        std::map<std::string, RevertFile> now;
+        for (RevertFile& file : toRevert(names, plan.staged, {}))
+            now[file.path] = file;
 
-        std::vector<std::string> blocked;
-        if (plan.staged) {
-            std::vector<std::string> others = now.added;
-            drop(others, deleted);
-            blocked = takePushing(restored, others);
+        std::vector<std::string> changed, forgotten, reset, deleted, restored;
+        for (const RevertFile& file : files) {
+            if (const auto is = now.find(file.path); is == now.end() || is->second != file) {
+                changed.push_back(file.path);
+                continue;
+            }
+            if (file.way == RevertWay::Restore) restored.push_back(file.path);
+            if (file.way == RevertWay::Delete) deleted.push_back(file.path);
+            if (file.change == Change::Added)
+                forgotten.push_back(file.path);
+            else if (file.way == RevertWay::Unstage)
+                reset.push_back(file.path);
         }
-        std::vector<std::string> unstaged = common(deleted, now.single);
-        unstaged.append_range(kept);
-        reset(unstaged);
+        // While the index can't be written nothing is begun.
+        if (!forgotten.empty() || !restored.empty()) writeOrThrow({"update-index", "--force-write-index"});
+        if (!forgotten.empty()) writeOrThrow({"update-index", "--force-remove", "-z", "--stdin"}, pathspecs(forgotten));
+        this->reset(reset);
+
+        std::string said; // why it didn't work
         // Before the others, which may need their place.
-        clean(deleted);
-        Places places{repository({}).root};
-        blocked.append_range(take(restored, [&](const std::string& path) { return !places.isFree(path); }));
-        restore(restored, plan.staged);
-        if (blocked.empty()) return;
-        for (std::string& path : blocked)
-            path = shown(std::move(path));
-        throw std::runtime_error{
-            listed("Something else is in the place of these, so they were left as they are:", blocked)};
+        clean(deleted, said);
+        Disk disk{repository({}).root};
+        std::vector<std::string> failed;
+        std::ranges::copy_if(deleted, std::back_inserter(failed),
+                             [&](const std::string& path) { return disk.type(path) != fs::file_type::not_found; });
+        std::erase_if(restored, [&](const std::string& path) {
+            const fs::file_type type = disk.type(path);
+            const bool there = type != fs::file_type::not_found && type != fs::file_type::directory;
+            if (disk.canHold(path, {}) && (!there || now.at(path).there)) return false;
+            failed.push_back(path);
+            return true;
+        });
+        if (const std::string why = restore(restored, plan.staged); !why.empty()) {
+            said += why;
+            // git goes on after a file it can't write.
+            Names undone;
+            for (const bool staged : {false, plan.staged})
+                for (const RevertFile& file : toRevert(restored, staged, {}))
+                    undone.insert(file.path);
+            failed.append_range(undone);
+        }
+
+        if (failed.empty() && changed.empty()) return;
+        for (auto* some : {&failed, &changed})
+            for (std::string& path : *some)
+                path = shown(std::move(path));
+        std::string text =
+            std::format("{} of {} files were reverted.", files.size() - failed.size() - changed.size(), files.size());
+        if (!changed.empty()) text += listed("\n\nChanged since the question, so left alone:", changed);
+        if (!failed.empty()) text += listed("\n\nNot reverted:", failed);
+        if (!said.empty()) text += "\n\n" + failureText(said, "git restore");
+        throw std::runtime_error{text};
     });
 }
 
-void GitProgram::clean(std::vector<std::string> names) {
-    const fs::path root = repository({}).root;
-    const Places places{root};
-    // For git a folder's name means all that is in it.
-    std::erase_if(names, [&](const std::string& path) { return places.isFolder(path) || !places.exists(path); });
+void GitProgram::clean(const std::vector<std::string>& names, std::string& said) {
     // It takes names only as arguments, of which Windows allows 32,767 characters.
     constexpr std::size_t most = 24'000;
     for (auto next = names.begin(); next != names.end();) {
@@ -409,25 +415,27 @@ void GitProgram::clean(std::vector<std::string> names) {
             size += next->size() + 3; // a space and quotes
             arguments.push_back(*next);
         }
-        writeOrThrow(std::move(arguments));
+        if (const wrap::Output output = write(std::move(arguments)); output.exitCode != 0) said += output.out;
     }
+    const Disk disk{repository({}).root};
     for (const std::string& name : names) {
         std::error_code ec;
         std::string_view folder = name;
         // A folder that has something in it isn't removed.
         for (std::size_t at = 0; (at = folder.rfind('/')) != std::string_view::npos;) {
             folder = folder.substr(0, at);
-            if (!fs::remove(root / pathOf(folder), ec)) break;
+            if (!fs::remove(disk.pathTo(folder), ec)) break;
         }
     }
 }
 
-void GitProgram::restore(const std::vector<std::string>& names, bool staged) {
-    if (names.empty()) return;
+std::string GitProgram::restore(const std::vector<std::string>& names, bool staged) {
+    if (names.empty()) return {};
     Arguments arguments{"--literal-pathspecs", "restore", "--quiet", "--no-recurse-submodules", "--worktree"};
     if (staged) append(arguments, Arguments{"--staged", "--source=HEAD"});
     append(arguments, Arguments{"--pathspec-from-file=-", "--pathspec-file-nul"});
-    writeOrThrow(std::move(arguments), pathspecs(names));
+    const wrap::Output output = write(std::move(arguments), pathspecs(names));
+    return output.exitCode == 0 ? "" : output.out;
 }
 
 std::string GitProgram::makeCommit(const std::string& message, std::stop_token stop) {
@@ -453,7 +461,7 @@ std::string GitProgram::preparedMessage(std::stop_token stop) {
         if (!file) continue;
         const std::string message{std::istreambuf_iterator{file}, {}};
         // Without the lines that only explain.
-        return cleanText(write({"stripspace", "--strip-comments"}, message).out);
+        return cleanText(write({"stripspace", "--strip-comments"}, message, true).out);
     }
     return {};
 }
