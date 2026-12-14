@@ -157,7 +157,8 @@ std::vector<Label> parseLabels(std::string_view text) {
     std::vector<Label> labels;
     for (const auto part : std::views::split(text, std::string_view{", "})) {
         std::string_view name{part};
-        if (takePrefix(name, "HEAD -> ") || name == "HEAD") labels.push_back({RefKind::Head, "HEAD"});
+        if (name == "HEAD") labels.push_back({RefKind::Head, "HEAD"});
+        takePrefix(name, "HEAD -> "); // the branch that is checked out, which Info names
         takePrefix(name, "tag: ");
         auto found = label(name);
         if (found && !(found->kind == RefKind::Remote && name.ends_with("/HEAD"))) labels.push_back(*std::move(found));

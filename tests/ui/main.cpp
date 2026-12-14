@@ -1,5 +1,5 @@
 // The screens' tests: the app's scripts over a made-up repository, of another kind for the tests in empty/, broken/,
-// clean/ and detached/.
+// clean/, detached/ and orphan/.
 import std;
 import imlui.testing;
 import imlui.embedded.git_app;
@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
     tests.setUp([](imlui::testing::TestHost& host) {
         using enum made_up::Kind;
         constexpr std::pair<std::string_view, made_up::Kind> folders[] = {
-            {"empty/", Empty}, {"broken/", Broken}, {"clean/", Clean}, {"detached/", Detached}};
+            {"empty/", Empty}, {"broken/", Broken}, {"clean/", Clean}, {"detached/", Detached}, {"orphan/", Orphan}};
         auto kind = Full;
         for (const auto& [folder, of] : folders)
             if (host.test().starts_with(folder)) kind = of;

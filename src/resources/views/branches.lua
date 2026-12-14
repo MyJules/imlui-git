@@ -29,11 +29,10 @@ return {
         end,
         title = function() return "Branches and tags" end,
         note = function() return "" end,
-        instead = function()
-            if repo.isEmpty() then return "No branches yet", "The first commit makes one." end
-        end,
         message = function()
-            if #branches.rows() == 0 then return "No branches", "" end
+            if #branches.rows() > 0 then return nil end
+            if repo.isEmpty() then return "No branches yet", "The first commit makes one." end
+            return "No branches", ""
         end,
     },
 }

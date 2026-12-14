@@ -64,8 +64,6 @@ local KINDS = {
 function M.labels(labels, room)
     local spans, used = {}, 0
     local head = repo.head()
-    -- The branch in bold says where HEAD is.
-    if #labels > 1 and labels[1].kind == "head" then labels = table.move(labels, 2, #labels, 1, {}) end
     for i, label in ipairs(labels) do
         local form, color = table.unpack(KINDS[label.kind])
         local text = form:format(label.name)

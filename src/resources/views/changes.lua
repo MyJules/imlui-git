@@ -8,10 +8,7 @@ local row = require "views.row"
 
 local files = { view = "changes", part = "files", cursor = changes.cursor }
 
-local function currentFile()
-    local item = changes.cursor.item()
-    return item and item.file
-end
+
 
 return {
     pane {
@@ -21,7 +18,7 @@ return {
             if item.header then return cells.heading(item) end
             return row(files, index, {
                 cells.change(item.change),
-                cells.path(item.file, function() return look.width("changes", "files") end, 4),
+                cells.path(item, function() return look.width("changes", "files") end, 4),
             })
         end,
         title = function() return "Changes" end,
@@ -31,7 +28,7 @@ return {
         end,
     },
     diff {
-        view = "changes", diff = changes.diff, source = changes.status, file = currentFile,
+        view = "changes", diff = changes.diff, source = changes.status, file = changes.cursor.item,
         which = function()
             local item = changes.cursor.item()
             if not item or item.change == "untracked" then return "" end

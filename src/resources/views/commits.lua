@@ -60,11 +60,11 @@ local listPane = pane {
         return s.search == "" and what or ("%s with \"%s\""):format(what, s.search)
     end,
     note = count,
-    instead = function()
-        if repo.isEmpty() then return "No commits yet", ("Nothing was committed to %s so far."):format(repo.head()) end
-    end,
     message = function()
         if #commits.rows() > 0 then return nil end
+        if repo.isEmpty() and s.ref == "" then
+            return "No commits yet", ("Nothing was committed to %s so far."):format(repo.head())
+        end
         if s.search == "" then return "No commits", "" end
         return "No match", ("No message and no author has \"%s\" in it. Esc ends the search."):format(s.search)
     end,
@@ -111,6 +111,9 @@ return {
         model = commit.rows, delegate = detailsLine,
         title = function() return "Commit" end,
         note = function() return "" end,
+        message = function()
+            if not commits.current() and not commits.page.pending then return "No commit selected", "" end
+        end,
     },
     diff { view = "commits", diff = commit.diff, source = commit.details, file = commit.file },
 }

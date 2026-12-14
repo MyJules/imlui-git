@@ -89,7 +89,7 @@ void testParseLog() {
     check(commits[0].id == "aaaa" && commits[0].shortId == "aa" && commits[0].author == "Zoë", "ids and the author");
     check(commits[0].email == "z@x.org" && commits[0].time == 1700000000, "email and time");
     check(commits[0].parents == std::vector<std::string>{"bbbb", "cccc"}, "a merge's parents");
-    same(draw(commits[0].labels), "H:HEAD B:main T:v1 R:origin/main ", "labels");
+    same(draw(commits[0].labels), "B:main T:v1 R:origin/main ", "labels");
     same(commits[0].subject, "Merge, with a comma", "subject");
     same(commits[1].author, "caf\xEF\xBF\xBD", "invalid UTF-8 repaired");
     same(draw(commits[1].labels), "H:HEAD ", "a detached HEAD");
@@ -355,7 +355,7 @@ void testHistory() {
     auto log = source.log({}, {});
     same(subjects(log), "Merge topic, Second change, Topic work, Root", "the log");
     check(log.size() == 4 && log[0].id == merge && log[0].parents == std::vector{second, topic}, "the merge");
-    same(draw(log.front().labels), "H:HEAD B:main ", "labels of HEAD");
+    same(draw(log.front().labels), "B:main ", "labels of HEAD");
     same(draw(log[3].labels), "T:v1.0 ", "a tag");
     check(log[3].author == "Test Person" && log[3].email == "test@example.org" && log[3].time == 1'700'086'400,
           "the author and time");

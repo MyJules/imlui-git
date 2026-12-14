@@ -5,8 +5,9 @@ local s = steps.state
 test("conflicts, staged, not staged and untracked files apart", function(t)
     steps.start(t)
     steps.press(t, "F3")
-    for _, text in ipairs { "Conflicts 1", "Staged 3", "Not staged 3", "Untracked 2", "! src/merge/both.cppm",
-                            "R src/find.cppm → src/search/finder.cppm", "D tests/old_test.cpp", "? zażółć gęślą.txt" } do
+    for _, text in ipairs { "Conflicts 1", "Staged 3", "Not staged 4", "Untracked 2", "! src/merge/both.cppm",
+                            "R src/find.cppm → src/search/finder.cppm", "M src/search/finder.cppm",
+                            "D tests/old_test.cpp", "? zażółć gęślą.txt" } do
         steps.says(t, text)
     end
 end)

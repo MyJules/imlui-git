@@ -19,8 +19,10 @@ local GROUPS = {
 }
 
 local function rowOf(file, group)
+    local change = group.staged and file.staged or file.unstaged
+    local moved = change == "renamed" or change == "copied" -- else its other change is the rename
     return {
-        file = file, staged = group.staged or false, change = group.staged and file.staged or file.unstaged,
+        path = file.path, oldPath = moved and file.oldPath or "", staged = group.staged or false, change = change,
         key = group.title .. "\0" .. file.path,
     }
 end
@@ -45,7 +47,7 @@ M.diff = diff.new {
     end,
     ask = function()
         local row = M.cursor.item()
-        return git:workDiff(row.file.path, row.staged)
+        return git:workDiff(row.path, row.staged)
     end,
 }
 

@@ -10,7 +10,7 @@ import git.types;
 
 export namespace made_up {
 
-enum class Kind { Full, Empty, Broken, Clean, Detached };
+enum class Kind { Full, Empty, Broken, Clean, Detached, Orphan };
 
 class Repository final : public git::Source {
 public:
@@ -28,6 +28,10 @@ private:
     friend class Fake;
     /// Notes the call, then waits while it is held and fails if it is to.
     void answer(const std::string& call, std::stop_token stop);
+    /// The commit HEAD is at.
+    int head() const { return m_kind == Kind::Detached ? 9 : -m_newer; }
+    /// Commit `n` as it is now, with the label of HEAD.
+    git::Commit commitNow(int n) const;
 
     const Kind m_kind;
     std::mutex m_mutex;
@@ -111,7 +115,6 @@ git::Commit commitAt(int commit) {
         c.parents.push_back(idOf(commit + 5));
     }
     using enum git::RefKind;
-    if (commit == 0) c.labels = {{Head, "HEAD"}, {Branch, "main"}};
     if (commit == 2) c.labels = {{Remote, "origin/main"}, {Remote, "origin/HEAD"}};
     if (commit == 5) c.labels = {{Branch, "feature/search"}};
     if (commit == 9) c.labels = {{Tag, "v2.4.0"}, {Branch, "release"}, {Remote, "origin/release"}, {Tag, "stable"}, {Tag, "lts"}};
@@ -175,6 +178,17 @@ git::Diff diffOf(const std::string& what, int lines) {
 
 } // namespace
 
+git::Commit Repository::commitNow(int n) const {
+    git::Commit c = commitAt(n);
+    if (n == head()) {
+        if (m_kind == Kind::Detached)
+            c.labels.insert(c.labels.begin(), {git::RefKind::Head, "HEAD"});
+        else
+            c.labels.insert(c.labels.begin(), {git::RefKind::Branch, "main"});
+    }
+    return c;
+}
+
 void Repository::answer(const std::string& call, std::stop_token stop) {
     std::unique_lock lock{m_mutex};
     m_calls.push_back(call);
@@ -188,12 +202,12 @@ git::Info Repository::info(std::stop_token stop) {
     answer("info", stop);
     git::Info info{"/work/sample", "sample", "", "", ""};
     if (m_kind == Kind::Detached) {
-        info.head = idOf(9);
+        info.head = idOf(head());
         return info;
     }
-    info.branch = "main";
-    if (m_kind == Kind::Empty) return info;
-    info.head = idOf(-m_newer);
+    info.branch = m_kind == Kind::Orphan ? "fresh" : "main";
+    if (m_kind == Kind::Empty || m_kind == Kind::Orphan) return info;
+    info.head = idOf(head());
     info.upstream = "origin/main";
     info.ahead = 2;
     info.behind = 1;
@@ -202,13 +216,13 @@ git::Info Repository::info(std::stop_token stop) {
 
 std::vector<git::Commit> Repository::log(const git::LogQuery& query, std::stop_token stop) {
     answer(std::format("log {} '{}' {}+{}", query.ref, query.search, query.skip, query.count), stop);
-    if (m_kind == Kind::Empty) throw std::runtime_error{"fatal: your current branch 'main' does not have any commits yet"};
+    if (m_kind == Kind::Empty || (m_kind == Kind::Orphan && query.ref.empty())) return {};
     const std::string search = lower(query.search);
-    const int first = query.ref == "" ? -m_newer : query.ref == "feature/search" ? 5 : 9;
+    const int first = query.ref == "" ? head() : query.ref == "feature/search" ? 5 : 9;
     std::vector<git::Commit> found;
     int skip = query.skip;
     for (int i = first; i < historyLength && std::ssize(found) < query.count; ++i) {
-        git::Commit c = commitAt(i);
+        git::Commit c = commitNow(i);
         if (!lower(c.subject + "\n" + c.author).contains(search)) continue;
         if (skip-- > 0) continue;
         found.push_back(std::move(c));
@@ -219,7 +233,12 @@ std::vector<git::Commit> Repository::log(const git::LogQuery& query, std::stop_t
 git::CommitDetails Repository::commit(const std::string& id, std::stop_token stop) {
     const int n = numberOf(id);
     answer(std::format("commit {}", n), stop);
-    git::CommitDetails d{commitAt(n), "", filesOf(n)};
+    git::CommitDetails d{commitNow(n), "", filesOf(n)};
+    if (n == 2)
+        d.body = "The watcher told of a change before the file was whole, so half of it\n"
+                 "was read; it waits until nothing more comes now.\n\n"
+                 "- A folder that is renamed while it is read is read again, with what\n"
+                 "  was in it before\n- Short\n\nCo-Authored-By: Bo <bo@example.com>\n";
     if (n == 0) d.body = "It was asked for on every frame, which a slow disk made visible.\n\n- The watcher tells when it changed.\n- Für große Ordner wichtig.\n";
     if (n == 4)
         for (int i = 1; i <= 40; ++i)
@@ -233,6 +252,8 @@ git::Diff Repository::commitDiff(const std::string& id, const std::string& path,
     if (path.ends_with(".png")) return {{}, true, false};
     if (path == "tools/run") return {};
     git::Diff d = diffOf(path, n == 1 ? 20000 : 30);
+    if (n == 0 && path == "src/old/legacy.cpp")
+        d.lines = {{git::LineKind::Added, {}, 1, std::string(50, '\t') + "after the tabs"}};
     d.truncated = n == 1;
     return d;
 }
@@ -244,7 +265,7 @@ std::vector<git::WorkFile> Repository::status(std::stop_token stop) {
     std::vector<git::WorkFile> files{{"src/app/window.cppm", "", Modified, Modified},
                                      {"src/merge/both.cppm", "", {}, Conflicted},
                                      {"src/new_page.cppm", "", Added, {}},
-                                     {"src/search/finder.cppm", "src/find.cppm", Renamed, {}},
+                                     {"src/search/finder.cppm", "src/find.cppm", Renamed, Modified},
                                      {"docs/notes.md", "", {}, Modified},
                                      {"tests/old_test.cpp", "", {}, Deleted},
                                      {"scratch.txt", "", {}, Untracked},
@@ -267,7 +288,7 @@ std::vector<git::Ref> Repository::refs(std::stop_token stop) {
         return git::Ref{kind, std::move(name), idOf(commit), current, std::move(upstream), ahead, behind, timeOf(commit),
                         commitAt(commit).subject};
     };
-    const bool onBranch = m_kind != Kind::Detached;
+    const bool onBranch = m_kind != Kind::Detached && m_kind != Kind::Orphan;
     std::vector<git::Ref> refs{
         ref(Branch, "main", 0, onBranch, "origin/main", 2, 1),
         ref(Branch, "feature/search", 5, false, "origin/feature/search", 0, 12),

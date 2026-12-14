@@ -7,7 +7,7 @@ import imlui;
 
 export namespace git {
 
-enum class RefKind { Head, Branch, Remote, Tag };
+enum class RefKind { Head /* only while it is detached */, Branch, Remote, Tag };
 enum class Change { Added, Modified, Deleted, Renamed, Copied, TypeChanged, Untracked, Conflicted };
 enum class LineKind { Hunk, Context, Added, Deleted, Note };
 
