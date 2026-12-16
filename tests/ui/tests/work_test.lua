@@ -50,6 +50,7 @@ test("what isn't done because of a failure before it is named", function(t)
     changes.cursor.find(function(row) return row.path == "docs/notes.md" end)
     t:press("R")
     t:waitUntil(function() return app.state.box == "question" end, 5000, "the question")
+    t:frames(2) -- the box on screen, to take the keys
     t:press("Tab", "Enter")
     t:frames(2)
     fake:fail("unstage", "the index is locked")

@@ -49,6 +49,10 @@ test("in a box the window's keys rest, from the frame it opens; F6 works there t
     steps.settle(t)
     expect(s.box):eq("commit")
     expect(s.view):eq("changes")
+    local active = {}
+    for _, key in ipairs(ui.shortcuts()) do active[key.keys[1]] = true end
+    expect(active.F6):eq(true)
+    expect(active.F2):eq(nil)
     local dark = isDark()
     steps.press(t, "F6")
     expect(isDark()):eq(not dark)
