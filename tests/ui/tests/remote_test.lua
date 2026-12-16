@@ -294,12 +294,12 @@ end)
 test("by mouse, light and small", function(t)
     begin(t, 60, 16)
     steps.press(t, "F6")
-    t:click { textContains = " push " }
+    steps.clickHint(t, "push")
     steps.settle(t)
     t:click { type = "Button", text = "Cancel" }
     steps.settle(t)
     expect(asked()):eq("")
-    t:click { textContains = " push " }
+    steps.clickHint(t, "push")
     steps.settle(t)
     t:click { type = "Button", text = "Push" }
     steps.settle(t)
@@ -307,7 +307,7 @@ test("by mouse, light and small", function(t)
     fake:hold("fetch")
     t:press("F")
     t:frames(3)
-    t:click { textContains = " stop " }
+    steps.clickHint(t, "stop")
     steps.settle(t)
     steps.says(t, "Fetching was stopped")
     fake:release()

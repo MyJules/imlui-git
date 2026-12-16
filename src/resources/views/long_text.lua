@@ -35,7 +35,6 @@ return function(o)
         height = function() return math.max(1, math.min(#all(), o.rows())) * look.ROW end,
         delegate = function(line) return Text { line, color = o.color } end,
     }
-    box.scrolls(o.box, view)
     -- A text shows from its start whenever the box opens. A hidden list can't be moved, so that is done once it shows.
     local frames = 0
     local function show() frames = SETTLING end
@@ -49,6 +48,8 @@ return function(o)
     end)
     return Column {
         spacing = 0, visible = function() return o.state[o.key] ~= "" end,
+        Shortcut { "PageUp", onActivated = function() view.page(-1) end },
+        Shortcut { "PageDown", onActivated = function() view.page(1) end },
         view.list,
         Text { "PgUp PgDn show the rest", color = "primary", visible = function() return #all() > o.rows() end },
     }

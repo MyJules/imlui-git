@@ -14,16 +14,19 @@ test("? shows every key, and ?, F1 and Esc close it", function(t)
             steps.saysNot(t, "\u{250C}\u{2500} Keys")
         end
         steps.press(t, "F1")
-        local seen = ""
-        for _ = 1, 60 do
-            seen = seen .. t:screen()
+        local seen, before = "", nil
+        while t:screen() ~= before do -- down to the end
+            before = t:screen()
+            seen = seen .. before
             t:press("DownArrow")
             t:frames(2)
         end
         for _, part in ipairs(help.parts) do
             expect(#part):gt(0)
             expect(seen):contains(part.title)
-            for _, key in ipairs(part) do expect(seen):contains((key.typed or "") .. " ") end
+            for _, key in ipairs(part) do
+                if key.description then expect(seen):contains(help.typed(key) .. " ") end
+            end
         end
         expect(seen):contains("commit  ") -- the end of the last line, which wraps on a small screen
         steps.press(t, "Home")

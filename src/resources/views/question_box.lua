@@ -1,5 +1,6 @@
 -- A question: what is asked, maybe a choice, and the answers.
 local box = require "lib.box"
+local line = require "lib.line"
 local look = require "lib.look"
 local question = require "lib.question"
 local dialog = require "views.dialog"
@@ -15,6 +16,7 @@ local function take(i) return function() question.answer(i) end end
 
 return dialog("question", {
     title = function() return question.title end, spacing = 0,
+    Shortcut { "Tab", hint = "next", priority = line.priority "next" }, -- the choices and the answers
     long_text { box = "question", state = question, key = "text", columns = look.boxRoom,
                 rows = function() return look.boxRows() - FIXED - #question.choices end },
     Repeater {

@@ -18,6 +18,9 @@ end
 function M.close() box.close "help" end
 
 local rows, columns
+--- How the help shows the keys of `entry`, one of lib/keys.lua's.
+function M.typed(entry) return entry.typed or keyLabel(entry[1]) end
+
 --- The help's lines: { title }, { key, what } or, between two parts, {}.
 function M.rows()
     local room = look.boxRoom() - KEYS_WIDTH - SCROLL_BAR
@@ -27,8 +30,8 @@ function M.rows()
         if #rows > 0 then rows[#rows + 1] = {} end
         rows[#rows + 1] = { title = part.title }
         for _, entry in ipairs(part) do
-            for i, line in ipairs(entry.what and cells.wrap(entry.what, room) or {}) do
-                rows[#rows + 1] = { key = i == 1 and entry.typed or "", what = line }
+            for i, line in ipairs(entry.description and cells.wrap(entry.description, room) or {}) do
+                rows[#rows + 1] = { key = i == 1 and M.typed(entry) or "", what = line }
             end
         end
     end
@@ -41,15 +44,5 @@ function M.scrolls() return #M.rows() > M.height() end
 
 M.KEYS_WIDTH = KEYS_WIDTH
 M.view = cursor.view(function() return #M.rows() end)
--- As lib/keys.lua's, while the help shows.
-M.KEYS = {
-    { "UpArrow", "K", run = function() M.view.move(-1) end },
-    { "DownArrow", "J", run = function() M.view.move(1) end },
-    { "PageUp", run = function() M.view.page(-1) end },
-    { "PageDown", run = function() M.view.page(1) end },
-    { "Home", run = M.view.first },
-    { "End", run = M.view.last },
-    { "Shift+Slash", "F1", run = M.close },
-}
 
 return M

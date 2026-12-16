@@ -4,6 +4,7 @@ add_subdirectory(git)
 imlui_add_app(imlui_git main.cpp
     BACKENDS tui
     SKINS terminal
+    FEATURES keyhints
 )
 
 target_link_libraries(imlui_git PRIVATE git_backend)

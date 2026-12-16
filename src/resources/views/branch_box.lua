@@ -1,5 +1,6 @@
 -- The box a new branch is named in.
 local box = require "lib.box"
+local line = require "lib.line"
 local look = require "lib.look"
 local new_branch = require "lib.new_branch"
 local dialog = require "views.dialog"
@@ -11,6 +12,8 @@ local function close() box.close "branch" end
 
 return dialog("branch", {
     title = "New branch", spacing = 0,
+    Shortcut { "Enter", hint = "create", priority = line.priority "enter" }, -- the name's
+    Shortcut { "Tab", hint = "next", priority = line.priority "next" }, -- the fields'
     Text { text = function() return "At " .. new_branch.from end, width = "fill", color = "onSurfaceVariant" },
     Text { "Name", color = "onSurfaceVariant" },
     TextField { id = "branchName", width = "fill", text = bind(new_branch, "name"), onAccepted = new_branch.make,

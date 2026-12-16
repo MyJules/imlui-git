@@ -170,7 +170,8 @@ end)
 test("by mouse, light and small", function(t)
     open(t, 60, 16)
     steps.press(t, "F6")
-    t:click { textContains = " commit " }
+    steps.clickHint(t, "commit")
+    steps.settle(t)
     t:type("Clicked")
     t:click("commitDescription")
     t:type("too")
@@ -178,7 +179,7 @@ test("by mouse, light and small", function(t)
     t:click { type = "Button", text = "Cancel" }
     steps.settle(t)
     steps.saysNot(t, "Description")
-    t:click { textContains = " commit " }
+    steps.clickHint(t, "commit")
     steps.settle(t)
     t:click { type = "Button", text = "Commit" }
     steps.settle(t)

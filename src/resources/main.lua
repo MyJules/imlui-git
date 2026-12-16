@@ -4,7 +4,6 @@
 ui.app { org = "imlui", app = "imlui-git" } -- the storage folder: before lib/look.lua reads it
 
 local app = require "lib.app"
-local keys = require "lib.keys"
 local loader = require "lib.loader"
 local look = require "lib.look"
 local actions = require "lib.actions"
@@ -20,11 +19,11 @@ local commits_view = require "views.commits"
 local header = require "views.header"
 local help_box = require "views.help_box"
 local hints = require "views.hints"
+local keys = require "views.keys"
 local problem_box = require "views.problem_box"
 local question_box = require "views.question_box"
 local stash_box = require "views.stash_box"
 
-keys.bind()
 watching.start()
 
 local shown = ""
@@ -70,6 +69,7 @@ return ApplicationWindow {
         height = "fill", spacing = 0,
         -- A press that nothing takes takes the keys from the search field.
         onPressedChanged = function(_, pressed) if pressed then app.state.searching = false end end,
+        keys,
         header,
         gap(),
         Loader { item = function() return views[app.state.view] end },

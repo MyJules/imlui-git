@@ -274,7 +274,7 @@ end)
 
 test("by mouse", function(t)
     open(t, 140, 30)
-    t:click { textContains = " amend " }
+    steps.clickHint(t, "amend")
     steps.settle(t)
     t:type("Clicked")
     t:click { type = "Button", text = "Amend" }

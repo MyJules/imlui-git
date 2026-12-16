@@ -1,4 +1,5 @@
 -- Staging and unstaging in the list of changes.
+local picking = require "lib.picking"
 local steps = require "steps"
 local s = steps.state
 
@@ -115,7 +116,7 @@ test("the mouse does it on the line of keys, beside the diff too", function(t)
     open(t, 120, 30)
     t:click { text = "docs/notes.md" }
     steps.press(t, "Enter")
-    t:click { textContains = "Space" }
+    steps.clickHint(t, picking.verb())
     steps.settle(t)
     expect(steps.section "Staged"):contains("docs/notes.md") -- a part of it
     expect(steps.section "Not staged"):contains("docs/notes.md")

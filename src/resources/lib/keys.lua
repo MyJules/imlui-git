@@ -1,4 +1,5 @@
--- Every key of the app: what it does, when, and what the help says of it. lib/hints.lua has the line at the bottom.
+-- Every key of the app: what it does, when, and what the line at the bottom and the help say of it. views/keys.lua
+-- makes them Shortcuts; a box has the keys of its own.
 local actions = require "lib.actions"
 local app = require "lib.app"
 local box = require "lib.box"
@@ -16,11 +17,14 @@ local repo = require "lib.repo"
 local reverting = require "lib.reverting"
 local staging = require "lib.staging"
 local stashing = require "lib.stashing"
+local work = require "lib.work"
 local writing = require "lib.writing"
 
 local s = app.state
 local SIDEWAYS = 8 -- columns
+local NARROW, WIDE = 64, 100 -- columns: too few for a view's own keys and the others; enough for the theme's key too
 
+local function typing() return s.searching end
 local function notTyping() return not s.searching end
 local function inDiff() return actions.diff() ~= nil and notTyping() end
 local function inChanges() return s.view == "changes" and notTyping() end
@@ -38,137 +42,165 @@ local function commit()
     if repo.isRebasing() then joining.continue() else writing.open() end
 end
 
+-- The hints: what the line says of a key now, nil or false for nothing.
+
+--- `hint` (a text, or a function that returns one) while nothing talks to a remote: then the line has room for the
+--- key that stops it.
+local function free(hint)
+    return function()
+        if work.isTalking() then return nil end
+        if type(hint) == "function" then return hint() end
+        return hint
+    end
+end
+--- `hint` where it is true that `can()`.
+local function onlyIf(can, hint) return free(function() return can() and hint end) end
+
+local function moves() return s.view == "commits" and actions.diff() ~= nil and "scroll" or "move" end
+local function enters() return s.searching and "to the list" or actions.enterHint() end
+local function backs() return s.searching and "end search" or actions.backTo() end
+local function quits() return quitting.isWaiting() and "quit now" or "quit" end
+local function searches() return s.view == "commits" and "search" end
+local function parts() return #app.PARTS[s.view] > 1 and "next part" end
+local function themes() return look.columns() >= WIDE and "light or dark" end
+local function commits()
+    if repo.isRebasing() then return not changes.conflict() and "continue rebase" end
+    return not writing.obstacle() and "commit"
+end
+local function marks() return not picking.isMarking() and picking.canMark() and "mark lines" end
+local function stashes()
+    local count = repo.info.value and repo.info.value.stashes or 0
+    return count > 0 and not stashing.isListed() and ("stashes (%d)"):format(count)
+end
+local function noAmendObstacle() return not writing.amendObstacle() end
+local function noStashObstacle() return not stashing.obstacle() end
+
+-- Their places in the line (lib/line.lua).
+local function quitsAt()
+    if quitting.isWaiting() then return "now" end
+    local early = s.view ~= "commits" and look.columns() < NARROW and not box.isAnyOpen()
+    return early and "quitEarly" or "quit"
+end
+local function backsAt() return work.isTalking() and "now" or "back" end
+local function commitsAt() return actions.diff() ~= nil and "diff" or "own" end
+
 ---@class Key
----@field [integer] string  the chords for shortcut()
----@field run fun()
----@field when? fun(): any  whether it works now
+---@field [integer] string  the chords: any of them, the first one shown
+---@field run? fun()  nil: only a hint, for a key that something else takes
+---@field when? fun(): boolean  whether it works now
 ---@field inBoxes? boolean  it works in a box too
----@field typed? string  for the help: the key as it is typed. The second one of a pair has none
----@field what? string  for the help: what it does
+---@field hint? string|fun(): string|false|nil  for the line at the bottom: what it does, in a word or two
+---@field line? string|fun(): string  its place in that line (lib/line.lua)
+---@field typed? string  for the help: the keys, where the first chord as it is typed doesn't say them all
+---@field description? string  for the help: what it does. The second one of a pair has none
 
 -- The help's parts, each with its keys.
 ---@type { title: string, [integer]: Key }[]
 local PARTS = {
     {
         title = "Anywhere",
-        { "Slash", run = actions.search, when = notTyping, typed = "/", what = "Search the commits" },
-        { "F2", run = show "commits", typed = "F2 F3 F4", what = "Commits, Changes, Branches" },
+        { "Slash", run = actions.search, when = notTyping, hint = searches, line = "search",
+          description = "Search the commits" },
+        { "F2", run = show "commits", typed = "F2 F3 F4", description = "Commits, Changes, Branches" },
         { "F3", run = changes.show },
         { "F4", run = show "branches" },
-        { "F5", run = actions.reload, typed = "F5", what = "Reload" },
-        { "Shift+Slash", run = help.show, when = notTyping, typed = "? F1", what = "This help" },
+        { "F5", run = actions.reload, hint = "reload", line = "reload", description = "Reload" },
+        { "Shift+Slash", run = help.show, when = notTyping, hint = "help", line = "help", typed = "? F1",
+          description = "This help" },
         { "F1", run = help.show },
-        { "F6", run = look.switchTheme, inBoxes = true, typed = "F6", what = "Light or dark" },
-        { "Ctrl+Q", "Ctrl+C", run = quitting.start, inBoxes = true, typed = "Ctrl+Q", what = "Quit" },
+        { "F6", run = look.switchTheme, inBoxes = true, hint = themes, line = "theme", description = "Light or dark" },
+        { "Ctrl+Q", "Ctrl+C", run = quitting.start, inBoxes = true, hint = quits, line = quitsAt,
+          description = "Quit" },
     },
     {
         title = "Moving",
-        { "UpArrow", "K", run = cursor("move", -1), when = notTyping, typed = "\u{2191} \u{2193}, k j",
-          what = "Up and down" },
-        { "DownArrow", "J", run = cursor("move", 1), when = notTyping },
-        { "PageUp", run = cursor("page", -1), typed = "PgUp PgDn", what = "A screen up and down" },
+        { "UpArrow", "K", run = cursor("move", -1), when = notTyping, hint = moves, line = "move",
+          typed = "\u{2191} \u{2193}, k j", description = "Up and down" },
+        { "DownArrow", "J", run = cursor("move", 1), when = notTyping, hint = moves, line = "move" },
+        -- The search field moves the list itself.
+        { "UpArrow", when = typing, hint = "move", line = "typed" },
+        { "DownArrow", when = typing, hint = "move", line = "typed" },
+        { "PageUp", run = cursor("page", -1), typed = "PgUp PgDn", description = "A screen up and down" },
         { "PageDown", run = cursor("page", 1) },
-        { "Home", run = cursor "first", when = notTyping, typed = "Home End", what = "First and last" },
+        { "Home", run = cursor "first", when = notTyping, typed = "Home End", description = "First and last" },
         { "End", run = cursor "last", when = notTyping },
-        { "LeftArrow", "H", run = sideways(-SIDEWAYS), when = inDiff, typed = "\u{2190} \u{2192}, h l",
-          what = "Sideways in a diff" },
-        { "RightArrow", "L", run = sideways(SIDEWAYS), when = inDiff },
-        { "Enter", "KeypadEnter", run = actions.open, typed = "Enter",
-          what = "Deeper: commit, its files, a diff; a branch's commits" },
-        { "Escape", run = actions.back, typed = "Esc", what = "One step back; stop a fetch or a push" },
-        { "Tab", run = part(1), when = notTyping, typed = "Tab Shift+Tab", what = "Next and previous part" },
+        { "LeftArrow", "H", run = sideways(-SIDEWAYS), when = inDiff, hint = "sideways", line = "sideways",
+          typed = "\u{2190} \u{2192}, h l", description = "Sideways in a diff" },
+        { "RightArrow", "L", run = sideways(SIDEWAYS), when = inDiff, hint = "sideways", line = "sideways" },
+        { "Enter", "KeypadEnter", run = actions.open, hint = enters, line = "enter",
+          description = "Deeper: commit, its files, a diff; a branch's commits" },
+        { "Escape", run = actions.back, hint = backs, line = backsAt,
+          description = "One step back; stop a fetch or a push" },
+        { "Tab", run = part(1), when = notTyping, hint = parts, line = "part", typed = "Tab Shift+Tab",
+          description = "Next and previous part" },
         { "Shift+Tab", run = part(-1), when = notTyping },
     },
     {
         title = "Changes",
-        { "Space", run = picking.toggle, when = inChanges, typed = "Space",
-          what = "Stage or unstage the file, or mark its conflict resolved; in the diff what has a bar at its left: "
-              .. "the block of changed lines, the hunk or the marked lines" },
-        { "V", run = picking.toggleMarking, when = inChangedDiff, typed = "v",
-          what = "In the diff: mark lines for Space, from here to where you move; again or Esc ends it" },
-        { "A", run = staging.toggleAll, when = inChanges, typed = "a",
-          what = "Stage everything, or unstage it all; in the diff only its file" },
-        { "R", run = reverting.file, when = inChanges, typed = "r",
-          what = "Revert the file to what is staged, or a staged one to the last commit; delete an untracked one. "
-              .. "It asks first" },
-        { "Shift+R", run = reverting.all, when = inChanges, typed = "R",
-          what = "Revert all that isn't staged; when nothing is left there, all that is" },
-        { "C", run = commit, when = inChanges, typed = "c",
-          what = "Commit what is staged; in a rebase: continue it" },
-        { "Shift+A", run = writing.amend, when = inChanges, typed = "A",
-          what = "Amend the last commit: its message, or with what is staged" },
-        { "X", run = joining.abort, when = inChanges, typed = "x",
-          what = "Abort a merge or a rebase. It asks first" },
-        { "Shift+X", run = joining.skip, when = inChanges, typed = "X",
-          what = "In a rebase: leave out the commit it is at. It asks first" },
+        { "Space", run = picking.toggle, when = inChanges, hint = free(picking.verb), line = "own",
+          description = "Stage or unstage the file, or mark its conflict resolved; in the diff what has a bar at its "
+              .. "left: the block of changed lines, the hunk or the marked lines" },
+        { "V", run = picking.toggleMarking, when = inChangedDiff, hint = free(marks), line = "diff",
+          description = "In the diff: mark lines for Space, from here to where you move; again or Esc ends it" },
+        { "A", run = staging.toggleAll, when = inChanges, hint = free(staging.allVerb), line = "changes",
+          description = "Stage everything, or unstage it all; in the diff only its file" },
+        { "R", run = reverting.file, when = inChanges, hint = free(reverting.verb), line = "changes",
+          description = "Revert the file to what is staged, or a staged one to the last commit; delete an untracked "
+              .. "one. It asks first" },
+        { "Shift+R", run = reverting.all, when = inChanges, hint = free(reverting.allVerb), line = "changes",
+          description = "Revert all that isn't staged; when nothing is left there, all that is" },
+        { "C", run = commit, when = inChanges, hint = free(commits), line = commitsAt,
+          description = "Commit what is staged; in a rebase: continue it" },
+        { "Shift+A", run = writing.amend, when = inChanges, hint = onlyIf(noAmendObstacle, "amend"), line = "changes",
+          description = "Amend the last commit: its message, or with what is staged" },
+        { "X", run = joining.abort, when = inChanges, hint = free(joining.abortVerb), line = "own",
+          description = "Abort a merge or a rebase. It asks first" },
+        { "Shift+X", run = joining.skip, when = inChanges, hint = onlyIf(repo.isRebasing, "skip commit"), line = "own",
+          description = "In a rebase: leave out the commit it is at. It asks first" },
     },
     {
         title = "Stashes",
-        { "Z", run = stashing.open, when = inChanges, typed = "z",
-          what = "In Changes: put aside what isn't committed: all of it, what is staged or the file" },
-        { "Shift+Z", run = stashing.list, when = notTyping, typed = "Z",
-          what = "The stashes; Enter shows what is in one" },
-        { "Space", run = stashing.pop, when = inStashes, typed = "Space",
-          what = "Bring the stash back into the files" },
-        { "A", run = stashing.apply, when = inStashes, typed = "a", what = "Bring it back and keep it" },
-        { "D", run = stashing.drop, when = inStashes, typed = "d", what = "Delete it. It asks first" },
+        { "Z", run = stashing.open, when = inChanges, hint = onlyIf(noStashObstacle, "stash"), line = "stash",
+          description = "In Changes: put aside what isn't committed: all of it, what is staged or the file" },
+        { "Shift+Z", run = stashing.list, when = notTyping, hint = stashes, line = "stash",
+          description = "The stashes; Enter shows what is in one" },
+        { "Space", run = stashing.pop, when = inStashes, hint = onlyIf(stashing.current, "bring back"), line = "own",
+          description = "Bring the stash back into the files" },
+        { "A", run = stashing.apply, when = inStashes, hint = onlyIf(stashing.current, "and keep"), line = "own",
+          description = "Bring it back and keep it" },
+        { "D", run = stashing.drop, when = inStashes, hint = onlyIf(stashing.current, "delete"), line = "own",
+          description = "Delete it. It asks first" },
     },
     {
         title = "Remote",
-        { "F", run = remote.fetch, when = notTyping, typed = "f", what = "Fetch" },
-        { "P", run = remote.pull, when = notTyping, typed = "p", what = "Pull" },
-        { "Shift+P", run = remote.push, when = notTyping, typed = "P",
-          what = "Push, or publish a new branch. It asks before it replaces commits on the remote" },
+        { "F", run = remote.fetch, when = notTyping, hint = onlyIf(remote.canFetch, "fetch"), line = "fetch",
+          description = "Fetch" },
+        { "P", run = remote.pull, when = notTyping, hint = onlyIf(remote.canPull, "pull"), line = "pull",
+          description = "Pull" },
+        { "Shift+P", run = remote.push, when = notTyping, hint = onlyIf(remote.canPush, "push"), line = "push",
+          description = "Push, or publish a new branch. It asks before it replaces commits on the remote" },
     },
     {
         title = "Branches",
-        { "S", run = branches.switch, when = inBranches, typed = "s", what = "Switch to the branch" },
-        { "M", run = joining.merge, when = inBranches, typed = "m",
-          what = "Merge the branch into the one you are on" },
-        { "B", run = joining.rebase, when = inBranches, typed = "b",
-          what = "Rebase the one you are on onto the branch" },
-        { "D", run = deleting.start, when = inBranches, typed = "d",
-          what = "Delete the branch, or a remote's one on the remote. It asks first" },
-        { "N", run = new_branch.open, when = notTyping, typed = "n",
-          what = "New branch, from the selected branch or commit" },
+        { "S", run = branches.switch, when = inBranches, hint = onlyIf(branches.canSwitch, "switch"), line = "own",
+          description = "Switch to the branch" },
+        { "M", run = joining.merge, when = inBranches, hint = onlyIf(joining.canStart, "merge"), line = "own",
+          description = "Merge the branch into the one you are on" },
+        { "B", run = joining.rebase, when = inBranches, hint = onlyIf(joining.canStart, "rebase onto"), line = "own",
+          description = "Rebase the one you are on onto the branch" },
+        { "D", run = deleting.start, when = inBranches, hint = onlyIf(deleting.canStart, "delete"), line = "own",
+          description = "Delete the branch, or a remote's one on the remote. It asks first" },
+        { "N", run = new_branch.open, when = notTyping, hint = onlyIf(new_branch.canStart, "new branch"),
+          line = "branch", description = "New branch, from the selected branch or commit" },
     },
 }
 help.parts = PARTS
 
-local always, usual = {}, {}
-for _, keys in ipairs(PARTS) do
-    for _, key in ipairs(keys) do table.insert(key.inBoxes and always or usual, key) end
-end
-
--- For the text in a box, where the help has its own keys.
-local IN_BOX = {
-    { "PageUp", run = function() box.page(-1) end },
-    { "PageDown", run = function() box.page(1) end },
-}
-
--- Returns what takes them away again.
-local function bindAll(keys)
-    local stops = {}
-    for _, key in ipairs(keys) do
-        for _, chord in ipairs(key) do
-            stops[#stops + 1] = shortcut(chord, function() if not key.when or key.when() then key.run() end end)
-        end
-    end
-    return function()
-        for _, stop in ipairs(stops) do stop() end
-    end
-end
-
 local M = {}
 
-function M.bind()
-    bindAll(always)
-    local unbind = bindAll(usual)
-    -- A box has the keys for itself: what is typed in it is no command, and Tab moves in it.
-    watch(s, "box", function(name)
-        unbind()
-        unbind = bindAll(name == "" and usual or name == "help" and help.KEYS or IN_BOX)
-    end)
-end
+--- Every key, in the order of the help.
+---@type Key[]
+M.all = {}
+for _, keys in ipairs(PARTS) do table.move(keys, 1, #keys, #M.all + 1, M.all) end
 
 return M

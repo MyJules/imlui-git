@@ -1,6 +1,7 @@
 -- The box a commit is written in.
 local box = require "lib.box"
 local cells = require "lib.cells"
+local line = require "lib.line"
 local look = require "lib.look"
 local writing = require "lib.writing"
 local dialog = require "views.dialog"
@@ -65,6 +66,9 @@ local length = Text {
 
 return dialog("commit", {
     title = function() return writing.amending and "Amend the last commit" or "Commit" end, spacing = 0,
+    Shortcut { "Enter", hint = function() return writing.amending and "amend (Summary)" or "commit (Summary)" end,
+               priority = line.priority "enter" }, -- the summary's
+    Shortcut { "Tab", hint = "next", priority = line.priority "next" }, -- the fields'
     Text { text = writing.what, color = "onSurfaceVariant", width = "fill", wrap = true },
     Text { text = warning, color = "error", width = "fill", wrap = true,
            visible = function() return warning() ~= "" end },

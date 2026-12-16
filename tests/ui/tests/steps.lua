@@ -99,6 +99,9 @@ function M.current(t, list)
     return ""
 end
 
+--- Clicks the hint `hint` in the line at the bottom, as a key's hint says it ("push").
+function M.clickHint(t, hint) t:click { type = "KeyHints", part = hint } end
+
 --- Whether the screen says `text`.
 function M.says(t, text) expect(t:screen()):contains(text) end
 function M.saysNot(t, text) expect(t:screen():find(text, 1, true), text):eq(nil) end

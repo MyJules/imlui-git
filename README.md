@@ -154,6 +154,9 @@ C library, its headers and GCC's runtime of the oldest one.
 ## How it is made
 
 - `src/resources/`: the whole screen, in Lua.
+  `lib/keys.lua` has every key: what it does and when, and what the help and the last line say of it. `views/keys.lua`
+  makes them imlui `Shortcut`s, each box has its own, and the last line is imlui's `KeyHints` (`FEATURES keyhints`), in
+  the order of `lib/line.lua`.
   `lib/watching.lua` asks git now and then whether something changed, and has only that read again.
 - `src/git/`: the C++ behind the Lua global `git`, which `viewer.cppm` makes. It runs on worker threads.
   - `source.cppm` has the calls and `types.cppm` what they give. `git_program.cppm` answers them: it hands each one to

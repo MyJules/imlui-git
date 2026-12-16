@@ -1,5 +1,6 @@
 -- The box changes are put aside in.
 local box = require "lib.box"
+local line = require "lib.line"
 local look = require "lib.look"
 local stashing = require "lib.stashing"
 local dialog = require "views.dialog"
@@ -18,6 +19,8 @@ end
 
 return dialog("stash", {
     title = "Stash", spacing = 0,
+    Shortcut { "Enter", hint = "stash", priority = line.priority "enter" }, -- the message's
+    Shortcut { "Tab", hint = "next", priority = line.priority "next" }, -- the fields'
     Text { text = stashing.what, width = "fill", wrap = true, color = "onSurfaceVariant", visible = showsTexts },
     Text { "Message, if it needs one", color = "onSurfaceVariant", visible = showsTexts },
     TextField { id = "stashMessage", width = "fill", text = bind(stashing, "message"), onAccepted = stashing.make,
