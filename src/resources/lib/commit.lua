@@ -54,7 +54,7 @@ end
 
 -- While the list has the keys, the message shows its start; moving brings the file into view.
 local function showStart()
-    if app.state.commits == "list" and M.cursor.list then M.cursor.list:positionViewAtBeginning() end
+    if app.state.commits == "list" and M.cursor.list then M.cursor.list:scrollToTop() end
 end
 
 --- The message's lines for the pane's width: every frame.

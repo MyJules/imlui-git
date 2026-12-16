@@ -98,7 +98,7 @@ local function detailsLine(item, index)
                          style = item.title and "titleMedium" or nil }
     end
     return Row {
-        spacing = 0, align = "top",
+        spacing = 0, align = "start",
         onPressedChanged = function(_, pressed)
             if not pressed then return end
             app.toPart("commits", "commit")

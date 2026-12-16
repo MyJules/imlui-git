@@ -43,13 +43,13 @@ local function view(name, parts)
     for i, part in ipairs(parts) do
         if i > 1 then
             local left = app.PARTS[name][i - 1]
-            children[#children + 1] = Divider { vertical = true, height = "fill", visible = function()
+            children[#children + 1] = Divider { orientation = "vertical", height = "fill", visible = function()
                 return select(2, look.shows(name, left))
             end }
         end
         children[#children + 1] = part
     end
-    return Row { spacing = look.COLUMN, height = "fill", align = "top", table.unpack(children) }
+    return Row { spacing = look.COLUMN, height = "fill", align = "start", table.unpack(children) }
 end
 local views = {
     commits = view("commits", commits_view),

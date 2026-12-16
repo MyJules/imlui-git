@@ -79,7 +79,7 @@ function M.view(count)
     function c.move(by) to(math.max(1, c.list.firstVisibleIndex) + by) end
     function c.page(by) c.move(by * math.max(1, rowsIn(c.list) - 1)) end
     function c.first() to(1) end
-    function c.last() c.list:positionViewAtEnd() end
+    function c.last() c.list:scrollToBottom() end
     return c
 end
 
