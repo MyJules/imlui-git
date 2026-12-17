@@ -17,9 +17,9 @@ M.deleted = pair("#F7768E", "#B32046")
 M.tag = pair("#E0AF68", "#8A5300")
 M.remote = pair("#7DCFFF", "#00677D")
 
-function M.columns() return windowSize() // M.COLUMN end
+function M.columns() return window.width // M.COLUMN end
 
-function M.rows() return select(2, windowSize()) // M.ROW end
+function M.rows() return window.height // M.ROW end
 
 --- Whether there is room for empty lines between the parts.
 function M.roomy() return M.rows() >= 20 end

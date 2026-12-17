@@ -30,7 +30,7 @@ local shown = ""
 onFrame(function() -- after the keys: what they changed is asked for at once
     commit.fit()
     loader.updateAll()
-    local now = app.state.view .. ("%d %d"):format(windowSize())
+    local now = app.state.view .. ("%d %d"):format(window.width, window.height)
     if now ~= shown then
         shown = now
         actions.cursor().reveal()
