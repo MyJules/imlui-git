@@ -72,18 +72,30 @@ RevertSteps revertSteps(const std::vector<RevertFile>& files, const std::map<std
 
 std::vector<RevertFile> revertWays(Git& git, const std::vector<std::string>& names, Section section,
                                    const std::stop_token& stop) {
-    const GitSays says{// Without renames: then each path has its own change.
-                       .status = git.readText({"status", "--porcelain=v2", "-z", "--no-renames",
-                                               "--untracked-files=all", "--ignore-submodules=dirty"},
-                                              stop),
-                       .flags = git.readText({"ls-files", "-v", "-z"}, stop),
-                       .ignored = [&](const std::vector<std::string>& some) { return ignoredOf(git, some); },
-                       .added =
-                           [&] {
-                               return parseNames(git.readText({"diff", "--cached", "--ita-visible-in-index",
-                                                               "--diff-filter=A", "--no-renames", "--name-only", "-z"},
-                                                              stop));
-                           }};
+    if (std::ranges::all_of(names, [](const std::string& name) { return name.empty(); })) return {};
+    // Of these files alone: git looks at all the others too, else.
+    const Arguments only = onlyThese(names);
+    const auto ask = [&](Arguments arguments) {
+        append(arguments, only);
+        return git.readText(std::move(arguments), stop);
+    };
+    GitSays says{// Without renames: then each path has its own change.
+                 .status = ask({"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all",
+                                "--ignore-submodules=dirty"}),
+                 .flags = ask({"ls-files", "-v", "-z"}),
+                 .ignored = [&](const std::vector<std::string>& some) { return ignoredOf(git, some); },
+                 .added =
+                     [&] {
+                         return parseNames(git.readText({"diff", "--cached", "--ita-visible-in-index",
+                                                         "--diff-filter=A", "--no-renames", "--name-only", "-z"},
+                                                        stop));
+                     }};
+    if (!only.empty())
+        says.addedIn = [&](const std::vector<std::string>& folders) {
+            Arguments arguments{"diff", "--cached", "--diff-filter=A", "--no-renames", "--name-only", "-z", "--"};
+            append(arguments, folders);
+            return parseNames(git.readText(std::move(arguments), stop));
+        };
     return decideRevert(says, names, section, git.repository(stop).root);
 }
 

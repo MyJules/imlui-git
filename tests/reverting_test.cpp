@@ -191,6 +191,9 @@ void testRevertInTheWay() {
     same(revert(source, {"file"}, true), "left file" + way, "staged, and on the disk");
     fs::remove_all(repo.folder.path / "file");
     same(revert(source, {"file"}, true), "left file" + staged, "staged alone");
+    fs::remove(repo.folder.path / "folder");
+    same(revert(source, {"folder/file"}, true), "left folder/file" + staged, "a folder of it staged as a file");
+    repo.write("folder", "x\n");
     repo.write("file/mine", "x\n");
     source.unstage({"file/mine"}, {});
     same(revert(source, {"file"}, true), "left file" + way, "only on the disk");

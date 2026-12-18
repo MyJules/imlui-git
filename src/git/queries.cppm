@@ -51,8 +51,11 @@ enum class Untracked { Each, ByFolder, None };
 [[nodiscard]] std::string untrackedOption(Untracked untracked);
 /// The work tree's files.
 [[nodiscard]] std::vector<WorkFile> workFiles(Git& git, Untracked untracked, const std::stop_token& stop = {});
-/// The changed files, each with its own change: a rename is two of them.
-[[nodiscard]] std::vector<Changed> changedFiles(Git& git);
+/// What has a command look at the files `paths` and those in them alone: `--` and the paths, but "". Nothing, which is
+/// all files, when they are too many for a command line. Not for no paths.
+[[nodiscard]] Arguments onlyThese(const std::vector<std::string>& paths);
+/// The changed files, each with its own change: a rename is two of them. `only`: onlyThese()'s, or all of them.
+[[nodiscard]] std::vector<Changed> changedFiles(Git& git, const Arguments& only = {});
 /// What two commits or trees have different.
 [[nodiscard]] std::vector<Changed> changesBetween(Git& git, const std::string& before, const std::string& after);
 [[nodiscard]] std::vector<std::string> conflicts(Git& git);
@@ -202,9 +205,23 @@ std::vector<WorkFile> workFiles(Git& git, Untracked untracked, const std::stop_t
         .files;
 }
 
-std::vector<Changed> changedFiles(Git& git) {
-    return parseChanged(git.readText(
-        {"status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"}));
+Arguments onlyThese(const std::vector<std::string>& paths) {
+    // Of a command line Windows allows 32,767 characters, and read() adds its settings.
+    constexpr std::size_t most = 16'000;
+    std::size_t size = 0;
+    Arguments arguments{"--"};
+    for (const std::string& path : paths) {
+        if ((size += path.size() + 3) > most) return {}; // a space and quotes
+        if (!path.empty()) arguments.push_back(path);
+    }
+    return arguments;
+}
+
+std::vector<Changed> changedFiles(Git& git, const Arguments& only) {
+    Arguments arguments{"status",       "--porcelain=v2",        "-z",
+                        "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"};
+    append(arguments, only);
+    return parseChanged(git.readText(std::move(arguments)));
 }
 
 std::vector<Changed> changesBetween(Git& git, const std::string& before, const std::string& after) {
