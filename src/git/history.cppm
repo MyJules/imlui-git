@@ -4,6 +4,7 @@ export module git.history;
 import std;
 
 import git.commit_search;
+import git.disk;
 import git.file_diffs;
 import git.messages;
 import git.parse;
@@ -30,6 +31,19 @@ module :private;
 namespace git {
 
 namespace {
+
+namespace fs = std::filesystem;
+
+constexpr std::size_t shortestObjectId = 40; ///< SHA-1's
+
+/// Whether there is a ref `name` outside refs/, as FETCH_HEAD: a file of git's with an object's id or "ref:" first.
+bool isRootRef(const fs::path& own, std::string_view name) {
+    if (name.empty() || name.contains('/')) return false;
+    std::string first;
+    std::ifstream{own / pathOf(name), std::ios::binary} >> first;
+    const auto isHex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+    return first == "ref:" || (first.size() >= shortestObjectId && std::ranges::all_of(first, isHex));
+}
 
 /// For the labels of commits: the same names refs() has.
 Arguments labelOptions(Git& git, const std::stop_token& stop) {
@@ -93,8 +107,15 @@ CommitDetails commitDetails(Git& git, const std::string& id, const std::stop_tok
 }
 
 std::vector<Ref> listRefs(Git& git, const std::stop_token& stop) {
-    return parseRefs(git.readText(
-        {"for-each-ref", std::format("--format={}", refFormat), "refs/heads", "refs/remotes", "refs/tags"}, stop));
+    const std::string text = git.readText(
+        {"for-each-ref", std::format("--format={}", refFormat), "refs/heads", "refs/remotes", "refs/tags"}, stop);
+    // The short names are found here, from the names of all refs.
+    Names all;
+    for (const auto line : git.readText({"for-each-ref", "--format=%(refname)"}, stop) | std::views::split('\n'))
+        all.emplace(std::string_view{line});
+    const fs::path own = git.repository(stop).own;
+    const auto exists = [&](std::string_view name) { return all.contains(name) || isRootRef(own, name); };
+    return parseRefs(text, [&](std::string_view full) { return shortRefName(full, exists); });
 }
 
 LastCommit lastCommit(Git& git, const std::stop_token& stop) {

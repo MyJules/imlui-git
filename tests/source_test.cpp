@@ -327,6 +327,44 @@ void testUpstream() {
     check(alone.size() == 1 && alone[0].upstreamGone, "a branch's too");
 }
 
+/// The short names of refs are git's, also of those that another ref's name would make ambiguous.
+void testAmbiguousRefs() {
+    Repo repo{"ambiguous"};
+    const std::string one = repo.commit("One");
+    for (const char* ref : {"refs/heads/x", "refs/tags/x", "refs/heads/origin/y", "refs/remotes/origin/y",
+                            "refs/remotes/origin/z", "refs/heads/stash", "refs/stash", "refs/heads/ORIG_HEAD",
+                            "refs/heads/heads/w", "refs/heads/w", "refs/tags/w"})
+        repo.git({"update-ref", ref, one});
+    repo.git({"update-ref", "ORIG_HEAD", one});
+    repo.git({"remote", "add", "origin", "nowhere"});
+    repo.git({"config", "branch.x.remote", "origin"});
+    repo.git({"config", "branch.x.merge", "refs/heads/y"});
+    repo.git({"config", "branch.w.remote", "origin"});
+    repo.git({"config", "branch.w.merge", "refs/heads/z"});
+    std::map<std::string, std::string> wanted;
+    const std::string said =
+        repo.git({"-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%(refname:short) %(upstream:short)",
+                  "refs/heads", "refs/remotes", "refs/tags"});
+    for (const auto line : said | std::views::split('\n')) {
+        const std::string_view text{line};
+        wanted[std::string{text.substr(0, text.find(' '))}] = text.substr(text.find(' ') + 1);
+    }
+    std::map<std::string, std::string> got;
+    for (const git::Ref& ref : repo.source().refs({}))
+        got[ref.name] = ref.upstream;
+    std::string drawn;
+    for (const auto& [name, upstream] : got)
+        drawn += name + ">" + upstream + " ";
+    for (const auto& [name, upstream] : wanted)
+        drawn += "| " + name + ">" + upstream + " ";
+    check(got == wanted, "the names git gives them: " + drawn);
+    check(got.contains("heads/x") && got.contains("tags/x") && got.contains("heads/origin/y") &&
+              got.contains("remotes/origin/y") && got["heads/x"] == "remotes/origin/y" &&
+              got["refs/heads/w"] == "origin/z" && got.contains("heads/stash") && got.contains("heads/ORIG_HEAD") &&
+              got.contains("heads/heads/w") && got["main"].empty(),
+          "(which are those)");
+}
+
 void testChanges() {
     Repo repo{"changes"};
     auto source = repo.source();
@@ -953,6 +991,7 @@ int main(int, char** arguments) {
         {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
-        {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories}};
+        {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories},
+        {"ambiguous refs", testAmbiguousRefs}};
     return runTests(tests);
 }
