@@ -4,6 +4,7 @@ import std;
 
 import git.commit_search;
 import git.disk;
+import git.file_diffs;
 import git.git_program;
 import git.messages;
 import git.parse;
@@ -486,6 +487,44 @@ void testSubmodule() {
     runGit(repo.folder.path / "nested", {"commit", "-q", "--allow-empty", "-m", "x"});
     same(draw(source.status({})), ".M sub dir\n.? nested/\n", "a repository that is no submodule");
     same(draw(source.workDiff("nested/", false, {})), "\\.,.|Another git repository\n", "is only named");
+}
+
+/// A big untracked file isn't given to git: its first part is read here, and shown as git shows it.
+void testBigUntracked() {
+    Repo repo{"big untracked"};
+    repo.commit("Empty");
+    std::string text;
+    for (int i = 0; i < 200; ++i)
+        text += std::format("line {}\r\n", i);
+    const std::string zero{"x\0y\n", 4};
+    const std::map<std::string, std::string> files{
+        {"text", text},          {"no end", text + "end"}, {"one", "only line"}, {"binary", text + zero},
+        {"forced", zero + text}, {"not a diff", text},     {"encoded", text},    {"driver", zero + text}};
+    for (const auto& [name, content] : files)
+        repo.write(name, content);
+    repo.write(".gitattributes", "forced diff\nnot?a?diff -diff\nencoded working-tree-encoding=UTF-8\ndriver diff=x\n");
+    git::Git git{repo.folder.path, testEnvironment};
+    const auto patch = [&](const std::string& name, git::ReadLimits limits) {
+        return git::workPatch(git, name, git::Section::Unstaged, {}, limits);
+    };
+    constexpr git::ReadLimits small{.patch = 1'000'000, .untracked = 10};
+    for (const auto& [name, content] : files) {
+        const git::WorkPatch here = patch(name, small), byGit = patch(name, {});
+        same(draw(here.diff), draw(byGit.diff), "as git shows " + name);
+        check(here.untracked && here.diff.binary == byGit.diff.binary && !here.diff.truncated,
+              "binary or not: " + name);
+    }
+    check(patch("binary", small).diff.binary && !patch("forced", small).diff.binary &&
+              patch("not a diff", small).diff.binary && !patch("text", small).diff.binary,
+          "(some are binary)");
+    const git::WorkPatch cut = patch("text", {.patch = 1000, .untracked = 10});
+    const auto all = patch("text", {}).diff.lines;
+    check(cut.diff.truncated && cut.diff.stamp.empty() && cut.diff.lines.size() > 10 &&
+              cut.diff.lines.size() < all.size() &&
+              std::ranges::equal(cut.diff.lines, all | std::views::take(cut.diff.lines.size())),
+          "its first part");
+    repo.git({"config", "core.bigFileThreshold", "100"});
+    check(patch("text", small).diff.binary && patch("text", {}).diff.binary, "a file git takes for too big to diff");
 }
 
 void testText() {
@@ -992,6 +1031,6 @@ int main(int, char** arguments) {
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
         {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories},
-        {"ambiguous refs", testAmbiguousRefs}};
+        {"ambiguous refs", testAmbiguousRefs}, {"big untracked", testBigUntracked}};
     return runTests(tests);
 }
