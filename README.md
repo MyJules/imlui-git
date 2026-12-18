@@ -246,7 +246,8 @@ commit that isn't made.
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's
 passphrase or a name that would be asked for in the terminal fails instead: run `git fetch` once in a terminal.
-Passwords and tokens in a remote's URL aren't shown.
+Passwords and tokens in a remote's URL aren't shown. A fetch or a push over https that gets nothing from the remote for
+a minute ends, unless your config sets `http.lowSpeedLimit` or `http.lowSpeedTime` itself.
 
 ## Tests
 

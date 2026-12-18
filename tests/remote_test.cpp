@@ -4,6 +4,7 @@ import std;
 import git.disk;
 import git.git_program;
 import git.parse;
+import git.runner;
 import git.source;
 import git.types;
 import git_testing;
@@ -540,6 +541,23 @@ void testPushElsewhere() {
     same(source.info({}).upstream, "origin/main", "and the upstream is the same");
 }
 
+/// A remote that sends nothing for long ends a fetch or a push, unless the user's config says otherwise.
+void testStall() {
+    same(git::stallSettings("").size(), 4, "settings when the user has none");
+    check(git::stallSettings("http.lowspeedtime 5\n").empty(), "none when the user has some");
+    Remote r;
+    auto source = r.here.source();
+    hook(r.here.folder.path / ".git/hooks", "pre-push",
+         "git config --get http.lowSpeedLimit > .git/seen; git config --get http.lowSpeedTime >> .git/seen");
+    r.commit("a", "2\n", "Two");
+    source.push(source.pushPlan({}), quiet, {});
+    same(read(r.here, ".git/seen"), "1\n60\n", "a push is given them");
+    r.here.git({"config", "http.lowSpeedTime", "600"});
+    r.commit("a", "3\n", "Three");
+    source.push(source.pushPlan({}), quiet, {});
+    same(read(r.here, ".git/seen"), "600\n", "the user's own are kept");
+}
+
 /// What a remote may ask for, and one that says nothing.
 void testSigningIn() {
     Remote r;
@@ -737,6 +755,7 @@ int main() {
                                                              {"delete", testDelete},
                                                              {"force push", testForcePush},
                                                              {"push elsewhere", testPushElsewhere},
+                                                             {"stall", testStall},
                                                              {"leaving", testHookLeavesSomething}};
     return runTests(tests);
 }

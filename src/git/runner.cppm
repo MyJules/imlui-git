@@ -15,6 +15,11 @@ export namespace git {
 
 using Arguments = std::vector<std::string>;
 
+/// For a command that talks to a remote over http: settings that end it once the remote has sent nothing for a
+/// minute, as it would wait for ever. None when the user's config has either, as `git config --get-regexp` printed
+/// them in `configured`: the user's are kept.
+[[nodiscard]] std::vector<std::string> stallSettings(std::string_view configured);
+
 /// Adds `more` to the end of `to`.
 template <class To, class More>
 void append(To& to, const More& more) {
@@ -184,6 +189,9 @@ wrap::Environment environmentToChange(wrap::Environment environment) {
     return environment;
 }
 
+/// The longest a remote may send nothing, in seconds.
+constexpr int stallTime = 60;
+
 /// What the user would type for it: "git commit".
 std::string commandOf(const Arguments& arguments) {
     for (auto argument = arguments.begin(); argument != arguments.end(); ++argument)
@@ -195,6 +203,12 @@ std::string commandOf(const Arguments& arguments) {
 }
 
 } // namespace
+
+std::vector<std::string> stallSettings(std::string_view configured) {
+    if (!configured.empty()) return {};
+    // Fewer bytes than 1 a second for that long.
+    return {"-c", "http.lowSpeedLimit=1", "-c", std::format("http.lowSpeedTime={}", stallTime)};
+}
 
 Git::Git(fs::path folder, wrap::Environment environment)
     : m_folder{std::move(folder)}, m_toLook{environmentToLook(environment)},
@@ -333,6 +347,10 @@ std::string Git::changeText(Arguments arguments, std::string_view input, const w
 
 wrap::Output Git::talk(Arguments arguments, const Progress& progress, const std::stop_token& stop) {
     const Found at = find(stop);
+    // Key names come in small letters.
+    const wrap::Output configured =
+        look(at, {"config", "--get-regexp", "^http\\.lowspeed(limit|time)$"}, m_toChange, stop);
+    arguments.insert_range(arguments.begin(), stallSettings(configured.out));
     arguments.insert_range(arguments.begin(), at.options);
     std::string line, last, errors;
     const auto endLine = [&] {
