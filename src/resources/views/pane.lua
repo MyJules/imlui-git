@@ -1,6 +1,5 @@
 -- A part of a view: its title, then a list, or a message in its place.
 local app = require "lib.app"
-local cells = require "lib.cells"
 local look = require "lib.look"
 
 local s = app.state
@@ -42,17 +41,6 @@ return function(p)
     end
     local function hasMessage() return message() ~= nil end
 
-    -- Wrapped here: a Text that wraps can't center its lines.
-    local function messageLines()
-        local lines, columns = {}, look.width(p.view, p.part) - 4
-        local _, text = message()
-        for line in (text or ""):gmatch("[^\n]+") do
-            local wrapped = cells.wrap(line, columns)
-            table.move(wrapped, 1, #wrapped, #lines + 1, lines)
-        end
-        return lines
-    end
-
     local list = ListView {
         id = p.view .. "_" .. p.part, height = "fill", spacing = 0, itemHeight = p.itemHeight,
         model = p.model, delegate = p.delegate,
@@ -78,10 +66,9 @@ return function(p)
         Column {
             height = "fill", spacing = 0, justify = "center", align = "center", visible = hasMessage,
             Text { text = function() return (message()) or "" end, style = "titleMedium" },
-            Repeater {
-                model = messageLines,
-                delegate = function(line) return Text { line, color = "onSurfaceVariant" } end,
-            },
+            Text { text = function() return select(2, message()) or "" end, wrap = true, align = "center",
+                   width = function() return (look.width(p.view, p.part) - 4) * look.COLUMN end,
+                   color = "onSurfaceVariant" },
         },
         Text { text = function() return " " .. (p.loader.error or "") end, color = "error", width = "fill",
                visible = function() return p.loader.error ~= nil and p.loader.shows() end },
