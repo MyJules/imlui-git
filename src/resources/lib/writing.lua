@@ -186,7 +186,8 @@ end
 -- Why what is in the box can't be committed, "" if it can.
 local function refusal()
     if trim(M.summary) == "" then return "The summary is missing." end
-    if not M.amending then return M.obstacle() or "" end
+    -- While what was just staged is read again the list tells the old state: git decides then, and says why not.
+    if not M.amending then return not staging.isBusy() and M.obstacle() or "" end
     if isUntouched() and changes.count("Staged") == 0 and not changes.status.pending then
         return "There is nothing to amend: the message is the same, and nothing is staged."
     end

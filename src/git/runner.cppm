@@ -45,7 +45,8 @@ public:
     /// The one thing read() keeps git from that is worth doing now and then: files whose times have changed and
     /// nothing else (a folder copied, a build that touched them) are compared once, and the index knows them again.
     /// Without it every status would read each of them, every time. Runs no filter; what goes wrong is left alone.
-    void refreshIndex(const std::stop_token& stop = {});
+    /// Nothing stops it: git killed while it writes its index leaves the lock behind, and no git command works then.
+    void refreshIndex();
     /// The settings that keep it from running a filter that the repository's config names.
     std::vector<std::pair<std::string, std::string>> filtersOff(const std::stop_token& stop);
 
@@ -293,7 +294,7 @@ wrap::Output Git::read(Arguments arguments, const std::stop_token& stop, std::fu
     return look(at, std::move(all), readsFiles ? withoutFilters(stop) : m_toLook, stop, std::move(take));
 }
 
-void Git::refreshIndex(const std::stop_token& stop) { std::ignore = read({"update-index", "-q", "--refresh"}, stop); }
+void Git::refreshIndex() { std::ignore = read({"update-index", "-q", "--refresh"}, {}); }
 
 std::string Git::readText(Arguments arguments, const std::stop_token& stop) {
     wrap::Output output = read(std::move(arguments), stop);

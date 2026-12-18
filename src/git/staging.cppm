@@ -76,7 +76,9 @@ void addAll(Git& git, const std::vector<std::string>* names = nullptr) {
     const wrap::Output output = git.change(std::move(arguments), names ? pathspecs(*names) : std::string{});
     if (output.exitCode == 0) return;
     const std::string said = failureText(output.out, "git add");
-    throw std::runtime_error{said.contains('\n') ? said + "\n\nThe other files are staged." : said};
+    // 1: some of them couldn't be added, which --ignore-errors has it go on after. Else nothing was.
+    const bool others = output.exitCode == 1 && output.out.contains("unable to index file");
+    throw std::runtime_error{others ? said + "\n\nThe other files are staged." : said};
 }
 
 } // namespace

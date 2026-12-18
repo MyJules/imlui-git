@@ -163,8 +163,9 @@ function M.push()
         question.ask {
             title = "Publish " .. plan.branch,
             text = several and "It isn't on a remote yet. Publish it under the same name to:"
-                or ("It isn't on a remote yet: %s to %s, which will be its upstream."):format(
-                    plan.commits > 0 and count or "its name goes, without new commits,", target),
+                or ("It isn't on a remote yet: %s to %s%s."):format(
+                    plan.commits > 0 and count or "its name goes, without new commits,", target,
+                    plan.followsLocal and "" or ", which will be its upstream"),
             choices = several and plan.remotes or nil, chosen = chosen,
             answers = { { text = "Publish", run = function(remote)
                 plan.remote = remote or plan.remote

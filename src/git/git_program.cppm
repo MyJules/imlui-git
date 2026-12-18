@@ -123,8 +123,9 @@ void GitProgram::freshen(std::chrono::steady_clock::duration took, const std::st
     if (took < slow || (last.count() != 0 && now - last < apart)) return;
     m_freshened = now.count();
     try {
-        // It writes the index, as a change does: not while one is made.
-        m_changes.runStoppable(stop, [&] { m_git.refreshIndex(stop); });
+        // It writes the index, as a change does: not while one is made, and to its end once it has begun. `stop`
+        // only ends the wait for its turn; the app waits for it when it quits, as for a change.
+        m_changes.runStoppable(stop, [&] { m_git.refreshIndex(); });
     } catch (const std::exception&) { // stopped: the next slow one tries again
         m_freshened = last.count();
     }

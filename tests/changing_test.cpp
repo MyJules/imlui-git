@@ -202,6 +202,14 @@ void testStageBesideUnreadable() {
     same(status(repo), "M  a\n M closed\nA  new\nM  z", "and the others are staged");
     source.stageAll({});
     same(status(repo), "M  a\nM  closed\nA  new\nM  z", "once it can be read, it is too");
+
+    // When nothing could be staged that isn't said of the others.
+    repo.write("a", "3\n");
+    repo.write(".git/index.lock", "");
+    const std::string locked = errorOf([&] { source.stageAll({}); });
+    fs::remove(repo.folder.path / ".git/index.lock");
+    check(locked.contains("index.lock") && !locked.contains("The other files are staged."), "none is staged: " + locked);
+    same(status(repo), "MM a\nM  closed\nA  new\nM  z", "as git says");
 }
 
 void testStageConflict() {

@@ -40,9 +40,15 @@ test("c right after a finds what was staged, before the list is read again", fun
     t:frames(3)
     steps.saysNot(t, "Nothing is staged")
     expect(app.state.box):eq("commit")
+    t:type("At once")
+    t:press("Enter") -- the list still tells the old state: git decides
+    t:frames(3)
+    t:waitUntil(function() return work.doing() == "" end, 5000, "git has committed it")
+    steps.saysNot(t, "Nothing is staged")
+    expect(steps.calls("makeCommit")):eq("makeCommit At once\n")
     fake:release()
     steps.settle(t)
-    steps.says(t, "1 file on main")
+    expect(app.state.box):eq("")
 end)
 
 test("from the middle of a section it goes on below, then above", function(t)

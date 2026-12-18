@@ -445,6 +445,8 @@ void testPublish() {
     check(rejected.contains("origin/shared is there already") && rejected.contains("upstream of shared now"), rejected);
     check(r.refs().contains("refs/heads/shared Theirs"), "nothing was pushed");
     same(source.info({}).upstream, "origin/shared", "it follows that one now");
+    check(!source.info({}).upstreamGone && !r.here.git({"rev-parse", "refs/remotes/origin/shared"}).empty(),
+          "which is known here, so that it can be pulled from");
     check(r.pull(source, PullWay::Merge).result == PullResult::Merged, "so a pull brings them in");
     plan = source.pushPlan({});
     check(!plan.publish && plan.target == "shared" && plan.commits == 2, "and a push takes both up");
@@ -478,6 +480,16 @@ void testPublish() {
     check(r.refs().contains("refs/heads/stacked Stacked"), "it is there: " + r.refs());
     same(r.here.git({"config", "branch.stacked.remote"}) + " " + r.here.git({"config", "branch.stacked.merge"}),
          ". refs/heads/fix", "and its upstream is the local branch still");
+    plan = source.pushPlan({});
+    check(!plan.publish && plan.followsLocal && plan.target == "stacked" && plan.commits == 0,
+          "it is published by then, and nothing is left to push");
+    r.here.git({"commit", "-q", "--amend", "-m", "Stacked again"});
+    plan = source.pushPlan({});
+    check(!plan.publish && plan.commits == 1 && plan.replaced == 1 && plan.foreign == 0 && !plan.there.empty(),
+          "amended, the push is one that replaces a commit, which is asked about");
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "and works");
+    check(r.refs().contains("refs/heads/stacked Stacked again"), "it is there: " + r.refs());
+    same(r.here.git({"config", "branch.stacked.remote"}), ".", "its upstream is the local branch still");
     runGit(r.up.path, {"update-ref", "-d", "refs/heads/stacked"});
 
     r.here.git({"switch", "-q", "--detach"});

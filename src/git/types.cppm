@@ -241,6 +241,9 @@ struct PushPlan {
     int replaced = 0;
     int foreign = 0;   ///< of those the ones that were never in this branch, as far as its reflog says
     std::string there; ///< the commit the remote's branch is at then
+    /// The branch follows a local one (`git switch --track -c next main`), which stays its upstream when it is
+    /// published.
+    bool followsLocal = false;
     bool operator==(const PushPlan&) const = default;
 };
 
@@ -386,7 +389,8 @@ struct imlui::LuaFields<git::PushPlan> {
         imlui::field("target", &git::PushPlan::target),   imlui::field("publish", &git::PushPlan::publish),
         imlui::field("commits", &git::PushPlan::commits), imlui::field("remotes", &git::PushPlan::remotes),
         imlui::field("id", &git::PushPlan::id),           imlui::field("replaced", &git::PushPlan::replaced),
-        imlui::field("foreign", &git::PushPlan::foreign), imlui::field("there", &git::PushPlan::there)};
+        imlui::field("foreign", &git::PushPlan::foreign), imlui::field("there", &git::PushPlan::there),
+        imlui::field("followsLocal", &git::PushPlan::followsLocal)};
 };
 export template <>
 struct imlui::LuaFields<git::Label> {

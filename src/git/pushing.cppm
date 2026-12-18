@@ -62,11 +62,19 @@ std::optional<int> neverIn(Git& git, const std::string& branch, const std::strin
 
 /// Makes the branch that `plan` would publish follow the one it was to be: a pull can bring in what that one has.
 /// Not when the branch has an upstream already. Returns whether it does now.
-bool follow(Git& git, const PushPlan& plan, const std::stop_token& stop) {
+bool follow(Git& git, const PushPlan& plan, const Progress& progress, const std::stop_token& stop) {
     const std::string key = std::format("branch.{}.", plan.branch);
     if (!setting(git, key + "merge", stop).empty()) return false;
-    return git.change({"config", key + "remote", plan.remote}).exitCode == 0 &&
-           git.change({"config", key + "merge", std::format("{}{}", branchRefs, plan.target)}).exitCode == 0;
+    const bool follows =
+        git.change({"config", key + "remote", plan.remote}).exitCode == 0 &&
+        git.change({"config", key + "merge", std::format("{}{}", branchRefs, plan.target)}).exitCode == 0;
+    // The remote's branch was never fetched, or the push would have known of its commits: without it here the
+    // upstream would count as gone, and nothing could be pulled. What a fetch fails with, the pull says.
+    if (follows)
+        std::ignore = git.talk({"fetch", "--progress", "--end-of-options", plan.remote,
+                                std::format("+{0}{1}:refs/remotes/{2}/{1}", branchRefs, plan.target, plan.remote)},
+                               progress, stop);
+    return follows;
 }
 
 } // namespace
@@ -121,6 +129,9 @@ PushPlan pushPlan(Git& git, const std::stop_token& stop) {
         plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
     }
     const std::string there = commitAt(git, std::format("refs/remotes/{}/{}", plan.remote, plan.target), stop);
+    // Published before, with its upstream left as it was: it is pushed again, and asked about what that replaces.
+    plan.followsLocal = remote == ".";
+    if (plan.followsLocal && !there.empty()) plan.publish = false;
     plan.commits = !there.empty() ? countCommits(git, {plan.id, "^" + there}, stop)
                                   : countCommits(git, {plan.id, "--not", "--remotes=" + plan.remote}, stop);
     if (plan.publish || there.empty()) return plan;
@@ -160,7 +171,12 @@ void push(Git& git, const PushPlan& plan, const Progress& progress, const std::s
                                              plan.remote, plan.target)};
     if (output.err.contains("! [rejected]")) {
         const std::string there = std::format("{}/{}", plan.remote, plan.target);
-        if (!plan.publish || !follow(git, plan, stop))
+        // Its upstream is a local branch: a pull wouldn't bring these in.
+        if (plan.followsLocal)
+            throw std::runtime_error{std::format("{} has commits that aren't here, so nothing was pushed. Fetch (f), "
+                                                 "and P says what a push would replace.",
+                                                 there)};
+        if (!plan.publish || !follow(git, plan, progress, stop))
             throw std::runtime_error{std::format("{} has commits that aren't here. Pull first.", there)};
         throw std::runtime_error{std::format("{0} is there already, and has commits that aren't here, so nothing was "
                                              "pushed. It is the upstream of {1} now: pull them first.",

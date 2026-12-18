@@ -105,7 +105,8 @@ finished nothing is merged, rebased, pulled, stashed or amended.
 When git can't finish a stash of everything, as while another program holds an untracked file open, the stash is made
 all the same: the app says so, and what is still in Changes is in the stash too.
 
-A branch that follows a local branch (`git switch --track -c next main`) is published without that being changed.
+A branch that follows a local branch (`git switch --track -c next main`) is published without that being changed, and
+pushed again like any other: after an amend or a rebase the push asks about what it replaces.
 
 Quitting waits for the changes that were asked for, and stays when one of them ends in conflicts, as it does when one
 fails: what is said then would be lost. Below 60 columns the tabs are their keys alone, and the folder's name gives way
