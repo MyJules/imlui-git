@@ -13,21 +13,26 @@ install(FILES ${PROJECT_SOURCE_DIR}/LICENSE DESTINATION ${texts} RENAME ${licens
 
 # Of what is in the program.
 set(imlui ${PROJECT_SOURCE_DIR}/vendor/imlui)
-set(names imlui lua imgui spdlog fmt stb zstd Roboto MaterialIcons)
+set(names imlui lua imgui SDL stb zstd Roboto Inter MaterialIcons)
 set(licenses
     LICENSE
     external/lua_cxx/LICENSE.txt
     external/imgui/LICENSE.txt
-    external/spdlog/LICENSE
-    external/spdlog/include/spdlog/fmt/bundled/fmt.license.rst
+    external/SDL/LICENSE.txt
     external/stb/LICENSE
     external/zstd/LICENSE
     external/fonts/LICENSE-Roboto.txt
+    external/fonts/LICENSE-Inter.txt
     external/fonts/LICENSE-MaterialIcons.txt
 )
 foreach(name license IN ZIP_LISTS names licenses)
     install(FILES ${imlui}/${license} DESTINATION ${texts}/licenses RENAME ${name}.txt)
 endforeach()
+
+# The C library that IMLUI_GIT_STATIC puts in: its notices, as its license asks.
+if(IMLUI_GIT_STATIC AND EXISTS /usr/share/doc/libc6/copyright)
+    install(FILES /usr/share/doc/libc6/copyright DESTINATION ${texts}/licenses RENAME glibc.txt)
+endif()
 
 set(CPACK_PACKAGE_NAME "imlui git")
 set(CPACK_PACKAGE_VENDOR MyJules)

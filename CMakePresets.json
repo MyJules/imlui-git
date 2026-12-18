@@ -50,11 +50,12 @@
     {
       "name": "clang-linux-ship",
       "inherits": "clang-linux-debug",
-      "displayName": "Clang Release on Linux, shipped: everything embedded, libc++ included, no source paths",
+      "displayName": "Clang Release on Linux, shipped: everything embedded, the C and C++ libraries included, no source paths",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_STANDARD_LIBRARIES": "-l:libc++.a -l:libc++abi.a",
         "CMAKE_EXE_LINKER_FLAGS": "-nostdlib++ -static-libgcc",
+        "IMLUI_GIT_STATIC": "ON",
         "IMLUI_DEV_PATHS": "OFF"
       }
     },

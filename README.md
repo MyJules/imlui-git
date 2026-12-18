@@ -139,13 +139,16 @@ for those who want no setup.
 
 ## Install on Linux
 
-For 64-bit x86 systems with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and what came after them. Download the
-package from this repository's Releases page. Git is installed with it when it isn't there.
+For any 64-bit x86 system, old or new: the program has the C library inside and needs none of the system's. Download
+the package from this repository's Releases page. Git is installed with it when it isn't there.
 
 ```sh
 sudo apt install ./imlui-git_<version>_amd64.deb       # Debian, Ubuntu; to remove it: sudo apt remove imlui-git
 sudo dnf install ./imlui-git-<version>-1.x86_64.rpm    # Fedora; to remove it: sudo dnf remove imlui-git
 ```
+
+On other distributions, or without root, unpack `imlui-git-<version>-linux-x64.tar.gz` anywhere and run
+`bin/imlui_git` from it, with `git` 2.31 or newer installed.
 
 Then type `imlui_git` in a repository. Your settings stay when the app is removed, in `~/.local/share/imlui/imlui-git`.
 
@@ -176,9 +179,9 @@ cmake --build --preset clang-ship
 cpack --preset clang-ship
 ```
 
-The Linux packages are made the same way on Linux with `clang-linux-ship`, the rpm when `rpmbuild` is installed. They need
-at least the glibc they were built with: for older systems add `-DCMAKE_SYSROOT=<folder>` to the first command, with the
-C library, its headers and GCC's runtime of the oldest one.
+The Linux packages and the archive are made the same way on Linux with `clang-linux-ship`, the rpm when `rpmbuild` is
+installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`, which takes glibc's static library,
+`libc6-dev` on Ubuntu), so it runs whatever glibc a system has, or none.
 
 ## How it is made
 

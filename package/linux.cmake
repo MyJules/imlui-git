@@ -1,6 +1,8 @@
-# For Debian, Ubuntu and what is made from them, and for Fedora and its kin when rpmbuild is installed.
-set(CPACK_GENERATOR DEB)
-set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+# For Debian, Ubuntu and what is made from them, for Fedora and its kin when rpmbuild is installed, and an archive for
+# the others. The program has the C library inside (the clang-linux-ship preset), so none of them names one it needs.
+set(CPACK_GENERATOR DEB TGZ)
+set(CPACK_PACKAGE_FILE_NAME imlui-git-${PROJECT_VERSION}-linux-x64)
+set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_CURRENT_SOURCE_DIR}/names.cmake) # /usr in the packages, not in the archive
 set(CPACK_STRIP_FILES ON)
 set(summary "Git in your terminal")
 set(about "Shows the commits, changes and branches of a repository, stages parts of files,
@@ -12,7 +14,6 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER MyJules)
 set(CPACK_DEBIAN_PACKAGE_SECTION vcs)
 set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "${summary}\n${about}")
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "git (>= 1:2.31)")
-set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON) # the glibc it needs: never a newer one than where it is built
 
 find_program(RPMBUILD rpmbuild DOC "What makes the package for Fedora")
 if(RPMBUILD)
@@ -23,4 +24,7 @@ if(RPMBUILD)
     set(CPACK_RPM_PACKAGE_SUMMARY ${summary})
     set(CPACK_RPM_PACKAGE_DESCRIPTION ${about})
     set(CPACK_RPM_PACKAGE_REQUIRES "git-core >= 2.31")
+    set(CPACK_RPM_PACKAGE_AUTOREQ OFF)
+    set(CPACK_RPM_COMPRESSION_TYPE xz) # with the older format, what an old rpm reads too
+    set(CPACK_RPM_SPEC_MORE_DEFINE "%define _rpmformat 4")
 endif()
