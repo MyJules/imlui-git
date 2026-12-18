@@ -48,6 +48,24 @@ test("what was written and not committed is kept for the next run, by the reposi
     expect(ui.storage.read("drafts.lua"):find("Half written", 1, true)):eq(nil)
 end)
 
+test("what the last run left unfinished is there again", function(t)
+    open(t) -- main.cpp stored drafts.lua before the app loaded
+    steps.press(t, "C")
+    steps.says(t, "From last time")
+    steps.says(t, "Its second line")
+    steps.saysNot(t, "Another one's")
+    expect(writing.summary):eq("From last time")
+    expect(writing.description):eq("Its second line")
+    steps.press(t, "Enter")
+    expect(made()):eq("makeCommit From last time\n\nIts second line\n")
+    t:wait(1100)
+    local kept = ui.storage.read("drafts.lua")
+    expect(kept:find("From last time", 1, true)):eq(nil)
+    expect(kept):contains("Another one's") -- the other repository's stays
+    steps.press(t, "F3", "C")
+    steps.saysNot(t, "From last time")
+end)
+
 test("Tab goes to the description and the buttons, and letters are only letters", function(t)
     open(t)
     steps.press(t, "C")

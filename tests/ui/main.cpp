@@ -20,6 +20,12 @@ int main(int argc, char** argv) {
         auto repository = std::make_shared<made_up::Repository>(kind);
         git::Viewer::install(host, repository);
         host.registerSingleton("fake", std::make_shared<made_up::Fake>(repository));
+        // What the last run left unfinished, in this repository and in another one.
+        if (host.test().ends_with("::what the last run left unfinished is there again"))
+            host.store("drafts.lua", "{\n"
+                                     "    [\"/work/other\"] = { summary = \"Another one's\", description = \"\" },\n"
+                                     "    [\"/work/sample\"] = { summary = \"From last time\", description = \"Its second line\" },\n"
+                                     "}\n");
     });
     return tests.run();
 }
