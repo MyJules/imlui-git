@@ -18,7 +18,7 @@ end
 function M.canFetch() return repo.info.value ~= nil and #repo.info.value.remotes > 0 end
 function M.canPull()
     local info = repo.info.value
-    return M.canFetch() and info.branch ~= "" and info.upstream ~= "" and not info.merging
+    return M.canFetch() and info.branch ~= "" and info.upstream ~= "" and not info.upstreamGone and not info.merging
 end
 function M.canPush()
     local info = repo.info.value
@@ -87,6 +87,10 @@ function M.pull()
     if unfinished then return tell.why(unfinished) end
     if info.branch == "" then return tell.why "HEAD is on no branch, so there is nothing to pull into" end
     if info.upstream == "" then return tell.why(info.branch .. " has no upstream to pull from: P publishes it") end
+    if info.upstreamGone then
+        return tell.why(("%s is gone, so there is nothing to pull: P pushes %s there again"):format(info.upstream,
+            info.branch))
+    end
     local checkout = { branch = info.branch, id = info.head }
     work.run {
         doing = "Pulling", talks = true, movesHead = true,

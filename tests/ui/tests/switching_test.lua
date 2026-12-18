@@ -1,5 +1,6 @@
 -- Switching to a branch, and making one.
 local app = require "lib.app"
+local commits = require "lib.commits"
 local new_branch = require "lib.new_branch"
 local steps = require "steps"
 
@@ -18,6 +19,18 @@ test("S switches to the selected branch", function(t)
     expect(asked()):eq("switchTo branch feature/search")
     steps.says(t, "On feature/search")
     expect(steps.line(t, 1)):contains("feature/search")
+end)
+
+test("after a switch the commits show from their top", function(t)
+    steps.start(t)
+    steps.press(t, "Down", "Down", "Down")
+    expect(commits.cursor.index):eq(4)
+    steps.press(t, "F4", "Down", "S")
+    steps.says(t, "On feature/search")
+    steps.press(t, "F2")
+    expect(commits.cursor.index):eq(1)
+    steps.press(t, "Down", "Down", "F5") -- a reload keeps the place
+    expect(commits.cursor.index):eq(3)
 end)
 
 test("a remote's branch is switched to as a local one, a tag isn't", function(t)

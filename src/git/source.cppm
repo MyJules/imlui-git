@@ -36,6 +36,8 @@ public:
 
     /// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
     virtual void stage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
+    /// The same, also for one in conflict that has such markers: it may be a text about conflicts.
+    virtual void stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) = 0;
     virtual void unstage(const std::vector<std::string>& paths, std::stop_token stop) = 0;
     /// Only these lines of workDiff(path, false): places in Diff::lines from 1 on, of added and deleted ones. Throws
     /// when the diff isn't the one with this `stamp` any more.

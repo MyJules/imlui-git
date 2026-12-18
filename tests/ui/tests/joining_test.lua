@@ -93,6 +93,23 @@ test("a merge's conflicts are shown in Changes", function(t)
     steps.says(t, "Finish the merge first")
 end)
 
+test("conflicts that git resolved as before wait to be looked at", function(t)
+    open(t, 140, 30)
+    fake:setPull { result = "diverged", ahead = 2, behind = 3, files = {}, usual = "merge", resolved = true }
+    steps.press(t, "M")
+    steps.press(t, "Enter")
+    steps.says(t, "Changes, in a merge")
+    steps.says(t, "The merge had conflicts, and git resolved them as you did before.")
+    steps.saysNot(t, "Conflicts")
+    expect(steps.section "Staged"):eq("src/merge/both.cppm")
+    steps.press(t, "X", "Tab", "Enter") -- abort it
+    steps.press(t, "F4")
+    steps.press(t, "B")
+    steps.press(t, "Enter")
+    steps.says(t, "Changes, in a rebase")
+    steps.says(t, "The rebase had conflicts, and git resolved them as you did before.")
+end)
+
 test("git is told what was checked out when the question was asked", function(t)
     for _, key in ipairs { "M", "B" } do
         open(t)

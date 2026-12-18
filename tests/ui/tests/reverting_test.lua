@@ -26,6 +26,19 @@ local function expectAsked(t, ...)
     for _, text in ipairs { ... } do expect(asked(t)):contains(text) end
 end
 
+test("Shift+R pressed while the files are read again asks once they are there", function(t)
+    open(t)
+    fake:hold("status")
+    t:press("F5")
+    t:frames(2)
+    t:press("Shift+R")
+    t:frames(3)
+    expect(app.state.box):eq("")
+    fake:release()
+    steps.settle(t)
+    expectAsked(t, "Revert all that isn't staged?")
+end)
+
 test("r asks first, and Enter and Esc change nothing", function(t)
     open(t)
     steps.toFile(t, "Not staged", "docs/notes.md")

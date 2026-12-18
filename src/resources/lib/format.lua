@@ -21,8 +21,9 @@ end
 --- A count with its noun: "1 file", "12 files".
 function M.count(n, noun) return ("%d %s%s"):format(n, noun, n == 1 and "" or "s") end
 
---- How far a branch and its upstream are apart: "↑2 ↓1", "" for not at all.
+--- How far a branch and its upstream are apart: "↑2 ↓1", "" for not at all; "gone" when the upstream isn't there.
 function M.apart(ref)
+    if ref.upstreamGone then return "gone" end
     local out = {}
     if ref.ahead > 0 then out[1] = "\u{2191}" .. ref.ahead end
     if ref.behind > 0 then out[#out + 1] = "\u{2193}" .. ref.behind end

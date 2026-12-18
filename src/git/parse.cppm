@@ -237,6 +237,7 @@ std::pair<int, int> parseVersion(std::string_view text) {
 Status parseStatus(std::string_view text) {
     Status status;
     TextReader reader{text};
+    bool apart = false; // it says how far the two are apart, or that it wasn't to count: not of an upstream that is gone
     while (reader.rest().starts_with('#')) {
         std::string_view entry = reader.until();
         if (takePrefix(entry, "# branch.oid ")) {
@@ -246,12 +247,14 @@ Status parseStatus(std::string_view text) {
         } else if (takePrefix(entry, "# branch.upstream ")) {
             status.info.upstream = cleanText(entry);
         } else if (takePrefix(entry, "# branch.ab ")) { // `+1 -2`
+            apart = true;
             status.info.ahead = numberAfter(entry, "+");
             status.info.behind = numberAfter(entry, "-");
         } else if (takePrefix(entry, "# stash ")) {
             status.info.stashes = numberAfter(entry, "");
         }
     }
+    status.info.upstreamGone = !status.info.upstream.empty() && !apart;
     for (StatusEntry& entry : parseStatusEntries(reader.rest())) {
         WorkFile& file = status.files.emplace_back();
         file.path = std::move(entry.path);
@@ -287,7 +290,8 @@ std::vector<Ref> parseRefs(std::string_view text) {
                         .ahead = numberAfter(track, "ahead "),
                         .behind = numberAfter(track, "behind "),
                         .time = number<std::int64_t>(annotated ? tagTime : time),
-                        .subject = cleanText(annotated ? tagSubject : subject)});
+                        .subject = cleanText(annotated ? tagSubject : subject),
+                        .upstreamGone = track == "gone"});
     }
     std::ranges::stable_sort(
         refs, [](const Ref& a, const Ref& b) { return a.kind != b.kind ? a.kind < b.kind : a.time > b.time; });

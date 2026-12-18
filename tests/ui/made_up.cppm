@@ -25,6 +25,7 @@ public:
     git::Diff workDiff(const std::string& path, bool staged, std::stop_token stop) override;
     std::vector<git::Ref> refs(std::stop_token stop) override;
     void stage(const std::vector<std::string>& paths, std::stop_token stop) override;
+    void stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) override;
     void unstage(const std::vector<std::string>& paths, std::stop_token stop) override;
     void stageAll(std::stop_token stop) override;
     void unstageAll(std::stop_token stop) override;
@@ -554,6 +555,13 @@ void Repository::stage(const std::vector<std::string>& paths, std::stop_token st
     }
 }
 
+void Repository::stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) {
+    answer(std::format("stage with markers {:n:s}", paths), stop);
+    const std::scoped_lock lock{m_mutex};
+    for (git::WorkFile& file : m_files)
+        if (std::ranges::contains(paths, file.path)) stageFile(file);
+}
+
 void Repository::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
     answer(std::format("unstage {:n:s}", paths), stop);
     const std::scoped_lock lock{m_mutex};
@@ -801,6 +809,11 @@ git::Pulled Repository::integrate(git::PullWay way, const git::Checkout& asked, 
 void Repository::leaveConflicts(const git::Pulled& pulled) {
     m_merging = pulled.result == git::PullResult::Conflicts;
     if (!m_merging) m_step = 1;
+    if (pulled.resolved) { // by git, as the user did before: staged
+        m_files = {{"src/merge/both.cppm", "", git::Change::Modified, {}}};
+        m_marked.clear();
+        return;
+    }
     m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
     m_marked = {"src/merge/both.cppm"};
 }
@@ -822,8 +835,9 @@ git::Pulled Repository::mergeIn(git::RefKind, const std::string& name, const git
     requireCheckout(into);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
-    pulled.result = pulled.files.empty() ? git::PullResult::Merged : git::PullResult::Conflicts;
-    if (!pulled.files.empty()) leaveConflicts(pulled);
+    const bool waits = !pulled.files.empty() || pulled.resolved;
+    pulled.result = waits ? git::PullResult::Conflicts : git::PullResult::Merged;
+    if (waits) leaveConflicts(pulled);
     return pulled;
 }
 
@@ -833,8 +847,9 @@ git::Pulled Repository::rebaseOnto(git::RefKind, const std::string& name, const 
     requireCheckout(rebased);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
-    pulled.result = pulled.files.empty() ? git::PullResult::Rebased : git::PullResult::RebaseConflicts;
-    if (!pulled.files.empty()) leaveConflicts(pulled);
+    const bool waits = !pulled.files.empty() || pulled.resolved;
+    pulled.result = waits ? git::PullResult::RebaseConflicts : git::PullResult::Rebased;
+    if (waits) leaveConflicts(pulled);
     return pulled;
 }
 

@@ -27,13 +27,13 @@ imlui_git ~/code/app  # the one around this folder
 | Tab, Shift+Tab | Next or previous part |
 | Left, Right (h, l) | Scroll a diff sideways |
 | / | Search the commits |
-| Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved |
+| Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved. One that still has conflict markers asks first: they may be its own text |
 | Space in the diff | In Changes: stage or unstage a part of the file, the lines with a bar at their left: the block of changed lines at the cursor, on another line the whole hunk, or the marked lines |
 | v | In the diff of Changes: mark lines from the cursor to where it moves, for Space; v again or Esc ends it. One line: v, Space |
-| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file |
+| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file. A file that can't be read, as while another program has it, is named, and the others are staged |
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
-| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later |
+| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later, also for the next time the app runs |
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one needs a force push then |
 | x | In Changes, during a merge or a rebase: abort it. It asks first |
 | c, X (Shift+x) | In Changes, during a rebase: continue it; go on without the commit it is at, which asks first |
@@ -59,6 +59,9 @@ takes the whole file, and the last line says so.
 
 With the mouse, a click selects, a second click opens and the wheel scrolls. A click on a key in the last line does what
 the key does.
+
+A branch whose upstream isn't there any more, as after it was merged and deleted on the remote, says "gone" where the
+others say how far they are from theirs.
 
 What is changed elsewhere, in an editor or another terminal, shows by itself after some two seconds, and everything
 stays in its place. In a repository where looking takes git long it is looked for less often, and not at all while git

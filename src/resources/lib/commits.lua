@@ -52,6 +52,7 @@ end
 local function pageKey() return s.ref .. "\0" .. s.search end
 
 local asked
+local afresh, fresh = false, false -- the next first page is another branch's; the one that was asked for last is
 -- The commits to go back to: once the next list is there, from a branch, from a search that found nothing.
 local returnTo, headPlace, searchPlace
 local loads = 0 -- how often the first page came: the next one belongs to it
@@ -59,7 +60,9 @@ M.page = loader.new {
     key = function() return s.view == "commits" and pageKey() or nil end,
     wait = function() return s.searching and TYPING or 0 end,
     ask = function(again)
-        local wanted = returnTo or again and currentId()
+        fresh, afresh = afresh, false
+        -- After a switch the selected commit may be in no page of the other branch: it isn't looked for.
+        local wanted = returnTo or again and not fresh and currentId()
         local function ask(count)
             asked = count
             return git:log(query { count = count }):next(function(commits)
@@ -73,10 +76,11 @@ M.page = loader.new {
     done = function(commits, again, old)
         M.more, loads = #commits >= asked, loads + 1
         local index = M.cursor.index
-        local id = again and old[index] and old[index].id or returnTo
+        local kept = again and not fresh
+        local id = kept and old[index] and old[index].id or returnTo
         returnTo = nil
         local function is(commit) return commit.id == id end
-        if again then place.keep(M.cursor, is, index) else M.cursor.find(is, 1) end
+        if kept then place.keep(M.cursor, is, index) else M.cursor.find(is, 1) end
     end,
 }
 local growing
@@ -116,6 +120,11 @@ function M.showRef(name)
 end
 
 function M.showStashes() M.showRef(STASHES) end
+
+--- HEAD is on another branch now: its commits show from their top.
+function M.startAfresh()
+    if s.ref == "" and s.search == "" then afresh = true end
+end
 
 --- A branch is gone: HEAD's commits show instead of its ones.
 function M.forget(name)

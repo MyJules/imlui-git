@@ -28,6 +28,7 @@ struct Info {
     int step = 0, steps = 0; ///< where it is: the 2nd commit of 5
     int stashes = 0;
     std::vector<std::string> remotes;
+    bool upstreamGone = false; ///< it has one by its config, which isn't there: deleted on the remote, or never fetched
     bool operator==(const Info&) const = default;
 };
 
@@ -124,6 +125,7 @@ struct Ref {
     int ahead = 0, behind = 0;
     std::int64_t time = 0; ///< its commit's
     std::string subject;
+    bool upstreamGone = false; ///< as Info's
     bool operator==(const Ref&) const = default;
 };
 
@@ -321,7 +323,8 @@ struct imlui::LuaFields<git::Info> {
         imlui::field("behind", &git::Info::behind),     imlui::field("merging", &git::Info::merging),
         imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes),
         imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
-        imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps)};
+        imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps),
+        imlui::field("upstreamGone", &git::Info::upstreamGone)};
 };
 export template <>
 struct imlui::LuaFields<git::Checkout> {
@@ -454,6 +457,7 @@ struct imlui::LuaFields<git::Ref> {
                                        imlui::field("id", &git::Ref::id),
                                        imlui::field("current", &git::Ref::current),
                                        imlui::field("upstream", &git::Ref::upstream),
+                                       imlui::field("upstreamGone", &git::Ref::upstreamGone),
                                        imlui::field("ahead", &git::Ref::ahead),
                                        imlui::field("behind", &git::Ref::behind),
                                        imlui::field("time", &git::Ref::time),

@@ -5,6 +5,7 @@ import std;
 
 import git.disk;
 import git.file_diffs;
+import git.messages;
 import git.parse;
 import git.path_text;
 import git.pick_lines;
@@ -12,11 +13,14 @@ import git.queries;
 import git.runner;
 import git.text_pieces;
 import git.types;
+import wrap.process;
 
 export namespace git {
 
-/// The files as they are on the disk, gone ones too. One in conflict is resolved, unless it has conflict markers.
-void stage(Git& git, const std::vector<std::string>& paths);
+/// Whether a file in conflict with lines as git writes them around a conflict is staged all the same.
+enum class Markers { Refuse, Allow };
+/// The files as they are on the disk, gone ones too. One in conflict is resolved.
+void stage(Git& git, const std::vector<std::string>& paths, Markers markers = Markers::Refuse);
 void unstage(Git& git, const std::vector<std::string>& paths);
 /// All but the files in conflict.
 void stageAll(Git& git);
@@ -56,6 +60,16 @@ void addFiles(Git& git, const std::vector<std::string>& names) {
                           pathspecs(names));
 }
 
+/// All of them, or `names`. One that can't be read, as while another program has it, doesn't keep the others out.
+void addAll(Git& git, const std::vector<std::string>* names = nullptr) {
+    Arguments arguments{"--literal-pathspecs", "add", "--all", "--ignore-errors"};
+    if (names) append(arguments, Arguments{"--pathspec-from-file=-", "--pathspec-file-nul"});
+    const wrap::Output output = git.change(std::move(arguments), names ? pathspecs(*names) : std::string{});
+    if (output.exitCode == 0) return;
+    const std::string said = failureText(output.out, "git add");
+    throw std::runtime_error{said.contains('\n') ? said + "\n\nThe other files are staged." : said};
+}
+
 } // namespace
 
 void resetFiles(Git& git, const std::vector<std::string>& names) {
@@ -65,12 +79,13 @@ void resetFiles(Git& git, const std::vector<std::string>& names) {
                           pathspecs(names));
 }
 
-void stage(Git& git, const std::vector<std::string>& paths) {
+void stage(Git& git, const std::vector<std::string>& paths, Markers markers) {
     const std::vector<std::string> conflicted = conflicts(git);
     std::vector<std::string> names;
     for (const std::string& path : paths) {
         names.push_back(gitPath(path));
-        if (std::ranges::contains(conflicted, names.back()) && hasMarkers(git.repository().root / pathOf(names.back())))
+        if (markers == Markers::Refuse && std::ranges::contains(conflicted, names.back()) &&
+            hasMarkers(git.repository().root / pathOf(names.back())))
             throw std::runtime_error{path + " still has conflict markers"};
     }
     addFiles(git, names);
@@ -88,14 +103,14 @@ void unstage(Git& git, const std::vector<std::string>& paths) {
 }
 
 void stageAll(Git& git) {
-    if (conflicts(git).empty()) return git.changeOrThrow({"add", "--all"});
+    if (conflicts(git).empty()) return addAll(git);
     std::vector<std::string> names;
     for (const WorkFile& file : workFiles(git, Untracked::ByFolder)) {
         if (!file.unstaged || file.unstaged == Change::Conflicted) continue;
         names.push_back(file.path);
         if (file.unstaged == Change::Renamed) names.push_back(file.oldPath);
     }
-    addFiles(git, names);
+    if (!names.empty()) addAll(git, &names);
 }
 
 void unstageAll(Git& git) {

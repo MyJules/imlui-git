@@ -172,6 +172,35 @@ void testStageNames() {
     check(runGit(repo.folder.path, {"ls-files", "--stage", "link"}).out.starts_with("120000 "), "a link");
 }
 
+/// A file that can't be read, as while another program has it, doesn't keep the others from being staged.
+void testStageBesideUnreadable() {
+    Repo repo{"stage unreadable"};
+    auto source = repo.source();
+    for (const char* name : {"a", "closed", "z"})
+        repo.write(name, "1\n");
+    repo.commit("One");
+    for (const char* name : {"a", "closed", "z", "new"})
+        repo.write(name, "2\n");
+    const fs::path closed = repo.folder.path / "closed";
+    std::string said;
+    {
+#if defined(_WIN32)
+        constexpr int shared = 0x10; // _SH_DENYRW: nobody else reads or writes it
+        const std::ifstream held{closed, std::ios::in, shared};
+#else
+        fs::permissions(closed, fs::perms::none);
+#endif
+        said = errorOf([&] { source.stageAll({}); });
+#if !defined(_WIN32)
+        fs::permissions(closed, fs::perms::owner_read | fs::perms::owner_write);
+#endif
+    }
+    check(said.contains("closed") && said.ends_with("The other files are staged."), "it says which: " + said);
+    same(status(repo), "M  a\n M closed\nA  new\nM  z", "and the others are staged");
+    source.stageAll({});
+    same(status(repo), "M  a\nM  closed\nA  new\nM  z", "once it can be read, it is too");
+}
+
 void testStageConflict() {
     Repo repo{"stage conflict"};
     auto source = repo.source();
@@ -180,6 +209,11 @@ void testStageConflict() {
     check(source.info({}).merging, "a merge is going on");
     same(status(repo), "UU f\nM  g", "a conflict");
     same(errorOf([&] { source.stage({"f"}, {}); }), "f still has conflict markers", "not resolved");
+    source.stageWithMarkers({"f"}, {});
+    same(status(repo), "M  f\nM  g", "unless that is meant: the markers may be its text");
+    check(read(repo, "f").contains("<<<<<<< "), "which stays");
+    repo.git({"checkout", "-q", "--merge", "f"});
+    same(status(repo), "UU f\nM  g", "the conflict again");
     check(errorOf([&] { source.unstage({"f"}, {}); }).contains("in conflict"), "nor unstaged");
     repo.write("new", "x\n");
     source.stageAll({});
@@ -386,6 +420,7 @@ int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {
         {"run to end", testRunToEnd},    {"stage", testStage},   {"names", testStageNames},
+        {"beside an unreadable file", testStageBesideUnreadable},
         {"conflict", testStageConflict}, {"commit", testCommit}, {"hooks", testHooks},
         {"finishing", testFinishing}};
     return runTests(tests);

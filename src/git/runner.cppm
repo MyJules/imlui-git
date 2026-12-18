@@ -57,6 +57,10 @@ public:
     /// The same for a command that talks to a remote: killed by `stop`. Output::err comes without the progress.
     wrap::Output talk(Arguments arguments, const Progress& progress, const std::stop_token& stop);
 
+    /// For git.work_tree: what tells the untracked files and folders, listed by folder, that were found to be too many
+    /// to list each. 0: they weren't.
+    std::atomic<std::size_t> manyUntracked{0};
+
 private:
     struct Found {
         std::filesystem::path program;

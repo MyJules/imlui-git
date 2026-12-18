@@ -40,6 +40,7 @@ public:
     Signs signs(std::stop_token stop) override;
 
     void stage(const std::vector<std::string>& paths, std::stop_token stop) override;
+    void stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) override;
     void unstage(const std::vector<std::string>& paths, std::stop_token stop) override;
     void stageAll(std::stop_token stop) override;
     void unstageAll(std::stop_token stop) override;
@@ -106,6 +107,9 @@ Signs GitProgram::signs(std::stop_token stop) { return signsOf(m_git, stop); }
 
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "staging", [&] { git::stage(m_git, paths); });
+}
+void GitProgram::stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) {
+    m_changes.run(stop, "staging", [&] { git::stage(m_git, paths, Markers::Allow); });
 }
 void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "unstaging", [&] { git::unstage(m_git, paths); });

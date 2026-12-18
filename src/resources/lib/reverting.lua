@@ -195,11 +195,15 @@ local function askAboutAll(plan, left, renamed)
     })
 end
 
+local waits = false -- Shift+R was pressed while the files were read again: it is done once they are there
 --- Puts back all that isn't staged or, when there is no such thing, all that is; if that is meant.
 M.all = async(function()
     if work.isTaken() then return end
     if work.doing() ~= "" then return tell.why(work.doing() .. ": wait for it") end
-    if changes.status.stale or changes.status.pending then return end -- the rows aren't what is there now
+    if changes.status.stale or changes.status.pending then -- the rows aren't what is there now
+        waits = true
+        return
+    end
     local left = {}
     for _, staged in ipairs { false, true } do
         local paths, renamed = {}, {}
@@ -219,6 +223,11 @@ M.all = async(function()
         end
     end
     if #left > 0 then tell.why("Nothing to revert." .. leftText(left)) end
+end)
+changes.onArrived(function()
+    local waited = waits
+    waits = false
+    if waited and not isOver() then M.all() end
 end)
 
 return M

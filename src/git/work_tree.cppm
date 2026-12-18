@@ -36,6 +36,31 @@ bool manyUntracked(const std::vector<WorkFile>& files) {
     return std::ranges::count(files, Change::Untracked, &WorkFile::unstaged) > maxUntracked;
 }
 
+/// What tells the untracked ones of `files` from others; never 0.
+std::size_t untrackedDigest(const std::vector<WorkFile>& files) {
+    std::string names;
+    for (const WorkFile& file : files)
+        if (file.unstaged == Change::Untracked) names += file.path + '\0';
+    return std::hash<std::string>{}(names) | 1;
+}
+
+/// What `read(untracked)` gives: with each untracked file, or by folder when those are very many. They were the last
+/// time if the folders are the same still, and aren't listed each again then: that takes git long, every time the app
+/// looks. `filesOf(listing)`: its files.
+template <class Read, class FilesOf>
+auto listing(Git& git, Read read, FilesOf filesOf) {
+    if (const std::size_t known = git.manyUntracked; known != 0)
+        if (auto byFolder = read(Untracked::ByFolder); untrackedDigest(filesOf(byFolder)) == known) return byFolder;
+    auto each = read(Untracked::Each);
+    if (!manyUntracked(filesOf(each))) {
+        git.manyUntracked = 0;
+        return each;
+    }
+    auto byFolder = read(Untracked::ByFolder);
+    git.manyUntracked = untrackedDigest(filesOf(byFolder));
+    return byFolder;
+}
+
 /// What tells a long text from another one.
 std::string digest(std::string_view text) {
     return std::format("{:x} {:x}", text.size(), std::hash<std::string_view>{}(text));
@@ -66,8 +91,10 @@ Info repositoryInfo(Git& git, const std::stop_token& stop) {
 }
 
 std::vector<WorkFile> listWorkFiles(Git& git, const std::stop_token& stop) {
-    std::vector<WorkFile> files = workFiles(git, Untracked::Each, stop);
-    if (manyUntracked(files)) files = workFiles(git, Untracked::ByFolder, stop);
+    std::vector<WorkFile> files =
+        listing(
+            git, [&](Untracked untracked) { return workFiles(git, untracked, stop); },
+            [](const std::vector<WorkFile>& all) -> const std::vector<WorkFile>& { return all; });
     for (WorkFile& file : files) {
         file.path = shownPath(file.path);
         file.oldPath = shownPath(file.oldPath);
@@ -76,15 +103,22 @@ std::vector<WorkFile> listWorkFiles(Git& git, const std::stop_token& stop) {
 }
 
 Signs signsOf(Git& git, const std::stop_token& stop) {
-    const auto status = [&](std::string_view untracked) {
-        return git.readText({"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--show-stash", "-z",
-                             "--no-renames", "--ignore-submodules=dirty",
-                             std::format("--untracked-files={}", untracked)},
-                            stop);
+    struct Said {
+        std::string text;
+        std::vector<WorkFile> files;
     };
-    std::string says = status("all");
-    std::vector<WorkFile> files = parseStatus(says).files;
-    if (manyUntracked(files)) files = parseStatus(says = status("normal")).files;
+    const auto status = [&](Untracked untracked) {
+        Said said;
+        said.text = git.readText({"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--show-stash", "-z",
+                                  "--no-renames", "--ignore-submodules=dirty",
+                                  std::format("--untracked-files={}", untracked == Untracked::Each ? "all" : "normal")},
+                                 stop);
+        said.files = parseStatus(said.text).files;
+        return said;
+    };
+    Said said = listing(git, status, [](const Said& all) -> const std::vector<WorkFile>& { return all.files; });
+    std::string says = std::move(said.text);
+    const std::vector<WorkFile> files = std::move(said.files);
 
     std::string history;
     while (says.starts_with("# ")) { // HEAD, its branch and the upstream

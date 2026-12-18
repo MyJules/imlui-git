@@ -48,7 +48,10 @@ function M.switch()
     local ref = M.cursor.item().ref
     work.run {
         doing = "Switching", movesHead = true, ask = function() return git:switchTo(ref.kind, ref.name) end,
-        done = function(name) snackbar("On " .. name) end,
+        done = function(name)
+            commits.startAfresh()
+            snackbar("On " .. name)
+        end,
         failed = tell.failure("Git couldn't switch to " .. ref.name),
     }
 end

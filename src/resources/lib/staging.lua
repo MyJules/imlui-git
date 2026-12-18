@@ -2,6 +2,7 @@
 local app = require "lib.app"
 local changes = require "lib.changes"
 local problem = require "lib.problem"
+local question = require "lib.question"
 local tell = require "lib.tell"
 local work = require "lib.work"
 
@@ -63,18 +64,45 @@ function M.verb()
     return row.staged and "unstage" or row.change == "conflicted" and "mark resolved" or "stage"
 end
 
+local MARKERS = "still has conflict markers" -- as git:stage() says it
+
+-- A file in conflict has lines as git writes them around one. They may be the file's own, as in a text about
+-- conflicts, so it can be marked as resolved all the same, if that is meant.
+local function askAboutMarkers(row, paths)
+    question.ask {
+        title = "Conflict markers are left",
+        text = ("%s %s: lines that start with <<<<<<<, ||||||| or >>>>>>>, as git writes them around a conflict.\n\n"
+            .. "Resolve it in an editor first. If these lines belong to the file, mark it resolved all the same.")
+            :format(row.path, MARKERS),
+        answers = { { text = "Mark resolved", run = function()
+            if work.isTaken() then return end
+            moving[row.key] = true
+            work.run {
+                doing = "Staging", ask = function() return git:stageWithMarkers(paths) end,
+                failed = M.failed("Git couldn't stage " .. row.path), dropped = M.dropped,
+            }
+        end } },
+    }
+end
+
 --- Stages the selected file, or unstages it.
 function M.toggle()
     local row = changes.cursor.item()
     if not M.verb() or M.isMoving(row) or work.isTaken() then return end
     local paths = M.pathsOf(row)
     if row.change == "conflicted" then moving[row.key] = true else M.goOn(row) end -- that one may have to stay
+    local failed = M.failed("Git couldn't stage " .. row.path)
     work.run(row.staged and {
         doing = "Unstaging", ask = function() return git:unstage(paths) end,
         failed = M.failed("Git couldn't unstage " .. row.path), dropped = M.dropped,
     } or {
         doing = "Staging", ask = function() return git:stage(paths) end,
-        failed = M.failed("Git couldn't stage " .. row.path), dropped = M.dropped,
+        failed = function(text)
+            if not text:find(MARKERS, 1, true) or not question.canAsk() then return failed(text) end
+            moving = {}
+            askAboutMarkers(row, paths)
+        end,
+        dropped = M.dropped,
     })
 end
 

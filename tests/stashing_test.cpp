@@ -349,7 +349,19 @@ void testBesideChanges() {
     repo.write("new", "stashed\n");
     stash(source, "", true);
     repo.write("a", lines(1, 20) + "mine\n");
+    // What an app that was killed has left: a file beside the one it was writing, and folders of copies.
+    repo.write("a.imlui_git", "left\n");
+    const fs::path own = repo.folder.path / ".git";
+    for (const char* name : {"imlui_git-old", "imlui_git-new", "other-old"})
+        fs::create_directories(own / name / "inside");
+    for (const char* name : {"imlui_git-old", "other-old"})
+        fs::last_write_time(own / name, fs::file_time_type::clock::now() - std::chrono::hours{3});
     same(unstash(source, true), "", "in other lines");
+    same(read(repo, "a.imlui_git"), "left\n", "a file that was left isn't in the way, and isn't touched");
+    fs::remove(repo.folder.path / "a.imlui_git");
+    check(!fs::exists(own / "imlui_git-old"), "an old folder of copies is removed");
+    check(fs::exists(own / "imlui_git-new") && fs::exists(own / "other-old"),
+          "not one that may be in use, nor what isn't the app's");
     same(read(repo, "a") + read(repo, "b") + read(repo, "new"), "stashed\n" + lines(1, 20) + "mine\nstashed\nstashed\n",
          "all is there");
     repo.git({"checkout", "-q", "b"});

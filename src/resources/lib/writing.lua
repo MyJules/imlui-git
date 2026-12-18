@@ -1,5 +1,6 @@
 -- The commit being written, a new one or the last one amended: its message, which stays until the commit is made, and
 -- what came of it.
+local app = require "lib.app"
 local box = require "lib.box"
 local changes = require "lib.changes"
 local format = require "lib.format"
@@ -36,6 +37,39 @@ local function turnTo(amending)
     M.amending, M.summary, M.description, prepared = amending, other.summary, other.description, other.prepared
     other = now
 end
+
+-- What was written for a new commit and not committed, by the repository's folder: it is there again the next time
+-- the app runs, also after it was quit with the box open.
+local drafts = savedState("drafts.lua", {})
+local restored = false
+
+local function root() return repo.info.value and repo.info.value.root end
+
+-- Keeps the new commit's text, whichever of the two shows; not the one git had ready, which it will have again.
+local function keepDraft()
+    local folder = root()
+    if not folder or not restored then return end
+    local now = M.amending and other or { summary = M.summary, description = M.description, prepared = prepared }
+    local untouched = now.summary == now.prepared.summary and now.description == now.prepared.description
+    if untouched or trim(now.summary .. now.description) == "" then
+        drafts[folder] = nil
+    else
+        drafts[folder] = { summary = now.summary, description = now.description }
+    end
+end
+
+-- Once, when a new commit is first written: the text of the last time.
+local function restoreDraft()
+    if restored or not root() then return end
+    restored = true
+    local draft = drafts[root()]
+    if draft and trim(M.summary .. M.description) == "" then
+        M.summary, M.description = draft.summary or "", draft.description or ""
+    end
+end
+
+watch(app.state, "box", keepDraft) -- the box was closed, or left for another one
+onQuit(keepDraft)
 
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()
@@ -105,6 +139,7 @@ function M.open()
     local obstacle = not staging.isBusy() and M.obstacle()
     if obstacle then return tell.why(obstacle) end
     turnTo(false)
+    restoreDraft()
     if isUntouched() then
         fill ""
         git:preparedMessage():next(function(text)

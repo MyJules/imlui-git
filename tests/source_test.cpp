@@ -77,6 +77,12 @@ void testParseStatus() {
     const auto fresh = git::parseStatus("# branch.oid (initial)\0# branch.head main\0"sv).info;
     check(fresh.head.empty() && fresh.branch == "main", "before the first commit");
     check(git::parseStatus("# branch.oid ab\0# branch.head (detached)\0"sv).info.branch.empty(), "a detached HEAD");
+    check(!status.info.upstreamGone && !fresh.upstreamGone, "an upstream that is there, and none");
+    check(git::parseStatus("# branch.oid ab\0# branch.head x\0# branch.upstream origin/x\0"sv).info.upstreamGone,
+          "an upstream that is gone");
+    check(!git::parseStatus("# branch.oid ab\0# branch.head x\0# branch.upstream origin/x\0# branch.ab +? -?\0"sv)
+               .info.upstreamGone,
+          "one that wasn't counted");
 }
 
 void testParseRefs() {
@@ -95,7 +101,8 @@ void testParseRefs() {
     if (refs.size() != 4) return;
     check(refs[0].name == "heads/main" && refs[0].current && refs[0].ahead == 2 && refs[0].behind == 1, "main");
     check(refs[1].name == "old" && !refs[1].current && refs[1].time == 10, "the newest first");
-    check(refs[2].upstream == "origin/x" && refs[2].ahead == 0, "an upstream that is gone");
+    check(refs[2].upstream == "origin/x" && refs[2].ahead == 0 && refs[2].upstreamGone && !refs[0].upstreamGone,
+          "an upstream that is gone");
     check(refs[3].kind == RefKind::Tag && refs[3].id == "aa" && refs[3].subject == "one" && refs[3].time == 10,
           "an annotated tag is its commit");
 }
@@ -310,6 +317,12 @@ void testUpstream() {
     check(refs.size() == 2 && refs[0].upstream == "origin/main" && refs[0].ahead == 2 && refs[0].behind == 1,
           "a branch's upstream");
     check(refs.size() == 2 && refs[1].kind == RefKind::Remote && refs[1].name == "origin/main", "the remote's branch");
+    check(!info.upstreamGone && !refs[0].upstreamGone, "which is there");
+    runGit(clones.path / "copy", {"update-ref", "-d", "refs/remotes/origin/main"});
+    const auto left = source.info({});
+    check(left.upstream == "origin/main" && left.upstreamGone, "an upstream that is gone");
+    const auto alone = source.refs({});
+    check(alone.size() == 1 && alone[0].upstreamGone, "a branch's too");
 }
 
 void testChanges() {
@@ -379,6 +392,14 @@ void testChanges() {
     for (int i = 0; i < 1001; ++i)
         repo.write(std::format("many/{}", i), "");
     same(draw(source.status({})), ".? many/\n", "very many untracked files are shown by folder");
+    const std::string signs = source.signs({}).files;
+    same(draw(source.status({})), ".? many/\n", "and again, when they weren't listed each");
+    same(source.signs({}).files, signs, "with the same signs");
+    repo.write("more/x", "");
+    same(draw(source.status({})), ".? many/\n.? more/\n", "another folder beside them");
+    fs::remove_all(repo.folder.path / "many");
+    same(draw(source.status({})), ".? more/x\n", "a few are listed each again");
+    check(source.signs({}).files != signs, "which the signs tell");
 }
 
 void testConflict() {

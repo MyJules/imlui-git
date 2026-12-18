@@ -81,8 +81,9 @@ std::vector<std::string> writeRewrites(Git& git, const Rewrites& files) {
     std::vector<std::string> failed;
     for (const auto& [path, text] : files) {
         const fs::path file = disk.pathTo(path);
+        // A name that nothing has: one that an app left when it was killed isn't in the way of the next.
         fs::path written = file;
-        written += ".imlui_git";
+        written += std::format(".imlui_git-{:08x}", std::random_device{}());
         std::error_code ec;
         try {
             if (readFile(file) != text.was || fs::exists(fs::symlink_status(written, ec))) {

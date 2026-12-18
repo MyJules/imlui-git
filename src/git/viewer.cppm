@@ -32,6 +32,7 @@ public:
     imlui::Future<LastCommit> lastCommit();
 
     imlui::Future<void> stage(std::vector<std::string> paths);
+    imlui::Future<void> stageWithMarkers(std::vector<std::string> paths);
     imlui::Future<void> unstage(std::vector<std::string> paths);
     imlui::Future<void> stageLines(std::string path, std::string stamp, std::vector<int> lines);
     imlui::Future<void> unstageLines(std::string path, std::string stamp, std::vector<int> lines);
@@ -101,6 +102,8 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("stage", &Viewer::stage, {"paths"})
         .doc("Stages files as they are on the disk, which also says that a conflict is resolved. The calls that change "
              "the repository wait for each other, and one that has begun is finished, also when the app quits.")
+        .method("stageWithMarkers", &Viewer::stageWithMarkers, {"paths"})
+        .doc("The same, also for a file in conflict that still has conflict markers, which `stage` refuses.")
         .method("unstage", &Viewer::unstage, {"paths"})
         .doc("Puts files back in the index as they were committed.")
         .method("stageLines", &Viewer::stageLines, {"path", "stamp", "lines"})
@@ -207,6 +210,10 @@ imlui::Future<LastCommit> Viewer::lastCommit() {
 imlui::Future<void> Viewer::stage(std::vector<std::string> paths) {
     return runAsync(
         [source = m_source, paths = std::move(paths)](std::stop_token stop) { source->stage(paths, stop); });
+}
+imlui::Future<void> Viewer::stageWithMarkers(std::vector<std::string> paths) {
+    return runAsync(
+        [source = m_source, paths = std::move(paths)](std::stop_token stop) { source->stageWithMarkers(paths, stop); });
 }
 imlui::Future<void> Viewer::unstage(std::vector<std::string> paths) {
     return runAsync(
