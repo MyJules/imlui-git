@@ -14,6 +14,16 @@ test("says there is nothing to commit, in the middle", function(t)
     end
 end)
 
+test("a revert that waits with nothing changed says how it goes on", function(t)
+    steps.start(t, 100, 24)
+    fake:setUnderWay("revert")
+    steps.press(t, "F3", "F5")
+    steps.says(t, "Changes, in a revert")
+    steps.says(t, "`git revert --continue` in a terminal goes on.")
+    steps.press(t, "C")
+    steps.says(t, "Nothing to commit. A revert is under way")
+end)
+
 test("there is nothing to commit", function(t)
     steps.start(t)
     steps.press(t, "F3", "Space", "A")

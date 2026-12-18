@@ -26,13 +26,21 @@ return {
             if repo.isRebasing() then
                 return ("Changes, in a rebase: commit %d of %d"):format(repo.info.value.step, repo.info.value.steps)
             end
-            return repo.isMerging() and "Changes, in a merge" or "Changes"
+            if repo.isMerging() then return "Changes, in a merge" end
+            local other = repo.underWay()
+            if other == "am" then return "Changes, in `git am`" end
+            if other == "bisect" then return "Changes, in a bisect" end
+            return other and "Changes, in a " .. other or "Changes"
         end,
         note = function() return work.doing() ~= "" and not work.isTalking() and work.doing() .. "..." or "" end,
         message = function()
             if #changes.rows() > 0 then return nil end
             if repo.isMerging() then return "The merge changes no files", "c commits it." end
             if repo.isRebasing() then return "Nothing is changed", "c continues the rebase." end
+            local other = repo.underWay()
+            if other and other ~= "bisect" then
+                return "Nothing is changed", ("`git %s --continue` in a terminal goes on."):format(other)
+            end
             return "Nothing to commit", "The work tree is clean."
         end,
     },

@@ -85,7 +85,14 @@ Pulled merge(Git& git, Pulled pulled, const std::string& other, MergeKind kind, 
     if (output.exitCode != 0) {
         if (merging(git)) pulled.files = shownPaths(conflicts(git));
         pulled.resolved = pulled.files.empty() && merging(git) && resolvedAsBefore(output.out);
-        if (pulled.files.empty() && !pulled.resolved) throw std::runtime_error{failureText(output.out, command)};
+        if (pulled.files.empty() && !pulled.resolved) {
+            if (!merging(git)) throw std::runtime_error{failureText(output.out, command)};
+            // Merged, but not committed: a key git can't sign with here, a hook that refuses. `command` again would
+            // only say that a merge is going on.
+            throw std::runtime_error{std::format("{}\n\nThe merge is made, but not committed: it waits in Changes, "
+                                                 "where c commits it and x stops it.",
+                                                 failureText(output.out, "git commit"))};
+        }
     }
     pulled.result = !pulled.files.empty() || pulled.resolved ? PullResult::Conflicts
                     : kind == MergeKind::FastForward         ? PullResult::FastForward

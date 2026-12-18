@@ -42,6 +42,10 @@ public:
                       std::function<bool(std::string_view)> take = {});
     /// All it prints; throws the error it gave.
     std::string readText(Arguments arguments, const std::stop_token& stop = {});
+    /// The one thing read() keeps git from that is worth doing now and then: files whose times have changed and
+    /// nothing else (a folder copied, a build that touched them) are compared once, and the index knows them again.
+    /// Without it every status would read each of them, every time. Runs no filter; what goes wrong is left alone.
+    void refreshIndex(const std::stop_token& stop = {});
     /// The settings that keep it from running a filter that the repository's config names.
     std::vector<std::pair<std::string, std::string>> filtersOff(const std::stop_token& stop);
 
@@ -278,7 +282,8 @@ wrap::Environment Git::withoutFilters(const std::stop_token& stop) {
 
 wrap::Output Git::read(Arguments arguments, const std::stop_token& stop, std::function<bool(std::string_view)> take) {
     const Found at = find(stop);
-    const bool readsFiles = arguments.front() == "status" || arguments.front() == "diff";
+    const bool readsFiles =
+        arguments.front() == "status" || arguments.front() == "diff" || arguments.front() == "update-index";
     Arguments all{"--no-pager", "--no-optional-locks", "--literal-pathspecs"};
     for (const std::string_view setting : settings) {
         all.emplace_back("-c");
@@ -287,6 +292,8 @@ wrap::Output Git::read(Arguments arguments, const std::stop_token& stop, std::fu
     append(all, arguments);
     return look(at, std::move(all), readsFiles ? withoutFilters(stop) : m_toLook, stop, std::move(take));
 }
+
+void Git::refreshIndex(const std::stop_token& stop) { std::ignore = read({"update-index", "-q", "--refresh"}, stop); }
 
 std::string Git::readText(Arguments arguments, const std::stop_token& stop) {
     wrap::Output output = read(std::move(arguments), stop);

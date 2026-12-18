@@ -1,5 +1,7 @@
 -- Staging and unstaging in the list of changes.
+local app = require "lib.app"
 local picking = require "lib.picking"
+local work = require "lib.work"
 local steps = require "steps"
 local s = steps.state
 
@@ -23,6 +25,24 @@ test("Space pressed again and again stages one file after the other", function(t
     steps.press(t, "Space", "Space")
     steps.saysNot(t, "Untracked")
     expect(steps.section "Staged"):contains("scratch.txt zażółć gęślą.txt")
+end)
+
+test("c right after a finds what was staged, before the list is read again", function(t)
+    steps.start(t)
+    fake:setFiles({ { path = "a.txt", oldPath = "", unstaged = "modified" } }, {})
+    steps.press(t, "F3", "F5")
+    expect(steps.section "Staged"):eq("")
+    fake:hold("status")
+    t:press("A")
+    t:frames(2)
+    t:waitUntil(function() return work.doing() == "" end, 5000, "git has staged it")
+    t:press("C")
+    t:frames(3)
+    steps.saysNot(t, "Nothing is staged")
+    expect(app.state.box):eq("commit")
+    fake:release()
+    steps.settle(t)
+    steps.says(t, "1 file on main")
 end)
 
 test("from the middle of a section it goes on below, then above", function(t)

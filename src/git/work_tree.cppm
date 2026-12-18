@@ -78,6 +78,7 @@ Info repositoryInfo(Git& git, const std::stop_token& stop) {
     info.name = root.has_filename() ? pathText(root.filename()) : info.root;
     info.merging = merging(git, stop);
     info.rebasing = rebasing(git, stop);
+    info.underWay = underWay(git, stop);
     if (info.rebasing) {
         const RebaseState state = rebaseState(git, stop);
         info.step = state.step;
@@ -131,7 +132,8 @@ Signs signsOf(Git& git, const std::stop_token& stop) {
                             stop);
     const fs::path own = git.repository(stop).own;
     std::error_code ec;
-    for (const char* state : {"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"})
+    for (const char* state : {"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer",
+                              "BISECT_LOG"})
         if (fs::exists(own / state, ec)) history += state;
     for (const char* step : {"rebase-merge/msgnum", "rebase-apply/next"}) {
         std::ifstream file{own / step, std::ios::binary};

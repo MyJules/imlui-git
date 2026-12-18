@@ -468,6 +468,18 @@ void testPublish() {
     check(r.refs() == "refs/heads/fix Fix\nrefs/heads/main One" && source.info({}).upstream == "origin/main",
           "pushed there: " + r.refs());
 
+    // A branch that follows a local one is published, and goes on following that one.
+    r.here.git({"config", "--unset", "push.default"});
+    r.here.git({"switch", "-q", "-c", "stacked", "--track", "fix"});
+    r.commit("a", "4\n", "Stacked");
+    plan = source.pushPlan({});
+    check(plan.publish && plan.target == "stacked" && plan.remote == "origin", "a local upstream: to be published");
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "which works");
+    check(r.refs().contains("refs/heads/stacked Stacked"), "it is there: " + r.refs());
+    same(r.here.git({"config", "branch.stacked.remote"}) + " " + r.here.git({"config", "branch.stacked.merge"}),
+         ". refs/heads/fix", "and its upstream is the local branch still");
+    runGit(r.up.path, {"update-ref", "-d", "refs/heads/stacked"});
+
     r.here.git({"switch", "-q", "--detach"});
     same(errorOf([&] { (void)source.pushPlan({}); }), "HEAD is on no branch", "no branch");
     Repo alone{"alone"};

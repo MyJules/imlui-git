@@ -93,7 +93,23 @@ A pull's merge with conflicts waits in Changes: resolve the files in an editor, 
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
 the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too. Where git
 resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
-for you to look at the files; so does a stash, which is kept then.
+for you to look at the files; so does a stash, which is kept then. A merge that git makes but can't commit, as with a
+key it can't sign with here, waits as well, and the message says so.
+
+What the app doesn't do itself is named when it was begun in a terminal: the title of Changes says "in a cherry-pick",
+"in a revert", "in `git am`" or "in a bisect". A cherry-pick or a revert that stopped for conflicts is resolved and
+committed here; `git cherry-pick --continue` in a terminal goes on with the rest. While `git am` applies patches nothing
+is committed here, as it would have nothing to go on with: `git am --continue` does that. Until one of the three is
+finished nothing is merged, rebased, pulled, stashed or amended.
+
+When git can't finish a stash of everything, as while another program holds an untracked file open, the stash is made
+all the same: the app says so, and what is still in Changes is in the stash too.
+
+A branch that follows a local branch (`git switch --track -c next main`) is published without that being changed.
+
+In a folder whose files were copied or touched, git reads every file again for each status, since the app keeps it from
+writing its index while it only looks. When a status is slow the app has git take note of them once (`git update-index
+--refresh`, with no filter of the repository run), at most every five minutes.
 
 A force push replaces only what the question was about. It says how many commits on the remote are replaced, and whether
 they are old versions of this branch's own or were never in it, so that somebody else may have made them; git's record

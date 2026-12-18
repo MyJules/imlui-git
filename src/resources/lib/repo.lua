@@ -35,10 +35,26 @@ function M.isMerging() return M.info.value ~= nil and M.info.value.merging end
 --- Whether a rebase waits to go on.
 function M.isRebasing() return M.info.value ~= nil and M.info.value.rebasing end
 
---- What to do first while one of the two waits, nil for nothing.
+--- What else git is in the middle of, begun in a terminal and finished there: "am", "cherry-pick", "revert" or
+--- "bisect"; nil for nothing.
+function M.underWay()
+    local info = M.info.value
+    return info ~= nil and info.underWay ~= "" and info.underWay or nil
+end
+
+--- What to do first while something waits that another change would get in the way of, nil for nothing. A bisect
+--- waits for nothing.
 function M.unfinished()
-    return M.isMerging() and "Finish the merge first: commit it or abort it."
-        or M.isRebasing() and "Finish the rebase first: in Changes c continues it, x aborts it." or nil
+    if M.isMerging() then return "Finish the merge first: commit it or abort it." end
+    if M.isRebasing() then return "Finish the rebase first: in Changes c continues it, x aborts it." end
+    local other = M.underWay()
+    if other == "am" then
+        return "`git am` is applying patches. Finish it first: `git am --continue` or `git am --abort` in a terminal."
+    elseif other == "cherry-pick" or other == "revert" then
+        return ("Finish the %s first: `git %s --continue` or `git %s --abort` in a terminal."):format(other, other,
+            other)
+    end
+    return nil
 end
 
 function M.isEmpty() return M.info.value ~= nil and M.info.value.head == "" end

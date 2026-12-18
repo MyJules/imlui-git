@@ -484,6 +484,34 @@ void testLockedFile() {
 #endif
 }
 
+/// git stores a stash and then takes the changes from the files: an untracked file it can't remove stops it between.
+void testHalfWay() {
+    Repo repo{"stash half way"};
+    auto source = repo.source();
+    repo.write("t", "1\n");
+    repo.commit("First");
+    repo.write("t", "2\n");
+    repo.write("held/u", "new\n");
+    const fs::path held = repo.folder.path / "held";
+    std::string said;
+    {
+#if defined(_WIN32)
+        const std::ifstream open{held / "u"}; // read by git, and not removed while it is open
+#else
+        fs::permissions(held, fs::perms::owner_read | fs::perms::owner_exec); // nothing is removed from it
+#endif
+        said = stash(source, "half", true);
+#if !defined(_WIN32)
+        fs::permissions(held, fs::perms::owner_all);
+#endif
+    }
+    check(said.starts_with("The stash is made, but git couldn't take all of it from the files:") &&
+              said.contains("held/u") && said.ends_with("What is still in Changes is in the stash too."),
+          "it is said that there is one: " + said);
+    same(stashes(source).size(), 1uz, "the stash is there");
+    same(read(repo, "held/u"), "new\n", "and the file too");
+}
+
 /// Ignored files that are staged, a folder in a file's place, modes, names in other letters.
 void testOddFiles() {
     Repo repo{"stash odd files"};
@@ -788,6 +816,7 @@ int main() {
                                                              {"beside changes", testBesideChanges},
                                                              {"parts left alone", testPartsLeftAlone},
                                                              {"a locked file", testLockedFile},
+                                                             {"half way", testHalfWay},
                                                              {"odd files", testOddFiles},
                                                              {"nobody", testNobody},
                                                              {"at random", testAtRandom}};

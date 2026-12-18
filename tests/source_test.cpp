@@ -8,6 +8,7 @@ import git.git_program;
 import git.messages;
 import git.parse;
 import git.path_text;
+import git.runner;
 import git.types;
 import git_testing;
 import wrap.process;
@@ -659,10 +660,75 @@ void testHostile() {
     same(draw(source.workDiff("f", false, {})), "@1,1|\n 1,1|one\n+.,2|two\n", "a change, later");
     check(snapshot(repo.folder.path) == later, "still nothing was written");
 
+    // Having git take note of the files it only thought changed writes its index, and runs nothing either.
+    const auto index = [&] { return read(repo, ".git/index"); };
+    // Another time than git knows, whatever the clock's steps are.
+    fs::last_write_time(repo.folder.path / "g", fs::file_time_type::clock::now() - std::chrono::hours{1});
+    const std::string stale = index();
+    same(draw(source.status({})), ".M f\n.? new\n", "(a status leaves the index as it is)");
+    check(index() == stale, "(it does)");
+    git::Git{repo.folder.path, testEnvironment}.refreshIndex();
+    check(index() != stale, "the index is written when that is asked for");
+    same(draw(source.status({})), ".M f\n.? new\n", "and says the same");
+
     check(!fs::exists(ran), "no program of the repository's config ran");
 
     runGit(repo.folder.path, {"diff"});
     check(fs::exists(ran), "(git itself would have run one)");
+}
+
+/// What git is in the middle of besides a merge and a rebase.
+void testUnderWay() {
+    Repo repo{"under way"};
+    auto source = repo.source();
+    const auto underWay = [&] { return source.info({}).underWay; };
+    repo.write("f", "base\n");
+    repo.commit("Base");
+    repo.git({"switch", "-q", "-c", "topic"});
+    repo.write("f", "theirs\n");
+    const std::string theirs = repo.commit("Theirs");
+    repo.write("g", "more\n");
+    const std::string more = repo.commit("More");
+    repo.git({"switch", "-q", "main"});
+    repo.write("f", "ours\n");
+    repo.commit("Ours");
+    same(underWay(), "", "nothing");
+
+    check(runGit(repo.folder.path, {"cherry-pick", theirs}).exitCode != 0, "a cherry-pick stops");
+    same(underWay(), "cherry-pick", "a cherry-pick");
+    check(!source.info({}).merging && !source.info({}).rebasing, "which is no merge and no rebase");
+    check(errorOf([&] { source.stash({git::StashPart::Everything, {}, false, ""}, {}); }).contains("cherry-pick"),
+          "nothing is stashed meanwhile");
+    repo.git({"cherry-pick", "--abort"});
+    same(underWay(), "", "aborted");
+
+    // Of two commits, between them: the first one is committed, the second one waits.
+    check(runGit(repo.folder.path, {"cherry-pick", theirs, more}).exitCode != 0, "a cherry-pick of two stops");
+    repo.write("f", "both\n");
+    repo.git({"add", "f"});
+    repo.git({"commit", "-q", "--no-edit"});
+    same(underWay(), "cherry-pick", "the second one still waits");
+    repo.git({"cherry-pick", "--continue"});
+    same(underWay(), "", "done");
+
+    check(runGit(repo.folder.path, {"revert", "--no-edit", "HEAD~2"}).exitCode != 0, "a revert stops");
+    same(underWay(), "revert", "a revert");
+    repo.git({"revert", "--abort"});
+
+    repo.git({"bisect", "start"});
+    same(underWay(), "bisect", "a bisect");
+    repo.git({"bisect", "reset"});
+
+    repo.git({"format-patch", "-q", "-1", theirs, "-o", ".git/patches"});
+    repo.git({"reset", "-q", "--hard", "HEAD~2"});
+    const std::string patch = (repo.folder.path / ".git/patches/0001-Theirs.patch").generic_string();
+    check(runGit(repo.folder.path, {"am", "-3", patch}).exitCode != 0, "git am stops");
+    same(underWay(), "am", "git am");
+    check(!source.info({}).rebasing, "which is no rebase");
+    check(errorOf([&] { source.stash({git::StashPart::Everything, {}, false, ""}, {}); }).contains("git am"),
+          "nothing is stashed meanwhile");
+    repo.git({"am", "--abort"});
+    same(underWay(), "", "aborted");
 }
 
 void testProcess() {
@@ -697,6 +763,15 @@ void testProcess() {
     enough.read = [](std::string_view) -> bool { throw std::runtime_error{"from read"}; };
     same(errorOf([&] { (void)wrap::run(enough, {}); }), "from read", "an exception goes through");
     check(Clock::now() - start < std::chrono::seconds{30}, "none was waited for");
+#if defined(_WIN32)
+    // One that crashed has a code as 0xC0000005, which is a failure for all who ask.
+    wrap::Program crashes{.file = fs::path{"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"},
+                          .arguments = {"-NoProfile", "-Command", "[Environment]::Exit(-1073741819)"},
+                          .folder = folder.path,
+                          .environment = testEnvironment};
+    same(wrap::run(crashes, {}).exitCode, wrap::crashedCode, "a crash is a failure");
+    same(wrap::runToEnd(crashes, {}, wrap::Errors::Apart).exitCode, wrap::crashedCode, "run to its end too");
+#endif
 #if !defined(_WIN32)
     // It is asked to end first, so that it can remove what it has begun, and killed only when it doesn't listen.
     const auto stopped = [&](const std::string& script) {
@@ -852,6 +927,7 @@ int main(int, char** arguments) {
         {"history", testHistory},   {"upstream", testUpstream},        {"changes", testChanges},
         {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
-        {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere}};
+        {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
+        {"under way", testUnderWay}};
     return runTests(tests);
 }

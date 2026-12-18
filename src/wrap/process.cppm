@@ -61,6 +61,10 @@ struct Output {
     bool stopped = false; ///< ended by the stop token; false when it had ended by itself before
 };
 
+/// What Output::exitCode is on Windows for a program that crashed or couldn't start (its own is as 0xC0000005, no
+/// number an exit code is compared with): SIGSEGV is 11.
+constexpr int crashedCode = 128 + 11;
+
 /// Runs `program`, without input, and waits for it alone: what it leaves running goes on. Once `stop` is requested it
 /// is ended, with all it started, and waited for: killed on Windows; elsewhere asked to end, so that it can remove
 /// what it has begun, and killed when it hasn't after a second. Throws std::runtime_error when it can't be started, and whatever
@@ -331,7 +335,8 @@ int exitCode(HANDLE process) {
     WaitForSingleObject(process, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(process, &code);
-    return static_cast<int>(code);
+    // Negative as an int, and so no failure for one who asks whether it is above 1.
+    return code > static_cast<DWORD>(std::numeric_limits<int>::max()) ? crashedCode : static_cast<int>(code);
 }
 
 #else

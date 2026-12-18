@@ -29,6 +29,9 @@ struct Info {
     int stashes = 0;
     std::vector<std::string> remotes;
     bool upstreamGone = false; ///< it has one by its config, which isn't there: deleted on the remote, or never fetched
+    /// What else git is in the middle of, begun in a terminal and finished there: "am", "cherry-pick", "revert",
+    /// "bisect"; "" for nothing.
+    std::string underWay;
     bool operator==(const Info&) const = default;
 };
 
@@ -324,7 +327,7 @@ struct imlui::LuaFields<git::Info> {
         imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes),
         imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
         imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps),
-        imlui::field("upstreamGone", &git::Info::upstreamGone)};
+        imlui::field("upstreamGone", &git::Info::upstreamGone), imlui::field("underWay", &git::Info::underWay)};
 };
 export template <>
 struct imlui::LuaFields<git::Checkout> {

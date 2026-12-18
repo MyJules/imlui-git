@@ -74,7 +74,13 @@ onQuit(keepDraft)
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()
     if changes.conflict() then return changes.conflict() end
+    local other = repo.underWay()
+    if other == "am" then return repo.unfinished() end -- a commit here would leave it with nothing to go on with
     if changes.count("Staged") > 0 or repo.isMerging() then return nil end
+    if #changes.rows() == 0 and (other == "cherry-pick" or other == "revert") then
+        return ("Nothing to commit. A %s is under way: `git %s --continue` or `git %s --skip` in a terminal goes on "
+            .. "with it."):format(other, other, other)
+    end
     if #changes.rows() == 0 then return "Nothing to commit: the work tree is clean." end
     return "Nothing is staged: Space stages a file, a all of them."
 end

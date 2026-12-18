@@ -147,7 +147,7 @@ function M.file()
     if not row or not row.path or staging.isMoving(row) or work.isTaken() then return end
     if row.change == "conflicted" then
         local way = " in an editor, then mark it with Space"
-        if repo.unfinished() then
+        if repo.isMerging() or repo.isRebasing() then
             way = (", or abort the %s with x"):format(repo.isMerging() and "merge" or "rebase")
         end
         return tell.why(("%s is in conflict: resolve it%s"):format(row.path, way))

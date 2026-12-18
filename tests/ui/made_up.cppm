@@ -113,6 +113,7 @@ private:
     std::set<std::string> m_marked;             ///< those with conflict markers
     std::set<std::string> m_apart;              ///< submodules and other repositories
     bool m_merging = false;
+    std::string m_underWay; ///< git::Info::underWay
     /// As git::GitProgram refuses when something else is checked out than the user was asked about.
     void requireCheckout(const git::Checkout& asked) const;
 
@@ -150,6 +151,8 @@ public:
     void setDiff(std::string path, std::string patch, bool staged);
     void startMerge();
     void makeStashesClash();
+    /// What was begun in a terminal: git::Info::underWay.
+    void setUnderWay(std::string what);
     /// The conflicts stashes come back with are resolved by git, as the user did before.
     void makeGitResolve();
     void removeMarkers();
@@ -339,6 +342,7 @@ git::Info Repository::info(std::stop_token stop) {
     info.root = "/work/sample";
     info.name = "sample";
     info.merging = m_merging;
+    info.underWay = m_underWay;
     if (m_step > 0) {
         info.head = idOf(head());
         info.rebasing = true;
@@ -972,6 +976,7 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("Gives a changed file these changes, none of them staged or all: \"@@ 10 title\", \" context\", "
              "\"-deleted\", \"+added\", \"\\note\" lines.")
         .method("startMerge", &Fake::startMerge)
+        .method("setUnderWay", &Fake::setUnderWay, {"what"})
         .doc("The file in conflict is from a merge, whose message git has prepared.")
         .method("makeStashesClash", &Fake::makeStashesClash)
         .method("makeGitResolve", &Fake::makeGitResolve)
@@ -1055,6 +1060,11 @@ void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_merging = true;
 }
+void Fake::setUnderWay(std::string what) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_underWay = std::move(what);
+}
+
 void Fake::makeGitResolve() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_resolving = true;

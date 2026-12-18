@@ -142,7 +142,10 @@ void push(Git& git, const PushPlan& plan, const Progress& progress, const std::s
     if (submodules.empty() && setting(git, "submodule.recurse", stop) != "true") submodules = "no";
     Arguments arguments{"push", "--progress", "--no-follow-tags",
                         std::format("--recurse-submodules={}", isOff(submodules) ? "no" : "check")};
-    if (plan.publish) arguments.emplace_back("--set-upstream");
+    // A branch that follows a local one goes on following it: that was asked for (`git switch --track`), and a pull
+    // would bring in something else from then on.
+    const bool followsLocal = setting(git, std::format("branch.{}.remote", plan.branch), stop) == ".";
+    if (plan.publish && !followsLocal) arguments.emplace_back("--set-upstream");
     // The remote replaces only the commits the user was asked about, and only by the ones asked about: of a name
     // git would take the commit it is at once the remote has answered.
     if (forced) arguments.push_back(std::format("--force-with-lease={}:{}", target, plan.there));

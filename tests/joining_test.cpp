@@ -196,6 +196,31 @@ void testOldQuestion() {
 }
 
 /// One that was started in a terminal, and stops where the user wanted it to.
+/// A merge that git makes and can't commit, as with a key it can't sign with here.
+void testNotCommitted() {
+    Repo repo{"merge not committed"};
+    auto source = repo.source();
+    repo.write("a", "base\n");
+    repo.commit("Base");
+    repo.git({"switch", "-q", "-c", "topic"});
+    repo.write("b", "theirs\n");
+    repo.commit("Theirs");
+    repo.git({"switch", "-q", "main"});
+    repo.write("c", "ours\n");
+    repo.commit("Ours");
+    repo.git({"config", "commit.gpgSign", "true"});
+    repo.git({"config", "gpg.program", "nosuchgpg"});
+    const std::string said = errorOf([&] { (void)mergeIn(source, Branch, "topic"); });
+    check(source.info({}).merging, "the merge waits");
+    same(status(repo), "A  b", "with what it brought");
+    check(said.contains("nosuchgpg") && said.contains("The merge is made, but not committed"), "which is said: " + said);
+    check(said.contains("`git commit` once in a terminal") && !said.contains("`git merge`"),
+          "with the command that goes on: " + said);
+    repo.git({"config", "commit.gpgSign", "false"});
+    repo.git({"commit", "-q", "--no-edit"});
+    check(!source.info({}).merging, "(which it does)");
+}
+
 void testOthersRebase() {
     Forked repo{false};
     auto source = repo.source();
@@ -261,6 +286,7 @@ int main() {
                                                              {"rebase conflicts", testRebaseConflicts},
                                                              {"old question", testOldQuestion},
                                                              {"another's rebase", testOthersRebase},
-                                                             {"resolved before", testResolvedBefore}};
+                                                             {"resolved before", testResolvedBefore},
+                                                             {"not committed", testNotCommitted}};
     return runTests(tests);
 }

@@ -76,8 +76,12 @@ public:
     std::string finish(const std::function<void()>& waits) { return m_changes.finish(waits); }
 
 private:
+    /// After a status that took `took`: has git take note of the files it only thought changed, if that may be why.
+    void freshen(std::chrono::steady_clock::duration took, const std::stop_token& stop);
+
     Git m_git;
     ChangeLock m_changes;
+    std::atomic<std::chrono::steady_clock::rep> m_freshened{0}; ///< when freshen() last did it; 0: never
 };
 
 } // namespace git
@@ -103,7 +107,28 @@ Diff GitProgram::workDiff(const std::string& path, bool staged, std::stop_token 
 }
 std::vector<Ref> GitProgram::refs(std::stop_token stop) { return listRefs(m_git, stop); }
 LastCommit GitProgram::lastCommit(std::stop_token stop) { return git::lastCommit(m_git, stop); }
-Signs GitProgram::signs(std::stop_token stop) { return signsOf(m_git, stop); }
+Signs GitProgram::signs(std::stop_token stop) {
+    const auto began = std::chrono::steady_clock::now();
+    Signs signs = signsOf(m_git, stop);
+    freshen(std::chrono::steady_clock::now() - began, stop);
+    return signs;
+}
+
+void GitProgram::freshen(std::chrono::steady_clock::duration took, const std::stop_token& stop) {
+    using namespace std::chrono_literals;
+    constexpr auto slow = 300ms;  // a status of a repository that git knows well is faster, of a big one too
+    constexpr auto apart = 5min; // and when that isn't why it is slow, it is seldom tried again
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    const std::chrono::steady_clock::duration last{m_freshened.load()};
+    if (took < slow || (last.count() != 0 && now - last < apart)) return;
+    m_freshened = now.count();
+    try {
+        // It writes the index, as a change does: not while one is made.
+        m_changes.runStoppable(stop, [&] { m_git.refreshIndex(stop); });
+    } catch (const std::exception&) { // stopped: the next slow one tries again
+        m_freshened = last.count();
+    }
+}
 
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "staging", [&] { git::stage(m_git, paths); });

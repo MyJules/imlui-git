@@ -34,6 +34,8 @@ export namespace git {
 /// Whether git waits for a merge's commit.
 [[nodiscard]] bool merging(Git& git, const std::stop_token& stop = {});
 [[nodiscard]] bool rebasing(Git& git, const std::stop_token& stop = {});
+/// Info::underWay.
+[[nodiscard]] std::string underWay(Git& git, const std::stop_token& stop = {});
 struct RebaseState {
     std::string branch; ///< the ref's whole name
     int step = 0, steps = 0;
@@ -156,6 +158,18 @@ bool rebasing(Git& git, const std::stop_token& stop) {
            (fs::exists(own / "rebase-apply", ec) && !fs::exists(own / "rebase-apply" / "applying", ec));
 }
 
+std::string underWay(Git& git, const std::stop_token& stop) {
+    const fs::path own = git.repository(stop).own;
+    std::error_code ec;
+    if (fs::exists(own / "rebase-apply" / "applying", ec)) return "am";
+    // Of several commits, between two of them: only the list of the others tells.
+    std::string next;
+    std::ifstream{own / "sequencer" / "todo"} >> next;
+    if (fs::exists(own / "CHERRY_PICK_HEAD", ec) || next == "pick" || next == "p") return "cherry-pick";
+    if (fs::exists(own / "REVERT_HEAD", ec) || next == "revert") return "revert";
+    return fs::exists(own / "BISECT_LOG", ec) ? "bisect" : "";
+}
+
 RebaseState rebaseState(Git& git, const std::stop_token& stop) {
     const fs::path own = git.repository(stop).own, folder = own / "rebase-merge", older = own / "rebase-apply";
     if (std::string branch = wordIn(folder / "head-name"); !branch.empty())
@@ -167,6 +181,7 @@ std::string commitToAmend(Git& git, const std::stop_token& stop) {
     const std::string head = commitAt(git, "HEAD", stop);
     if (head.empty()) throw std::runtime_error{"There is no commit yet"};
     if (merging(git, stop)) throw std::runtime_error{"A merge isn't finished: commit it first, or abort it"};
+    if (underWay(git, stop) == "am") throw std::runtime_error{"`git am` isn't finished: continue it in a terminal"};
     if (exists(git, "CHERRY_PICK_HEAD", stop))
         throw std::runtime_error{"A cherry-pick isn't finished: continue it in a terminal"};
     if (exists(git, "REVERT_HEAD", stop))

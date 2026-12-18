@@ -214,6 +214,14 @@ void testStageConflict() {
     check(read(repo, "f").contains("<<<<<<< "), "which stays");
     repo.git({"checkout", "-q", "--merge", "f"});
     same(status(repo), "UU f\nM  g", "the conflict again");
+    // As many signs as the file's conflict-marker-size says.
+    repo.write("f", "<<<<<<<<<<<< HEAD\nours\n============\ntheirs\n>>>>>>>>>>>> topic\n");
+    same(errorOf([&] { source.stage({"f"}, {}); }), "f still has conflict markers", "longer markers are markers");
+    repo.write("f", "<<<<<< six\n<<<<<<<seven and no space\n>>>>>>>\n");
+    same(errorOf([&] { source.stage({"f"}, {}); }), "", "fewer signs, or none after them, are text");
+    same(status(repo), "M  f\nM  g", "which is staged");
+    repo.git({"checkout", "-q", "--merge", "f"});
+    same(status(repo), "UU f\nM  g", "the conflict once more");
     check(errorOf([&] { source.unstage({"f"}, {}); }).contains("in conflict"), "nor unstaged");
     repo.write("new", "x\n");
     source.stageAll({});

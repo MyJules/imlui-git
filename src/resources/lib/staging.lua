@@ -140,7 +140,9 @@ function M.toggleAll()
     end
 end
 
---- Whether files are on their way.
-function M.isBusy() return next(moving) ~= nil or work.doing():find("taging") ~= nil end
+--- Whether files are on their way, or what was staged is being read again: until then the list tells the old state.
+function M.isBusy()
+    return next(moving) ~= nil or work.doing():find("taging") ~= nil or changes.status.stale or changes.status.pending
+end
 
 return M

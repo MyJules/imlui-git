@@ -44,13 +44,22 @@ namespace {
 
 namespace fs = std::filesystem;
 
+/// Whether a line starts as one git writes around a conflict: seven of a sign, or as many as the file's
+/// conflict-marker-size says, which is more for a file that has such lines of its own.
+bool isMarker(std::string_view line) {
+    constexpr std::size_t least = 7;
+    if (line.empty() || !std::string_view{"<|>"}.contains(line.front())) return false;
+    const std::size_t end = line.find_first_not_of(line.front());
+    return end != std::string_view::npos && end >= least && line[end] == ' ';
+}
+
 /// Whether a file has lines as git writes them around a conflict.
 bool hasMarkers(const fs::path& path) {
     std::error_code ec;
     if (!fs::is_regular_file(fs::symlink_status(path, ec))) return false;
     std::ifstream file{path, std::ios::binary};
     for (std::string line; std::getline(file, line);)
-        if (line.starts_with("<<<<<<< ") || line.starts_with("||||||| ") || line.starts_with(">>>>>>> ")) return true;
+        if (isMarker(line)) return true;
     return false;
 }
 

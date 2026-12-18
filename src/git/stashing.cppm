@@ -106,8 +106,15 @@ void stash(Git& git, const StashRequest& request) {
                         "stash",   "push",
                         "--quiet", request.untracked ? "--include-untracked" : "--no-include-untracked"};
     if (!request.message.empty()) arguments.push_back("--message=" + request.message);
-    git.changeOrThrow(std::move(arguments));
-    if (newestStash(git) == before) throw std::runtime_error{"There is nothing to stash"}; // no error for git
+    const wrap::Output output = git.change(std::move(arguments));
+    const bool made = newestStash(git) != before;
+    if (output.exitCode != 0 && !made) throw std::runtime_error{failureText(output.out, "git stash")};
+    // git stores the stash first, then takes the changes from the files: a file another program holds stops it there.
+    if (output.exitCode != 0)
+        throw std::runtime_error{std::format("The stash is made, but git couldn't take all of it from the files:\n\n{}"
+                                             "\n\nWhat is still in Changes is in the stash too.",
+                                             failureText(output.out, "git stash"))};
+    if (!made) throw std::runtime_error{"There is nothing to stash"}; // no error for git
 }
 
 Unstashed unstash(Git& git, const std::string& id, StashAfter after) {
