@@ -173,10 +173,10 @@ bool Disk::holdsOnly(const std::string& folder, const Names& gone) const {
 }
 
 void Disk::removeEmptyFolders(std::string_view path) const {
-    // One that has something in it isn't removed.
+    // One that has something in it isn't removed. Nor is a file or a link that has taken a folder's place.
     anyFolder(path, [&](std::string_view folder) {
         std::error_code ec;
-        return !fs::remove(pathTo(folder), ec);
+        return type(folder) != directory || !fs::remove(pathTo(folder), ec);
     });
 }
 

@@ -209,7 +209,8 @@ void requireNoConflicts(Git& git) {
 }
 
 bool nothingStaged(Git& git) {
-    return git.read({"diff", "--cached", "--quiet", "--ignore-submodules=none"}).exitCode == 0;
+    // Not by a program that the config names for diffs: with diff.trustExitCode its exit code would be the answer.
+    return git.read({"diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none"}).exitCode == 0;
 }
 
 std::vector<std::string> ignoredOf(Git& git, const std::vector<std::string>& names) {

@@ -13,7 +13,7 @@ function M.isChange(line) return line.kind == "added" or line.kind == "deleted" 
 -- About how many columns a line takes, and not less.
 local function columnsOf(text)
     local _, tabs = text:gsub("\t", "")
-    return #text + tabs * (cells.TAB - 1)
+    return cells.width(text) + tabs * (cells.TAB - 1)
 end
 
 -- How many columns the longest line takes; the highest line number; and up to each line, how many are added or deleted.

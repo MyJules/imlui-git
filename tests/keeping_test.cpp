@@ -273,6 +273,19 @@ void testUnstashKeeps() {
     fs::remove(repo.folder.path / "new");
     unstash();
     same(read(repo, "new/file"), "stashed\n", "once that is gone");
+
+    // A file that git knows, where the folder was: git can't bring the stash back, and the file isn't taken for an
+    // empty folder that it left.
+    fs::remove_all(repo.folder.path / "new");
+    repo.write(".git/info/exclude", "");
+    repo.write("docs/notes", "stashed\n");
+    source.stash(all, {});
+    repo.write("docs", "committed\n");
+    repo.commit("A file named as the folder");
+    repo.write("docs", "mine\n");
+    check(!errorOf(unstash).empty(), "a file git knows where an untracked one's folder was");
+    same(read(repo, "docs"), "mine\n", "it stays, with its change");
+    same(source.log(stashes, {}).size(), 1uz, "and so does the stash");
 }
 
 } // namespace

@@ -44,6 +44,14 @@ test("a line of tabs moves to its end", function(t)
     steps.says(t, "after the tabs")
 end)
 
+test("a line of letters that take two bytes moves to its end, and not further", function(t)
+    open(t, 9)
+    for _ = 1, 40 do t:press("RightArrow") end
+    t:frames(2)
+    steps.says(t, "кінець")
+    expect(commit.diff.column):eq(86) -- 106 letters, of which 20 stay
+end)
+
 test("the next file's diff starts at its top left", function(t)
     open(t, 1)
     steps.press(t, "PageDown", "RightArrow", "Escape", "DownArrow", "Enter")

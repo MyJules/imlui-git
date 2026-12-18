@@ -130,6 +130,26 @@ void testAmend() {
 }
 
 /// While git is in the middle of something another commit than the one that is meant could be replaced.
+/// A program that the config names for diffs isn't asked whether something is staged.
+void testDiffProgram() {
+    Repo repo{"amend diff program"};
+    auto source = repo.source();
+    repo.write("a", "1\n");
+    repo.commit("One");
+    repo.write("a", "2\n");
+    const std::string full = repo.commit("Two");
+    repo.write(".git/ran.sh", "#!/bin/sh\ntouch .git/ran\n"); // it says that nothing differs
+    repo.git({"config", "diff.external", "sh .git/ran.sh"});
+    repo.git({"config", "diff.trustExitCode", "true"});
+    repo.write("a", "1\n");
+    source.stage({"a"}, {});
+    const std::string empties = errorOf([&] { source.amend(source.lastCommit({}).id, "Nothing", {}); });
+    check(empties.contains("it empty") && source.lastCommit({}).id == full, "nothing would be left: " + empties);
+    check(!fs::exists(repo.folder.path / ".git/ran"), "the program didn't run");
+    runGit(repo.folder.path, {"diff", "--cached", "--quiet"});
+    check(fs::exists(repo.folder.path / ".git/ran"), "(git itself would have run it)");
+}
+
 void testAmendInBetween() {
     Repo repo{"amend between"};
     auto source = repo.source();
@@ -265,6 +285,7 @@ int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {{"last commit", testLastCommit},
                                                              {"amend", testAmend},
+                                                             {"a diff program", testDiffProgram},
                                                              {"in between", testAmendInBetween},
                                                              {"signs", testSigns}};
     return runTests(tests);

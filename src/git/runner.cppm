@@ -93,7 +93,7 @@ constexpr std::size_t maxTalk = 64 * 1024; ///< what is kept of the errors of a 
 /// Settings that keep git from running programs, writing, or printing by the user's taste.
 constexpr std::string_view settings[] = {
     "core.quotePath=false",
-    "core.fsmonitor=false",
+    "core.fsmonitor=", // empty: before git 2.36 "false" would be the name of a program
     "core.hooksPath=/dev/null",
     "core.abbrev=auto",
     "core.warnAmbiguousRefs=true", // a branch and a tag of one name get longer ones

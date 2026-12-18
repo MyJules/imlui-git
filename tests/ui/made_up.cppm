@@ -424,6 +424,12 @@ git::Diff Repository::commitDiff(const std::string& id, const std::string& path,
     git::Diff d = diffOf(path, n == 1 ? 20000 : 30);
     if (n == 0 && path == "src/old/legacy.cpp")
         d.lines = {{git::LineKind::Added, {}, 1, std::string(50, '\t') + "after the tabs"}};
+    if (n == 0 && path.ends_with("größe.txt")) { // two bytes a letter
+        std::string letters;
+        for (int i = 0; i < 100; ++i)
+            letters += "ж";
+        d.lines = {{git::LineKind::Added, {}, 1, letters + "кінець"}};
+    }
     d.truncated = n == 1;
     return d;
 }
