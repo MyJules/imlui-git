@@ -75,7 +75,7 @@ public:
     /// `all`: from every remote, else from the one of the branch's upstream.
     virtual void fetch(bool all, const Progress& progress, std::stop_token stop) = 0;
     /// Brings in what was fetched of the branch's upstream. `asked`: what was checked out when the user chose to merge
-    /// or to rebase, and has to be still; PullWay::Ask comes before that and doesn't look at it.
+    /// or to rebase, and has to be still; PullWay::Ask comes before that and doesn't look at it, nor does Forward.
     virtual Pulled integrate(PullWay way, const Checkout& asked, std::stop_token stop) = 0;
     virtual void abortMerge(std::stop_token stop) = 0;
     /// How far the checked out branch and another branch or tag are apart.

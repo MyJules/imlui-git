@@ -171,6 +171,29 @@ void testPull() {
     same(subjects(fresh), "Five,Four,Three,Two,One", "everything");
 }
 
+/// The pull of a folder's repositories: nothing but a fast-forward, whatever the user's config asks for.
+void testPullOnlyForward() {
+    Remote r;
+    auto source = r.here.source();
+    r.push("a", "2\n", "Two");
+    const std::string before = r.here.git({"rev-parse", "HEAD"});
+    for (const std::string_view setting : {"pull.ff", "merge.ff"}) {
+        r.here.git({"config", std::string{setting}, "false"});
+        const auto pulled = r.pull(source, PullWay::Forward);
+        check(pulled.result == PullResult::NotForward && pulled.behind == 1,
+              std::format("a merge commit is asked for by {}", setting));
+        same(r.here.git({"rev-parse", "HEAD"}), before, "and nothing is merged");
+        r.here.git({"config", "--unset", std::string{setting}});
+    }
+    check(r.pull(source, PullWay::Forward).result == PullResult::FastForward, "else it moves forward");
+    same(subjects(r.here), "Two,One", "the new commit");
+    r.push("a", "3\n", "Three");
+    r.commit("b", "mine\n", "Mine");
+    r.here.git({"config", "pull.ff", "false"});
+    check(r.pull(source, PullWay::Forward).result == PullResult::Diverged, "both sides have commits");
+    same(subjects(r.here), "Mine,Two,One", "nothing is joined");
+}
+
 void testDiverged() {
     Remote r;
     auto source = r.here.source();
@@ -687,6 +710,7 @@ int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {{"fetch", testFetch},
                                                              {"pull", testPull},
+                                                             {"pull only forward", testPullOnlyForward},
                                                              {"diverged", testDiverged},
                                                              {"long talk", testLongTalk},
                                                              {"conflicts", testConflicts},

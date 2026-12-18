@@ -192,15 +192,21 @@ struct Unstashed {
 };
 
 /// How a pull brings the upstream's commits in, once both sides have some.
-enum class PullWay { Ask, Merge, Rebase };
+enum class PullWay {
+    Ask,
+    Merge,
+    Rebase,
+    Forward ///< as Ask, and nothing but a fast-forward either: not the merge commit the user's config may ask for
+};
 enum class PullResult {
     UpToDate,
     FastForward,
     Merged,
     Rebased,
-    Diverged,       ///< both sides have commits, and the way was Ask: nothing was done
-    Conflicts,      ///< a merge with conflicts, left to be resolved
-    RebaseConflicts ///< a rebase that waits for them to be resolved
+    Diverged,        ///< both sides have commits, and the way was Ask: nothing was done
+    Conflicts,       ///< a merge with conflicts, left to be resolved
+    RebaseConflicts, ///< a rebase that waits for them to be resolved
+    NotForward       ///< the way was Forward, and the user's config asks for a merge commit: nothing was done
 };
 
 struct Pulled {
@@ -286,6 +292,7 @@ struct imlui::EnumNames<git::PullWay> {
         {git::PullWay::Ask, "ask"},
         {git::PullWay::Merge, "merge"},
         {git::PullWay::Rebase, "rebase"},
+        {git::PullWay::Forward, "forward"},
     };
 };
 export template <>
@@ -299,6 +306,7 @@ struct imlui::EnumNames<git::PullResult> {
         {git::PullResult::Diverged, "diverged"},
         {git::PullResult::Conflicts, "conflicts"},
         {git::PullResult::RebaseConflicts, "rebaseConflicts"},
+        {git::PullResult::NotForward, "notForward"},
     };
 };
 export template <>
