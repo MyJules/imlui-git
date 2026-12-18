@@ -676,6 +676,25 @@ void testProcess() {
     enough.read = [](std::string_view) -> bool { throw std::runtime_error{"from read"}; };
     same(errorOf([&] { (void)wrap::run(enough, {}); }), "from read", "an exception goes through");
     check(Clock::now() - start < std::chrono::seconds{30}, "none was waited for");
+#if !defined(_WIN32)
+    // It is asked to end first, so that it can remove what it has begun, and killed only when it doesn't listen.
+    const auto stopped = [&](const std::string& script) {
+        std::stop_source asks;
+        wrap::Program program{
+            .file = "/bin/sh", .arguments = {"-c", script}, .folder = folder.path, .environment = testEnvironment};
+        program.read = [&](std::string_view) {
+            asks.request_stop();
+            return true;
+        };
+        return wrap::run(program, asks.get_token()).stopped;
+    };
+    check(stopped("trap 'touch cleaned; trap - TERM; kill -TERM $$' TERM; echo started; sleep 60 & wait"),
+          "stopped when it is asked to end");
+    check(fs::exists(folder.path / "cleaned"), "after it has cleaned up");
+    const auto asked = Clock::now();
+    check(stopped("trap '' TERM; echo started; sleep 60"), "killed when it doesn't listen");
+    check(Clock::now() - asked < std::chrono::seconds{10}, "soon");
+#endif
     check(errorOf([&] {
               (void)wrap::run({.file = folder.path / "none.exe", .arguments = {}, .folder = {}, .environment = {}}, {});
           }).contains("none.exe"),

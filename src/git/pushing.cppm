@@ -60,6 +60,15 @@ std::optional<int> neverIn(Git& git, const std::string& branch, const std::strin
     return number;
 }
 
+/// Makes the branch that `plan` would publish follow the one it was to be: a pull can bring in what that one has.
+/// Not when the branch has an upstream already. Returns whether it does now.
+bool follow(Git& git, const PushPlan& plan, const std::stop_token& stop) {
+    const std::string key = std::format("branch.{}.", plan.branch);
+    if (!setting(git, key + "merge", stop).empty()) return false;
+    return git.change({"config", key + "remote", plan.remote}).exitCode == 0 &&
+           git.change({"config", key + "merge", std::format("{}{}", branchRefs, plan.target)}).exitCode == 0;
+}
+
 } // namespace
 
 void fetch(Git& git, FetchFrom from, const Progress& progress, const std::stop_token& stop) {
@@ -104,7 +113,10 @@ PushPlan pushPlan(Git& git, const std::stop_token& stop) {
     } else {
         plan.publish = true;
         plan.target = plan.branch;
-        std::string usual = firstLine(git.read({"config", "--get", "remote.pushDefault"}, stop).out);
+        // Where git itself would push the branch: its pushRemote, remote.pushDefault, then its upstream's remote.
+        std::string usual = pushRemote;
+        if (!std::ranges::contains(plan.remotes, usual))
+            usual = firstLine(git.read({"config", "--get", "remote.pushDefault"}, stop).out);
         if (!std::ranges::contains(plan.remotes, usual)) usual = follows ? remote : "origin";
         plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
     }
@@ -143,9 +155,14 @@ void push(Git& git, const PushPlan& plan, const Progress& progress, const std::s
                                              "nothing was pushed. Fetch, and look at it again. If it is gone "
                                              "there, `git remote prune {0}` takes it from the list.",
                                              plan.remote, plan.target)};
-    if (output.err.contains("! [rejected]"))
-        throw std::runtime_error{
-            std::format("{}/{} has commits that aren't here. Pull first.", plan.remote, plan.target)};
+    if (output.err.contains("! [rejected]")) {
+        const std::string there = std::format("{}/{}", plan.remote, plan.target);
+        if (!plan.publish || !follow(git, plan, stop))
+            throw std::runtime_error{std::format("{} has commits that aren't here. Pull first.", there)};
+        throw std::runtime_error{std::format("{0} is there already, and has commits that aren't here, so nothing was "
+                                             "pushed. It is the upstream of {1} now: pull them first.",
+                                             there, plan.branch)};
+    }
     throw std::runtime_error{failureText(output.err, "git push")};
 }
 

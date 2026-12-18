@@ -57,6 +57,9 @@ enum class Untracked { Each, ByFolder, None };
 /// Throws with a list of them when there are any.
 void requireNoConflicts(Git& git);
 [[nodiscard]] bool nothingStaged(Git& git);
+/// Whether git, in what it `said` when it stopped for conflicts, resolved some as the user did before (rerere). With
+/// none left in conflict then, it has staged them all (rerere.autoUpdate).
+[[nodiscard]] bool resolvedAsBefore(std::string_view said);
 /// Those of `names` that git is told to ignore, whether it tracks them or not.
 [[nodiscard]] std::vector<std::string> ignoredOf(Git& git, const std::vector<std::string>& names);
 
@@ -207,6 +210,8 @@ void requireNoConflicts(Git& git) {
     if (const auto files = conflicts(git); !files.empty())
         throw std::runtime_error{listed("There are unresolved conflicts:", shownPaths(files))};
 }
+
+bool resolvedAsBefore(std::string_view said) { return said.contains("using previous resolution"); }
 
 bool nothingStaged(Git& git) {
     // Not by a program that the config names for diffs: with diff.trustExitCode its exit code would be the answer.

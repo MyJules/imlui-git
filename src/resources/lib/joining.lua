@@ -17,11 +17,15 @@ function M.showConflicts(result)
     changes.show()
     app.state.changes = "files"
     changes.toFirst() -- where the conflicts are
+    local what, c = "merge", "commits"
+    if result.result == "rebaseConflicts" then what, c = "rebase", "continues" end
+    if result.resolved then
+        return tell.long(("The %s had conflicts, and git resolved them as you did before. Look at the files, then c %s.")
+            :format(what, c))
+    end
     if #result.files == 0 then
         return tell.long("The rebase has stopped: c continues it, x aborts it")
     end
-    local what, c = "merge", "commits"
-    if result.result == "rebaseConflicts" then what, c = "rebase", "continues" end
     tell.long(("The %s has conflicts in %s. Resolve them in an editor, mark each with Space, then c %s.")
         :format(what, format.count(#result.files, "file"), c))
 end

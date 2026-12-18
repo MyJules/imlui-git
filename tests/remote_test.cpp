@@ -421,6 +421,37 @@ void testPublish() {
     check(fork.refs().contains("refs/heads/topic/ünï Topic") && !r.refs().contains("topic"), "published there");
     same(source.info({}).upstream, "fork/topic/ünï", "which is its upstream now");
 
+    // The branch's own remote to push to comes before all others.
+    r.here.git({"config", "remote.pushDefault", "origin"});
+    r.here.git({"switch", "-q", "-c", "forked", "--track", "origin/main"});
+    r.here.git({"config", "branch.forked.pushRemote", "fork"});
+    plan = source.pushPlan({});
+    check(plan.publish && plan.remote == "fork" && plan.target == "forked", "the branch's pushRemote: " + plan.remote);
+    r.here.git({"switch", "-q", "topic/ünï"});
+    r.here.git({"branch", "-q", "-D", "forked"});
+
+    // A branch of this name is on the remote already, with commits that aren't here: it becomes the upstream, so
+    // that a pull can bring them in.
+    r.there.git({"switch", "-q", "-c", "shared"});
+    r.there.write("b", "theirs\n");
+    r.there.commit("Theirs");
+    r.there.git({"push", "-q", "origin", "shared"});
+    r.there.git({"switch", "-q", "main"});
+    r.here.git({"switch", "-q", "-c", "shared", "--no-track", "main"});
+    r.commit("a", "mine\n", "Mine");
+    plan = source.pushPlan({});
+    check(plan.publish && plan.remote == "origin" && plan.target == "shared", "to be published");
+    const std::string rejected = errorOf([&] { source.push(plan, quiet, {}); });
+    check(rejected.contains("origin/shared is there already") && rejected.contains("upstream of shared now"), rejected);
+    check(r.refs().contains("refs/heads/shared Theirs"), "nothing was pushed");
+    same(source.info({}).upstream, "origin/shared", "it follows that one now");
+    check(r.pull(source, PullWay::Merge).result == PullResult::Merged, "so a pull brings them in");
+    plan = source.pushPlan({});
+    check(!plan.publish && plan.target == "shared" && plan.commits == 2, "and a push takes both up");
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "which works");
+    r.here.git({"switch", "-q", "topic/ünï"});
+    runGit(r.up.path, {"update-ref", "-d", "refs/heads/shared"});
+
     // push.default and an upstream of another name.
     r.here.git({"config", "--unset", "remote.pushDefault"});
     r.here.git({"switch", "-q", "-c", "fix", "--track", "origin/main"});

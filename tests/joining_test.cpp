@@ -207,6 +207,49 @@ void testOthersRebase() {
     same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "to the end");
 }
 
+/// Conflicts that git resolves by itself, as the user did the last time (rerere.autoUpdate): it stops all the same.
+void testResolvedBefore() {
+    Forked repo{true};
+    auto source = repo.source();
+    repo.git({"config", "rerere.enabled", "true"});
+    repo.git({"config", "rerere.autoUpdate", "true"});
+    const std::string main = repo.git({"rev-parse", "main"});
+    const auto resolve = [&](std::string_view text) {
+        repo.write("a", text);
+        repo.git({"add", "a"});
+    };
+    const auto resolved = [&](const git::Pulled& pulled, std::string_view result, std::string_view text,
+                              std::string_view what) {
+        check(pulled.resolved && pulled.files.empty(), std::format("{}: resolved as before", what));
+        same(draw(pulled), std::string{result}, what);
+        same(read(repo, "a"), std::string{text}, std::format("{}: as it was resolved", what));
+        same(status(repo), "M  a", std::format("{}: and staged", what));
+    };
+
+    // The user resolves a merge, and takes it back.
+    same(draw(mergeIn(source, Branch, "topic")), "conflicts a", "a merge's conflict");
+    resolve("both\n");
+    repo.git({"commit", "-q", "--no-edit"});
+    repo.git({"reset", "-q", "--hard", main});
+    resolved(mergeIn(source, Branch, "topic"), "conflicts", "both\n", "the merge again");
+    check(source.info({}).merging, "it waits for its commit");
+    same(errorOf([&] { (void)source.makeCommit("Merged", {}); }), "", "which can be made");
+    repo.git({"reset", "-q", "--hard", main});
+
+    // The same with a rebase, at both of its commits.
+    same(draw(rebaseOnto(source, Branch, "topic")), "rebase conflicts a", "a rebase's conflict");
+    resolve("main1 on topic\n");
+    same(draw(continueRebase(source, false)), "rebase conflicts a", "and the next one");
+    resolve("main2 on topic\n");
+    same(draw(continueRebase(source, false)), "rebased", "to its end");
+    repo.git({"reset", "-q", "--hard", main});
+    resolved(rebaseOnto(source, Branch, "topic"), "rebase conflicts", "main1 on topic\n", "the rebase again");
+    check(source.info({}).rebasing, "it isn't undone");
+    resolved(continueRebase(source, false), "rebase conflicts", "main2 on topic\n", "its next commit");
+    same(draw(continueRebase(source, false)), "rebased", "and it ends");
+    same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "with all the commits");
+}
+
 } // namespace
 
 int main() {
@@ -217,6 +260,7 @@ int main() {
                                                              {"rebase", testRebase},
                                                              {"rebase conflicts", testRebaseConflicts},
                                                              {"old question", testOldQuestion},
-                                                             {"another's rebase", testOthersRebase}};
+                                                             {"another's rebase", testOthersRebase},
+                                                             {"resolved before", testResolvedBefore}};
     return runTests(tests);
 }

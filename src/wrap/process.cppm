@@ -58,11 +58,12 @@ struct Output {
     std::string out;      ///< empty with Program::read
     std::string err;      ///< its first 64 KB
     bool enough = false;  ///< killed because Program::read had enough
-    bool stopped = false; ///< killed by the stop token; false when it had ended by itself before
+    bool stopped = false; ///< ended by the stop token; false when it had ended by itself before
 };
 
 /// Runs `program`, without input, and waits for it alone: what it leaves running goes on. Once `stop` is requested it
-/// is killed, with all it started, and waited for. Throws std::runtime_error when it can't be started, and whatever
+/// is ended, with all it started, and waited for: killed on Windows; elsewhere asked to end, so that it can remove
+/// what it has begun, and killed when it hasn't after a second. Throws std::runtime_error when it can't be started, and whatever
 /// Program::read throws.
 Output run(const Program& program, const std::stop_token& stop);
 
@@ -420,11 +421,8 @@ public:
 
     /// It and what it started (a session of their own). Only before wait(): its id is another's afterwards.
     void kill() const { ::kill(-m_pid, SIGKILL); }
-    /// Until it has ended, keeping its id.
-    void waitForEnd() const {
-        siginfo_t info{};
-        while (::waitid(P_PID, static_cast<id_t>(m_pid), &info, WEXITED | WNOWAIT) != 0 && errno == EINTR) {}
-    }
+    /// Asks them to end, which leaves them the time to remove what they have begun: git's lock files.
+    void askToEnd() const { ::kill(-m_pid, SIGTERM); }
     [[nodiscard]] bool hasEnded() const {
         siginfo_t info{};
         return ::waitid(P_PID, static_cast<id_t>(m_pid), &info, WEXITED | WNOWAIT | WNOHANG) == 0 && info.si_pid != 0;
@@ -640,7 +638,16 @@ Output run(const Program& program, const std::stop_token& stop) {
     err.write.reset();
 
     {
-        const std::stop_callback onStop{stop, [&] { child.kill(); }};
+        using Clock = std::chrono::steady_clock;
+        constexpr std::chrono::milliseconds patience{1000}; // for one that was asked to end
+        const std::stop_callback onStop{stop, [&] { child.askToEnd(); }};
+        std::optional<Clock::time_point> asked;
+        // Kills what doesn't end when it is asked to. Called now and then.
+        const auto insist = [&] {
+            if (!stop.stop_requested()) return;
+            if (!asked) asked = Clock::now();
+            if (Clock::now() - *asked >= patience) child.kill();
+        };
         std::vector<char> buffer(pipeChunk);
         std::array<pollfd, 2> pipes{pollfd{.fd = out.read.get(), .events = POLLIN, .revents = 0},
                                     pollfd{.fd = err.read.get(), .events = POLLIN, .revents = 0}};
@@ -651,6 +658,7 @@ Output run(const Program& program, const std::stop_token& stop) {
         // A closed pipe's descriptor is made negative, which poll() leaves out.
         while (!output.enough && (pipes[0].fd >= 0 || pipes[1].fd >= 0)) {
             const int ready = ::poll(pipes.data(), pipes.size(), ended ? 0 : betweenLooks);
+            insist();
             if (ready < 0) {
                 if (errno == EINTR) continue;
                 fail("Can't read a program's output", errno);
@@ -676,10 +684,17 @@ Output run(const Program& program, const std::stop_token& stop) {
             }
         }
         if (output.enough) child.kill();
-        child.waitForEnd(); // `stop` still kills it here
+        constexpr std::chrono::milliseconds betweenChecks{1}; // most often it has ended with its pipes
+        while (!child.hasEnded()) { // `stop` still ends it here
+            insist();
+            std::this_thread::sleep_for(betweenChecks);
+        }
+        // What it started and has left running, as one that doesn't end when asked to.
+        if (stop.stop_requested()) child.kill();
     }
     output.exitCode = child.wait();
-    output.stopped = stop.stop_requested() && output.exitCode == killedCode;
+    constexpr int endedCode = 128 + SIGTERM; // of one that ended when it was asked to
+    output.stopped = stop.stop_requested() && (output.exitCode == killedCode || output.exitCode == endedCode);
     return output;
 }
 

@@ -363,6 +363,21 @@ void testBesideChanges() {
     same(unstash(source), "b ", "a conflict");
     same(read(repo, "a"), "stashed\n" + lines(1, 20) + "mine\n", "the other one is back all the same");
     same(stashes(source).size(), 1uz, "the stash stays");
+
+    // Git resolves the conflict as the user did before (rerere.autoUpdate), and says that it failed all the same.
+    repo.git({"config", "rerere.enabled", "true"});
+    repo.git({"config", "rerere.autoUpdate", "true"});
+    repo.git({"reset", "-q", "--hard"});
+    fs::remove(repo.folder.path / "new");
+    same(unstash(source), "b ", "the conflict again, which git sees now");
+    repo.write("b", "both\n");
+    repo.git({"rerere"});
+    repo.git({"reset", "-q", "--hard"});
+    fs::remove(repo.folder.path / "new");
+    const git::Unstashed came = source.unstash(stashes(source).at(0).id, false, {});
+    check(came.resolved && came.conflicts.empty(), "resolved as before");
+    same(read(repo, "b") + read(repo, "new"), "both\nstashed\n", "all of it is back, as it was resolved");
+    same(stashes(source).size(), 1uz, "and the stash stays, to be looked at");
 }
 
 /// What can't be done is said before anything is changed.

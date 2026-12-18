@@ -150,6 +150,11 @@ local function bring(keep)
                 changes.show()
                 app.state.changes = "files"
             end
+            if result.resolved then
+                return problem.show("The stash came back as you resolved it before",
+                    "It had conflicts, and git resolved them as you did the last time. Look at the files. The stash "
+                        .. "is kept: delete it when you are done.")
+            end
             if #result.conflicts == 0 then
                 return snackbar((keep and "Brought back, and kept: " or "Brought back: ") .. cells.clean(stash.subject))
             end

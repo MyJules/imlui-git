@@ -84,11 +84,12 @@ Pulled merge(Git& git, Pulled pulled, const std::string& other, MergeKind kind, 
                     "--no-overwrite-ignore", "--end-of-options", other});
     if (output.exitCode != 0) {
         if (merging(git)) pulled.files = shownPaths(conflicts(git));
-        if (pulled.files.empty()) throw std::runtime_error{failureText(output.out, command)};
+        pulled.resolved = pulled.files.empty() && merging(git) && resolvedAsBefore(output.out);
+        if (pulled.files.empty() && !pulled.resolved) throw std::runtime_error{failureText(output.out, command)};
     }
-    pulled.result = !pulled.files.empty()            ? PullResult::Conflicts
-                    : kind == MergeKind::FastForward ? PullResult::FastForward
-                                                     : PullResult::Merged;
+    pulled.result = !pulled.files.empty() || pulled.resolved ? PullResult::Conflicts
+                    : kind == MergeKind::FastForward         ? PullResult::FastForward
+                                                             : PullResult::Merged;
     return pulled;
 }
 
@@ -111,7 +112,9 @@ Pulled rebase(Git& git, Pulled pulled, const std::string& other, MergeCommits me
     }
     pulled.files = shownPaths(conflicts(git));
     pulled.result = PullResult::RebaseConflicts;
-    if (!pulled.files.empty()) return pulled;
+    // With rerere.autoUpdate git stops although nothing is left to resolve: the user is to look at it.
+    pulled.resolved = pulled.files.empty() && resolvedAsBefore(output.out);
+    if (!pulled.files.empty() || pulled.resolved) return pulled;
     git.changeOrThrow({"rebase", "--abort"});
     throw std::runtime_error{reason + "\n\nThe rebase was undone: all is as before."};
 }
@@ -201,7 +204,8 @@ Pulled continueRebase(Git& git, NextStep next, int step) {
     if (output.exitCode == 0 && !rebasing(git)) return pulled;
     pulled.files = shownPaths(conflicts(git));
     pulled.result = PullResult::RebaseConflicts;
-    if (output.exitCode != 0 && pulled.files.empty())
+    pulled.resolved = output.exitCode != 0 && pulled.files.empty() && rebasing(git) && resolvedAsBefore(output.out);
+    if (output.exitCode != 0 && pulled.files.empty() && !pulled.resolved)
         throw std::runtime_error{failureText(output.out, "git rebase --continue")};
     return pulled;
 }

@@ -88,12 +88,17 @@ they are resolved. In a merge nothing can be stashed, as git would forget the me
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
-the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too.
+the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too. Where git
+resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
+for you to look at the files; so does a stash, which is kept then.
 
 A force push replaces only what the question was about. It says how many commits on the remote are replaced, and whether
 they are old versions of this branch's own or were never in it, so that somebody else may have made them; git's record
 of where the branch was, the reflog, tells. When the remote has changed since it was last fetched, or the branch here
-since the question, nothing is pushed. Publishing a branch never replaces anything.
+since the question, nothing is pushed. Publishing a branch never replaces anything: when the remote has a branch of
+that name already, with commits that aren't here, nothing is pushed and that branch becomes the upstream, so that p
+brings them in first. A branch is published to the remote git itself would push it to (`pushRemote`,
+`remote.pushDefault`), which the question names.
 
 ## Install on Windows
 

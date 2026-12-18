@@ -182,6 +182,7 @@ struct StashRequest {
 /// What came of bringing a stash back.
 struct Unstashed {
     std::vector<std::string> conflicts; ///< the files in conflict; with any the stash is still there
+    bool resolved = false; ///< git resolved its conflicts as the user did before (rerere): the stash is still there
     bool operator==(const Unstashed&) const = default;
 };
 
@@ -202,6 +203,8 @@ struct Pulled {
     int ahead = 0, behind = 0;      ///< before it
     std::vector<std::string> files; ///< in conflict
     PullWay usual = PullWay::Merge; ///< what the user's config says
+    /// It has stopped as for conflicts, and git resolved them all as the user did before (rerere): `files` is empty
+    bool resolved = false;
     bool operator==(const Pulled&) const = default;
 };
 
@@ -343,7 +346,8 @@ struct imlui::LuaFields<git::StashRequest> {
 export template <>
 struct imlui::LuaFields<git::Unstashed> {
     static constexpr std::string_view name = "GitUnstashed";
-    static constexpr std::tuple fields{imlui::field("conflicts", &git::Unstashed::conflicts)};
+    static constexpr std::tuple fields{imlui::field("conflicts", &git::Unstashed::conflicts),
+                                       imlui::field("resolved", &git::Unstashed::resolved)};
 };
 export template <>
 struct imlui::LuaFields<git::Pulled> {
@@ -351,7 +355,7 @@ struct imlui::LuaFields<git::Pulled> {
     static constexpr std::tuple fields{
         imlui::field("result", &git::Pulled::result), imlui::field("ahead", &git::Pulled::ahead),
         imlui::field("behind", &git::Pulled::behind), imlui::field("files", &git::Pulled::files),
-        imlui::field("usual", &git::Pulled::usual)};
+        imlui::field("usual", &git::Pulled::usual), imlui::field("resolved", &git::Pulled::resolved)};
 };
 export template <>
 struct imlui::LuaFields<git::RevertFile> {

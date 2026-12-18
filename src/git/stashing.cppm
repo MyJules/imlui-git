@@ -145,15 +145,17 @@ Unstashed unstash(Git& git, const std::string& id, StashAfter after) {
 
     Unstashed unstashed;
     if (output.exitCode != 0) unstashed.conflicts = shownPaths(conflicts(git));
+    // With rerere.autoUpdate git says that it failed although all is back: the user is to look at it.
+    unstashed.resolved = output.exitCode != 0 && unstashed.conflicts.empty() && resolvedAsBefore(output.out);
     // These are there although the others couldn't be brought back. They weren't before, and the stash has them.
-    if (output.exitCode != 0 && unstashed.conflicts.empty())
+    if (output.exitCode != 0 && unstashed.conflicts.empty() && !unstashed.resolved)
         throw std::runtime_error{failureText(output.out + deleteFiles(git, untracked), "git stash apply")};
     if (const std::vector<std::string> failed = writeRewrites(git, rewrites); !failed.empty())
         throw std::runtime_error{
             listed("The stash is kept, as what it has of these files couldn't be written. The rest "
                    "of it is back:",
                    shownPaths(failed))};
-    if (unstashed.conflicts.empty() && after == StashAfter::Drop) dropStash(git, id);
+    if (unstashed.conflicts.empty() && !unstashed.resolved && after == StashAfter::Drop) dropStash(git, id);
     return unstashed;
 }
 
