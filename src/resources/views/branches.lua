@@ -23,7 +23,7 @@ return {
                 Text { ref.current and "*" or "", width = look.COLUMN, color = "primary" },
                 Text { ref.name, width = function() return wide() and look.columns() // 3 * look.COLUMN or "fill" end,
                        color = ref.current and "primary" or nil, style = ref.current and "titleSmall" or nil },
-                Text { format.apart(ref), width = 9 * look.COLUMN, color = look.tag, visible = ref.kind == "branch" },
+                Text { format.apart(ref), width = 9 * look.COLUMN, color = "warning", visible = ref.kind == "branch" },
                 Text { ref.subject, width = "fill", color = "onSurfaceVariant", visible = wide },
                 pieces.ago(ref.time),
             })

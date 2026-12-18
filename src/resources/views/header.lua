@@ -34,7 +34,7 @@ return Row {
             { name, bold = true },
             { detached, color = "onSurfaceVariant" },
             { cells.firstPart(repo.head(), math.max(6, room)), color = "primary", bold = true },
-            { apart ~= "" and "  " .. apart or "", color = look.tag() },
+            { apart ~= "" and "  " .. apart or "", color = "warning" },
             { info.upstream ~= "" and look.columns() >= UPSTREAM and "  " .. info.upstream or "",
               color = "onSurfaceVariant" },
         }

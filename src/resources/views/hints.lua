@@ -12,6 +12,6 @@ end
 
 return Row {
     spacing = 0, height = look.ROW,
-    Text { text = function() return news() ~= "" and (" %s "):format(news()) or "" end, color = look.tag },
+    Text { text = function() return news() ~= "" and (" %s "):format(news()) or "" end, color = "warning" },
     KeyHints { width = "fill" },
 }

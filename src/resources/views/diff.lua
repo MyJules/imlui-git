@@ -7,9 +7,7 @@ local row = require "views.row"
 
 local SIGNS = { added = "+", deleted = "-", context = " " }
 local COLORS = {
-    added = look.added, deleted = look.deleted,
-    hunk = function() return "primary" end, note = function() return "onSurfaceVariant" end,
-    context = function() return "onSurface" end,
+    added = "success", deleted = "error", hunk = "primary", note = "onSurfaceVariant", context = "onSurface",
 }
 
 -- In columns:
@@ -45,7 +43,7 @@ return function(d)
         if line.kind == "hunk" then text = text == "" and "\u{22EF}" or "\u{22EF} " .. text end
         local function spans()
             return { { d.mark and d.mark(index) or "", color = "primary" }, { numbers(line), color = "outline" },
-                     { sign and sign .. cells.from(text, d.diff.column) or text, color = color() } }
+                     { sign and sign .. cells.from(text, d.diff.column) or text, color = color } }
         end
         local content = Text { width = "fill", spans = spans }
         return d.mark and row(lines, index, { content }) or content

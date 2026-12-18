@@ -12,8 +12,6 @@ function M.switchTheme()
 end
 
 local function pair(dark, light) return function() return isDark() and dark or light end end
-M.added = pair("#9ECE6A", "#33691E")
-M.deleted = pair("#F7768E", "#B32046")
 M.tag = pair("#E0AF68", "#8A5300")
 M.remote = pair("#7DCFFF", "#00677D")
 

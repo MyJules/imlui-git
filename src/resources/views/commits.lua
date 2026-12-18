@@ -88,8 +88,8 @@ local function detailsLine(item, index)
     if item.total then
         content = Text { spans = function()
             return { { item.total == 0 and "No files changed" or format.count(item.total, "file"), bold = true },
-                     { item.added > 0 and "  +" .. item.added or "", color = look.added() },
-                     { item.deleted > 0 and "  -" .. item.deleted or "", color = look.deleted() } }
+                     { item.added > 0 and "  +" .. item.added or "", color = "success" },
+                     { item.deleted > 0 and "  -" .. item.deleted or "", color = "error" } }
         end }
     elseif item.labels then
         content = Text { spans = function() return pieces.labels(item.labels, math.huge) end, wrap = true }
