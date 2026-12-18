@@ -10,6 +10,7 @@ import git.parse;
 import git.path_text;
 import git.runner;
 import git.types;
+import git.workspace;
 import git_testing;
 import wrap.process;
 
@@ -677,6 +678,30 @@ void testHostile() {
     check(fs::exists(ran), "(git itself would have run one)");
 }
 
+/// A folder that holds repositories, and one that is in a repository itself.
+void testFolderOfRepositories() {
+    const Folder folder{"many"};
+    const auto names = [](const fs::path& in) {
+        std::string out;
+        for (const fs::path& found : git::repositoriesIn(in)) out += found.filename().string() + ",";
+        return out;
+    };
+    same(names(folder.path), "", "an empty folder has none");
+    fs::create_directories(folder.path / "Beta/.git");
+    fs::create_directories(folder.path / "Beta/src");
+    fs::create_directories(folder.path / "zeta/.git");
+    fs::create_directories(folder.path / "plain/deeper/.git"); // not right in the folder
+    fs::create_directories(folder.path / "alpha");
+    std::ofstream{folder.path / "alpha/.git"} << "gitdir: elsewhere\n"; // a worktree's, or a submodule's
+    std::ofstream{folder.path / "notes.git"} << "a file\n";
+    same(names(folder.path), "alpha,Beta,zeta,", "the folders with a .git, by name whatever the case");
+    same(names(folder.path / ""), "alpha,Beta,zeta,", "the same with a / at the folder's end");
+    same(names(folder.path / "Beta"), "", "a repository is shown alone");
+    same(names(folder.path / "Beta/src"), "", "and so is a folder in one");
+    same(names(folder.path / "plain"), "deeper,", "each folder has those right in it");
+    same(names(folder.path / "nowhere"), "", "a folder that isn't there has none");
+}
+
 /// What git is in the middle of besides a merge and a rebase.
 void testUnderWay() {
     Repo repo{"under way"};
@@ -928,6 +953,6 @@ int main(int, char** arguments) {
         {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
-        {"under way", testUnderWay}};
+        {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories}};
     return runTests(tests);
 }

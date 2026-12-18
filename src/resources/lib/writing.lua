@@ -5,6 +5,7 @@ local box = require "lib.box"
 local changes = require "lib.changes"
 local format = require "lib.format"
 local repo = require "lib.repo"
+local session = require "lib.session"
 local staging = require "lib.staging"
 local tell = require "lib.tell"
 local work = require "lib.work"
@@ -68,8 +69,8 @@ local function restoreDraft()
     end
 end
 
-watch(app.state, "box", keepDraft) -- the box was closed, or left for another one
-onQuit(keepDraft)
+session.whileOpen(watch(app.state, "box", keepDraft)) -- the box was closed, or left for another one
+session.whileOpen(onQuit(keepDraft))
 
 --- Why nothing can be committed, nil if something can.
 function M.obstacle()

@@ -12,9 +12,33 @@ branch, replacing commits on a remote, and aborting a merge or a rebase or leavi
 ```sh
 imlui_git             # the repository around the current folder
 imlui_git ~/code/app  # the one around this folder
+imlui_git ~/code      # a folder that is no repository but holds some: all of them
 ```
 
 ![The commits, with the branches and tags they are on, and what is in the selected one](docs/commits.png)
+
+## A folder of repositories
+
+A project that is made of several repositories side by side: start the app in their folder. It lists the repositories
+that are right in it, each with its branch, how far that is from its upstream, how many files are changed, and what
+waits to be finished in it (a merge, a rebase). A branch that isn't the one most of them are on has another color. On a
+wide terminal the changed files of the current one are beside the list. What is changed in one of them elsewhere shows
+by itself.
+
+| Key | Does |
+|---|---|
+| Enter | Open the repository: its Changes when it has some, else its Commits. All the keys below work in it |
+| F2, F3, F4 | Open it in Commits, Changes or Branches |
+| F1, or Esc where it has nothing else to do | In a repository: back to the list. Not while a change is being made |
+| f | Fetch in every one, a few at a time. Each line says how far it is, and then what came of it |
+| p | Pull every one whose branch only has to move forward. One whose branch and upstream both have commits is left as it is, and so is one whose changed files are in the way: its line says so, and p in the repository asks how to join them |
+| P (Shift+p) | Push every one that has new commits, and publish the branches that aren't on a remote yet. It says first what goes where in each. It never replaces commits on a remote: such a repository is named, and left for a push of its own |
+| Esc | Stop the fetch, the pull or the push |
+| F5 | Read them all again |
+| ? or F1 | Help |
+
+A fetch, a pull or a push of all goes on while a repository is open. What git said of one that failed is beside the
+list on a wide terminal.
 
 ## Keys
 
@@ -190,6 +214,9 @@ installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`,
   makes them imlui `Shortcut`s, each box has its own, and the last line is imlui's `KeyHints` (`FEATURES keyhints`), in
   the order of `lib/line.lua`.
   `lib/watching.lua` asks git now and then whether something changed, and has only that read again.
+  `lib/session.lua` has what shows: one repository (`views/repository.lua`), or the list of a folder's
+  (`views/repositories.lua`, `lib/repos.lua`, `lib/repos_keys.lua`). Each time one of them opens, the screen is built
+  anew from modules that are loaded anew, so that nothing of the repository before stays.
 - `src/git/`: the C++ behind the Lua global `git`, which `viewer.cppm` makes. It runs on worker threads.
   - `source.cppm` has the calls and `types.cppm` what they give. `git_program.cppm` answers them: it hands each one to
     the module that knows how, and makes changes one at a time (`change_lock.cppm`).
@@ -200,6 +227,8 @@ installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`,
     `part_stashing.cppm`, `branching.cppm`, `joining.cppm` (pull, merge, rebase) and `pushing.cppm` (fetch and push).
   - These keep files from being lost: `revert_ways.cppm` decides what a revert does with each file, and
     `overwriting.cppm` with `in_the_way.cppm` finds those that git would overwrite.
+  - `workspace.cppm` is the Lua global `repos`: the repositories of a folder, what their list shows of each, and the
+    fetch, pull and push of all, a few at a time. `git` is the one of them that is open.
 - `src/wrap/`: running a program and taking its output.
 - `package/`: the setup program, the zip and the Linux packages.
 
@@ -230,6 +259,7 @@ temporary folder, and the UI tests (`tests/ui/tests/`).
   there are more than 1,000.
 - The commit a search, a branch or F5 goes back to is looked for among the first 10,000.
 - A submodule shows which commit it is at, not the uncommitted work in it.
+- A folder's repositories are those right in it: not the ones deeper, and not a repository's submodules.
 - A bare repository isn't shown.
 - A name that isn't valid UTF-8 is shown with git's signs for its bytes: `caf\351`.
 - A change of a file's line ends alone shows the same text removed and added.

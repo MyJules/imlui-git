@@ -1,7 +1,6 @@
--- lib/keys.lua's keys as Shortcuts, in the window. A box over it has the keys, but for those that work in a box too:
--- the others rest from the moment it opens, before it shows.
+-- Keys as Shortcuts, in the window: lib/keys.lua's, or those of the list of repositories. A box over it has the keys,
+-- but for those that work in a box too: the others rest from the moment it opens, before it shows.
 local box = require "lib.box"
-local keys = require "lib.keys"
 local line = require "lib.line"
 
 local function enabled(key)
@@ -23,4 +22,5 @@ local function shortcut(key)
     }
 end
 
-return Repeater { model = keys.all, delegate = shortcut }
+---@param all Key[]
+return function(all) return Repeater { model = all, delegate = shortcut } end

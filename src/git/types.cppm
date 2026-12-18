@@ -247,6 +247,36 @@ struct PushPlan {
     bool operator==(const PushPlan&) const = default;
 };
 
+/// One of several repositories in a folder, as their list shows it.
+struct RepoLine {
+    std::string name;     ///< its folder's
+    bool known = false;   ///< it was read: what follows is of then
+    std::string problem;  ///< why it couldn't be read; "" when it could
+    std::string branch;   ///< "" when HEAD is detached
+    std::string head;     ///< HEAD's commit id
+    std::string upstream; ///< "" without one
+    int ahead = 0, behind = 0;
+    bool upstreamGone = false;
+    std::string waits; ///< what waits to be finished: "merge", "rebase", "am", "cherry-pick", "revert", "bisect"; ""
+    int changed = 0;   ///< files
+    int conflicts = 0; ///< of them
+    std::string doing;    ///< what is done to it now, with all of them: "Fetching", "Pulling", "Pushing"; "" for nothing
+    std::string progress; ///< how far that is: "Receiving objects: 42%"
+    std::string outcome;  ///< of the last one: "done", "left" (nothing was done, `result` says why), "failed"; ""
+    std::string result;   ///< in a few words: "3 new commits"
+    std::string detail;   ///< of a failed one: all git said
+    bool operator==(const RepoLine&) const = default;
+};
+
+/// What pushing one of several repositories would do.
+struct PushOffer {
+    int index = 0; ///< the repository's place in their list, from 1
+    std::string name;
+    PushPlan plan;
+    std::string left; ///< why it isn't pushed with the others; "" when it is
+    bool operator==(const PushOffer&) const = default;
+};
+
 } // namespace git
 
 export template <>
@@ -477,4 +507,26 @@ struct imlui::LuaFields<git::LogQuery> {
         imlui::field("ref", &git::LogQuery::ref),     imlui::field("search", &git::LogQuery::search),
         imlui::field("path", &git::LogQuery::path),   imlui::field("skip", &git::LogQuery::skip),
         imlui::field("count", &git::LogQuery::count), imlui::field("stashes", &git::LogQuery::stashes)};
+};
+export template <>
+struct imlui::LuaFields<git::RepoLine> {
+    static constexpr std::string_view name = "GitRepoLine";
+    static constexpr std::tuple fields{
+        imlui::field("name", &git::RepoLine::name),         imlui::field("known", &git::RepoLine::known),
+        imlui::field("problem", &git::RepoLine::problem),   imlui::field("branch", &git::RepoLine::branch),
+        imlui::field("head", &git::RepoLine::head),         imlui::field("upstream", &git::RepoLine::upstream),
+        imlui::field("ahead", &git::RepoLine::ahead),       imlui::field("behind", &git::RepoLine::behind),
+        imlui::field("upstreamGone", &git::RepoLine::upstreamGone), imlui::field("waits", &git::RepoLine::waits),
+        imlui::field("changed", &git::RepoLine::changed),   imlui::field("conflicts", &git::RepoLine::conflicts),
+        imlui::field("doing", &git::RepoLine::doing),       imlui::field("progress", &git::RepoLine::progress),
+        imlui::field("outcome", &git::RepoLine::outcome),   imlui::field("result", &git::RepoLine::result),
+        imlui::field("detail", &git::RepoLine::detail)};
+};
+export template <>
+struct imlui::LuaFields<git::PushOffer> {
+    static constexpr std::string_view name = "GitPushOffer";
+    static constexpr std::tuple fields{imlui::field("index", &git::PushOffer::index),
+                                       imlui::field("name", &git::PushOffer::name),
+                                       imlui::field("plan", &git::PushOffer::plan),
+                                       imlui::field("left", &git::PushOffer::left)};
 };

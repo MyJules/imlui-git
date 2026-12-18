@@ -4,6 +4,7 @@ local box = require "lib.box"
 local cells = require "lib.cells"
 local cursor = require "lib.cursor"
 local look = require "lib.look"
+local session = require "lib.session"
 
 local SETTLING = 4 -- frames in which a list that just showed may move back to where it was
 
@@ -38,14 +39,14 @@ return function(o)
     -- A text shows from its start whenever the box opens. A hidden list can't be moved, so that is done once it shows.
     local frames = 0
     local function show() frames = SETTLING end
-    watch(o.state, o.key, show)
-    watch(app.state, "box", show)
-    onFrame(function()
+    session.whileOpen(watch(o.state, o.key, show))
+    session.whileOpen(watch(app.state, "box", show))
+    session.whileOpen(onFrame(function()
         if frames > 0 and box.isOpen(o.box) and o.state[o.key] ~= "" then
             frames = frames - 1
             view.first()
         end
-    end)
+    end))
     return Column {
         spacing = 0, visible = function() return o.state[o.key] ~= "" end,
         Shortcut { "PageUp", onActivated = function() view.page(-1) end },

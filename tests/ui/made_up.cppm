@@ -88,6 +88,7 @@ private:
     git::Signs signsNow() const;
 
     const Kind m_kind;
+    std::string m_name = "sample"; ///< its folder's
     std::mutex m_mutex;
     std::condition_variable_any m_released;
     std::vector<std::string> m_calls;
@@ -161,9 +162,15 @@ public:
     void setUnmerged(int commits);
     void setReplaced(int commits, int foreign);
     void setRemotes(std::vector<std::string> names, bool hasUpstream);
+    /// One of a folder's repositories, which `of(name)` makes the one that the calls above are about.
+    void add(std::string name, std::shared_ptr<Repository> repository);
+    void of(std::string name);
+    /// How far the branch and its upstream are apart.
+    void setApart(int ahead, int behind);
 
 private:
     std::shared_ptr<Repository> m_repository;
+    std::map<std::string, std::shared_ptr<Repository>> m_named;
 };
 
 } // namespace made_up
@@ -339,8 +346,8 @@ void Repository::answer(const std::string& call, std::stop_token stop) {
 git::Info Repository::info(std::stop_token stop) {
     answer("info", stop);
     git::Info info;
-    info.root = "/work/sample";
-    info.name = "sample";
+    info.root = "/work/" + m_name;
+    info.name = m_name;
     info.merging = m_merging;
     info.underWay = m_underWay;
     if (m_step > 0) {
@@ -991,7 +998,11 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("How many commits of each branch are in no other one.")
         .method("setReplaced", &Fake::setReplaced, {"commits", "foreign"})
         .doc("How many commits a push would replace on the remote, and how many of those were never in the branch.")
-        .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"});
+        .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"})
+        .method("of", &Fake::of, {"name"})
+        .doc("In a folder of repositories: the one that the other calls are about from here on.")
+        .method("setApart", &Fake::setApart, {"ahead", "behind"})
+        .doc("How many commits only the branch has, and how many only its upstream.");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -1095,6 +1106,20 @@ void Fake::setRemotes(std::vector<std::string> names, bool hasUpstream) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_remotes = std::move(names);
     m_repository->m_hasUpstream = hasUpstream;
+}
+void Fake::add(std::string name, std::shared_ptr<Repository> repository) {
+    repository->m_name = name;
+    m_named.emplace(std::move(name), std::move(repository));
+}
+void Fake::of(std::string name) {
+    const auto found = m_named.find(name);
+    if (found == m_named.end()) throw std::runtime_error{std::format("No repository {}", name)};
+    m_repository = found->second;
+}
+void Fake::setApart(int ahead, int behind) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_ahead = ahead + static_cast<int>(m_repository->m_replaced.size()) - m_repository->m_newer;
+    m_repository->m_behind = behind;
 }
 void Fake::removeMarkers() {
     const std::scoped_lock lock{m_repository->m_mutex};

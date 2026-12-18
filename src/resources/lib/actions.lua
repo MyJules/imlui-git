@@ -7,6 +7,8 @@ local commits = require "lib.commits"
 local diff = require "lib.diff"
 local loader = require "lib.loader"
 local picking = require "lib.picking"
+local repos_list = require "lib.repos"
+local session = require "lib.session"
 local work = require "lib.work"
 
 local s = app.state
@@ -72,9 +74,9 @@ function M.backTo()
     if picking.isMarking() then return "unmark" end
     if work.isTalking() then return "stop" end
     if s[s.view] ~= app.PARTS[s.view][1] then return "back" end
-    if s.view ~= "commits" then return nil end
-    if s.search ~= "" then return "end search" end
-    return s.ref ~= "" and "back to HEAD" or nil
+    if s.view == "commits" and s.search ~= "" then return "end search" end
+    if s.view == "commits" and s.ref ~= "" then return "back to HEAD" end
+    return session.many and "repositories" or nil
 end
 
 --- One step back.
@@ -82,8 +84,10 @@ function M.back()
     if s.searching then return commits.endSearch() end
     if picking.isMarking() then return picking.endMarking() end
     if work.isTalking() then return work.stop() end
-    if app.step(-1) or s.view ~= "commits" then return end
-    if s.search ~= "" then commits.endSearch() elseif s.ref ~= "" then commits.showRef("") end
+    if app.step(-1) then return end
+    if s.view == "commits" and s.search ~= "" then return commits.endSearch() end
+    if s.view == "commits" and s.ref ~= "" then return commits.showRef("") end
+    if session.many then repos_list.back() end
 end
 
 --- The keys to the next part, or to the one before with `by` -1; round at the ends.

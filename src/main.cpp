@@ -4,6 +4,7 @@ import imlui;
 import imlui.embedded.git_app;
 import git.git_program;
 import git.viewer;
+import git.workspace;
 
 namespace {
 
@@ -17,17 +18,41 @@ std::filesystem::path folder(const std::vector<std::string>& arguments) {
     return ec ? path : absolute;
 }
 
+std::string text(const std::filesystem::path& path) {
+    const std::u8string name = path.u8string();
+    return {name.begin(), name.end()};
+}
+
+/// A folder's name, of "work/" too.
+std::string nameOf(const std::filesystem::path& folder) {
+    return text(folder.has_filename() ? folder.filename() : folder.parent_path().filename());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     imlui::EngineConfig config = imlui::defaultConfig(argc, argv, imlui::embedded::git_app::packages());
-    auto source = std::make_shared<git::GitProgram>(folder(config.scriptArguments));
+    const std::filesystem::path shown = folder(config.scriptArguments);
+    // The folder's repository, or the repositories in a folder that is none.
+    std::vector<std::shared_ptr<git::GitProgram>> programs;
+    std::vector<git::Repository> repositories;
+    for (const std::filesystem::path& inside : git::repositoriesIn(shown)) {
+        programs.push_back(std::make_shared<git::GitProgram>(inside));
+        repositories.emplace_back(nameOf(inside), programs.back());
+    }
+    if (programs.empty()) programs.push_back(std::make_shared<git::GitProgram>(shown));
     imlui::Engine engine{std::move(config)};
-    git::Viewer::install(engine, source);
+    git::Workspace::install(engine, git::Viewer::install(engine, programs.front()), nameOf(shown),
+                            std::move(repositories));
     const int exitCode = engine.run();
 
     // The terminal is the shell's again.
-    const std::string lost = source->finish([] { std::cerr << "Waiting for git to finish...\n"; });
-    if (!lost.empty()) std::println(std::cerr, "{}", lost); // on Windows `<<` would garble all but ASCII
+    bool waited = false;
+    for (const auto& program : programs) {
+        const std::string lost = program->finish([&] {
+            if (!std::exchange(waited, true)) std::cerr << "Waiting for git to finish...\n";
+        });
+        if (!lost.empty()) std::println(std::cerr, "{}", lost); // on Windows `<<` would garble all but ASCII
+    }
     return exitCode;
 }

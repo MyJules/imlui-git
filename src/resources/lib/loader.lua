@@ -1,6 +1,8 @@
 -- A value of git's that follows what the app shows: asked for again when `key()` changes, the request before it
 -- cancelled, so an old answer never replaces a newer one. The old value stays until there is a new one, or until that
 -- takes noticeable time.
+local session = require "lib.session"
+
 local NOTICEABLE = 250 -- ms
 
 local all = {}
@@ -82,6 +84,7 @@ function M.new(o)
     function l.shows() return l.value ~= nil and (l.valueKey == l.key or l.pending and not l.slow) end
 
     all[#all + 1] = l
+    session.whileOpen(stop)
     return l
 end
 

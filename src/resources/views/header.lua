@@ -5,12 +5,15 @@ local changes = require "lib.changes"
 local format = require "lib.format"
 local look = require "lib.look"
 local repo = require "lib.repo"
+local repos_list = require "lib.repos"
+local session = require "lib.session"
 
 local s = app.state
 -- In columns:
-local TABS = 38
-local NARROW = 60 -- below it the tabs are their keys alone, and the folder's name gives way to the branch
-local KEYS = 11   -- the tabs then
+local MANY = session.many -- repositories: a tab leads back to their list
+local TABS = MANY and 48 or 38
+local NARROW = MANY and 70 or 60 -- below it the tabs are their keys alone, and the folder's name gives way to the branch
+local KEYS = MANY and 15 or 11   -- the tabs then
 local UPSTREAM = 80 -- with room for its name
 
 local function tab(key, title, view, open)
@@ -49,6 +52,7 @@ return Row {
               color = "onSurfaceVariant" },
         }
     end },
+    MANY and tab("F1", "Repos", "repos", repos_list.back) or false,
     tab("F2", "Commits", "commits", function() app.show("commits") end),
     tab("F3", "Changes", "changes", changes.show),
     tab("F4", "Branches", "branches", function() app.show("branches") end),

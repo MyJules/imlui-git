@@ -14,7 +14,9 @@ local picking = require "lib.picking"
 local quitting = require "lib.quitting"
 local remote = require "lib.remote"
 local repo = require "lib.repo"
+local repos_list = require "lib.repos"
 local reverting = require "lib.reverting"
+local session = require "lib.session"
 local staging = require "lib.staging"
 local stashing = require "lib.stashing"
 local work = require "lib.work"
@@ -105,9 +107,11 @@ local PARTS = {
         { "F3", run = changes.show },
         { "F4", run = show "branches" },
         { "F5", run = actions.reload, hint = "reload", line = "reload", description = "Reload" },
-        { "Shift+Slash", run = help.show, when = notTyping, hint = "help", line = "help", typed = "? F1",
-          description = "This help" },
-        { "F1", run = help.show },
+        { "Shift+Slash", run = help.show, when = notTyping, hint = "help", line = "help",
+          typed = session.many and "?" or "? F1", description = "This help" },
+        session.many and { "F1", run = repos_list.back,
+                           description = "Back to the list of repositories; Esc too, where it has nothing else to do" }
+            or { "F1", run = help.show },
         { "F6", run = look.switchTheme, inBoxes = true, hint = themes, line = "theme", description = "Light or dark" },
         { "Ctrl+Q", "Ctrl+C", run = quitting.start, inBoxes = true, hint = quits, line = quitsAt,
           description = "Quit" },

@@ -15,11 +15,15 @@ public:
 
     /// Registers the Lua global `git`. `host`: the imlui::Engine, or a UI test's imlui::testing::TestHost.
     template <class Host>
-    static void install(Host& host, std::shared_ptr<Source> source) {
+    static std::shared_ptr<Viewer> install(Host& host, std::shared_ptr<Source> source) {
         auto viewer = std::make_shared<Viewer>();
         viewer->m_source = std::move(source);
         host.registerSingleton("git", viewer);
+        return viewer;
     }
+
+    /// Another repository from here on. What was asked of the one before is answered by it.
+    void show(std::shared_ptr<Source> source) { m_source = std::move(source); }
 
     imlui::Future<Info> info();
     imlui::Future<std::vector<Commit>> log(LogQuery query);

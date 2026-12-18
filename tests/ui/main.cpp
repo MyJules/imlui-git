@@ -5,6 +5,7 @@ import imlui.testing;
 import imlui.embedded.git_app;
 import imlui.embedded.git_ui_tests;
 import git.viewer;
+import git.workspace;
 import made_up;
 
 int main(int argc, char** argv) {
@@ -18,8 +19,21 @@ int main(int argc, char** argv) {
         for (const auto& [folder, of] : folders)
             if (host.test().starts_with(folder)) kind = of;
         auto repository = std::make_shared<made_up::Repository>(kind);
-        git::Viewer::install(host, repository);
-        host.registerSingleton("fake", std::make_shared<made_up::Fake>(repository));
+        const auto viewer = git::Viewer::install(host, repository);
+        auto fake = std::make_shared<made_up::Fake>(repository);
+        host.registerSingleton("fake", fake);
+        // A folder of repositories: `fake:of(name)` is the one the test changes.
+        std::vector<git::Repository> repositories;
+        if (host.test().starts_with("many/")) {
+            constexpr std::pair<std::string_view, made_up::Kind> inside[] = {
+                {"docs", Clean}, {"engine", Full}, {"protocol", Detached}, {"tools", Broken}, {"ui", Clean}};
+            for (const auto& [name, of] : inside) {
+                auto one = std::make_shared<made_up::Repository>(of);
+                fake->add(std::string{name}, one);
+                repositories.emplace_back(std::string{name}, std::move(one));
+            }
+        }
+        git::Workspace::install(host, viewer, "work", std::move(repositories));
         // What the last run left unfinished, in this repository and in another one.
         if (host.test().ends_with("::what the last run left unfinished is there again") ||
             host.test().ends_with("::git's message for a merge comes before the text of the last run"))

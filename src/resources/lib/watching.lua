@@ -4,6 +4,7 @@ local app = require "lib.app"
 local box = require "lib.box"
 local changes = require "lib.changes"
 local loader = require "lib.loader"
+local session = require "lib.session"
 local work = require "lib.work"
 
 local EVERY = 2000 -- ms from an answer to the next question
@@ -60,16 +61,21 @@ end
 
 function M.start()
     ask()
-    watch(work.state, "doing", function(doing)
+    session.whileOpen(function()
+        clearTimer(waiting)
+        if asking then asking:cancel() end
+        asking, waiting = nil, nil
+    end)
+    session.whileOpen(watch(work.state, "doing", function(doing)
         if doing == "" then return ask() end -- all is read again now: what the signs are with it
         own = true
         clearTimer(waiting)
         if asking then asking:cancel() end
         asking, waiting = nil, nil
-    end)
-    watch(s, "box", function()
+    end))
+    session.whileOpen(watch(s, "box", function()
         if not inQuestion() and work.doing() == "" and not asking and not waiting then ask() end
-    end)
+    end))
 end
 
 return M

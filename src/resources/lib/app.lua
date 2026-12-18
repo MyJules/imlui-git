@@ -1,5 +1,7 @@
 -- What the app shows: the view, the part of it that has the keys, the branch, the search. What git knows is read to fit
 -- it (lib/loader.lua).
+local session = require "lib.session"
+
 local M = {}
 
 -- Each view's parts, each one the details of the one before: Enter goes on to the next, Escape back.
@@ -10,7 +12,7 @@ M.PARTS = {
 }
 
 local s = state {
-    view = "commits",
+    view = session.view or "commits",
     commits = "list", changes = "files", branches = "list", -- the part of each view that has the keys
     ref = "",                       -- whose commits show; "": HEAD's
     search = "", searching = false, -- searching: while it is typed
