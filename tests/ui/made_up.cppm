@@ -101,6 +101,7 @@ private:
     std::vector<Stash> m_stashes;          ///< the newest first
     int m_stashed = 0;                     ///< ever
     bool m_clashing = false;               ///< stashes come back with conflicts
+    bool m_resolving = false;              ///< and git resolves them as the user did before
     int m_newer = 0;                       ///< commits made since the start
     std::map<int, std::string> m_messages; ///< of those made here
     std::set<int> m_replaced;              ///< by an amended one
@@ -149,6 +150,8 @@ public:
     void setDiff(std::string path, std::string patch, bool staged);
     void startMerge();
     void makeStashesClash();
+    /// The conflicts stashes come back with are resolved by git, as the user did before.
+    void makeGitResolve();
     void removeMarkers();
     void setPull(git::Pulled pulled);
     void setDistance(git::Distance distance);
@@ -762,6 +765,10 @@ git::Unstashed Repository::unstash(const std::string& id, bool keep, std::stop_t
     const std::scoped_lock lock{m_mutex};
     const Stash* stash = findStash(id);
     if (!stash) throw std::runtime_error{"That stash isn't there any more"};
+    if (m_clashing && m_resolving) {
+        m_files = {{"src/merge/both.cppm", "", {}, git::Change::Modified}};
+        return {.conflicts = {}, .resolved = true};
+    }
     if (m_clashing) {
         m_files = {{"src/merge/both.cppm", "", {}, git::Change::Conflicted}};
         return {{"src/merge/both.cppm"}};
@@ -967,6 +974,7 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("startMerge", &Fake::startMerge)
         .doc("The file in conflict is from a merge, whose message git has prepared.")
         .method("makeStashesClash", &Fake::makeStashesClash)
+        .method("makeGitResolve", &Fake::makeGitResolve)
         .doc("Stashes that are brought back have conflicts now.")
         .method("removeMarkers", &Fake::removeMarkers)
         .doc("As an editor does that resolves the conflicts.")
@@ -1047,6 +1055,11 @@ void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_merging = true;
 }
+void Fake::makeGitResolve() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_resolving = true;
+}
+
 void Fake::makeStashesClash() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_clashing = true;
