@@ -678,7 +678,8 @@ void testHostile() {
     check(fs::exists(ran), "(git itself would have run one)");
 }
 
-/// A folder that holds repositories, and one that is in a repository itself.
+/// A folder that holds repositories, one that is in a repository itself, and what a repository shares with its
+/// worktrees.
 void testFolderOfRepositories() {
     const Folder folder{"many"};
     const auto names = [](const fs::path& in) {
@@ -697,9 +698,21 @@ void testFolderOfRepositories() {
     same(names(folder.path), "alpha,Beta,zeta,", "the folders with a .git, by name whatever the case");
     same(names(folder.path / ""), "alpha,Beta,zeta,", "the same with a / at the folder's end");
     same(names(folder.path / "Beta"), "", "a repository is shown alone");
-    same(names(folder.path / "Beta/src"), "", "and so is a folder in one");
+    same(names(folder.path / "Beta/src"), "", "a folder in one without any is shown as that one");
+    fs::create_directories(folder.path / "Beta/src/inner/.git");
+    same(names(folder.path / "Beta/src"), "inner,",
+         "but one with some has them, as a home folder that is a repository");
     same(names(folder.path / "plain"), "deeper,", "each folder has those right in it");
     same(names(folder.path / "nowhere"), "", "a folder that isn't there has none");
+
+    Repo repo{"shared"}, other{"other"};
+    repo.commit("One");
+    const Folder linked{"linked"};
+    repo.git({"worktree", "add", "-q", (linked.path / "wt").generic_string()});
+    const fs::path common = git::commonFolderOf(repo.folder.path);
+    check(fs::exists(common / "HEAD") && fs::exists(common / "worktrees"), "the repository's own: " + common.string());
+    check(git::commonFolderOf(linked.path / "wt") == common, "a worktree shares it");
+    check(git::commonFolderOf(other.folder.path) != common, "another repository doesn't");
 }
 
 /// What git is in the middle of besides a merge and a rebase.

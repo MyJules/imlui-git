@@ -20,10 +20,11 @@ imlui_git ~/code      # a folder that is no repository but holds some: all of th
 ## A folder of repositories
 
 A project that is made of several repositories side by side: start the app in their folder. It lists the repositories
-that are right in it, each with its branch, how far that is from its upstream, how many files are changed, and what
-waits to be finished in it (a merge, a rebase). A branch that isn't the one most of them are on has another color. On a
-wide terminal the changed files of the current one are beside the list. What is changed in one of them elsewhere shows
-by itself.
+that are right in it, each with its branch, how far that is from its upstream ("new" for a branch that isn't on the
+remote yet, "gone" for one whose upstream was deleted there), how many files are changed and stashes kept, and what
+waits to be finished in it (a merge, a rebase). On a wide terminal the changed files of the current one are beside the
+list, or what git said of one that can't be read. What is changed in one of them elsewhere shows by itself: the app
+looks every three seconds, and less often when a look takes long, as with many repositories.
 
 | Key | Does |
 |---|---|
@@ -31,14 +32,19 @@ by itself.
 | F2, F3, F4 | Open it in Commits, Changes or Branches |
 | F1, or Esc where it has nothing else to do | In a repository: back to the list. Not while a change is being made |
 | f | Fetch in every one, a few at a time. Each line says how far it is, and then what came of it |
-| p | Pull every one whose branch only has to move forward. One whose branch and upstream both have commits is left as it is, and so is one whose changed files are in the way: its line says so, and p in the repository asks how to join them |
-| P (Shift+p) | Push every one that has new commits, and publish the branches that aren't on a remote yet. It says first what goes where in each. It never replaces commits on a remote: such a repository is named, and left for a push of its own |
-| Esc | Stop the fetch, the pull or the push |
+| p | Pull every one whose branch only has to move forward. One whose branch and upstream both have commits is left as it is, and so is one whose changes the pull would overwrite, or whose config asks for a merge commit (`pull.ff`, `merge.ff`): its line says so, and p in the repository asks how to join them |
+| P (Shift+p) | Push every one that has new commits, and publish the branches that aren't on a remote yet. It says first what goes where in each. It never replaces commits on a remote, makes a branch again that was deleted there, or publishes a branch without commits of its own: such a repository is named, and left for a push of its own |
+| Esc | Stop the fetch, the pull or the push. Until git has ended the last line says "Stopping..." |
+| h | Hide the repositories with nothing to do: clean, the same as their upstream, nothing under way, nothing that failed. Again shows them |
+| ] and [ | In a repository: the next one of the list, or the one before, in the same view |
 | F5 | Read them all again |
 | ? or F1 | Help |
 
-A fetch, a pull or a push of all goes on while a repository is open. What git said of one that failed is beside the
-list on a wide terminal.
+A fetch, a pull or a push of all goes on while a repository is open, and one of them at a time. Each line says what came
+of it ("2 new on origin/main", "up to date", "went apart"), and at the end the app counts them: "Pulled: 2 moved
+forward, 5 up to date, 1 went apart". One without a remote, or a branch to pull into, isn't counted. What git said of
+one that failed is beside the list on a wide terminal. A repository and its linked worktrees share their branches, so
+they are never fetched, pulled or pushed at the same time.
 
 ## Keys
 
@@ -259,7 +265,9 @@ temporary folder, and the UI tests (`tests/ui/tests/`).
   there are more than 1,000.
 - The commit a search, a branch or F5 goes back to is looked for among the first 10,000.
 - A submodule shows which commit it is at, not the uncommitted work in it.
-- A folder's repositories are those right in it: not the ones deeper, and not a repository's submodules.
+- A folder's repositories are those right in it: not the ones deeper, and not a repository's submodules. A folder that
+  is a repository itself is shown alone. One that is inside a repository, as a home folder with its dotfiles is, lists
+  the repositories in it, and shows that repository only when it has none.
 - A bare repository isn't shown.
 - A name that isn't valid UTF-8 is shown with git's signs for its bytes: `caf\351`.
 - A change of a file's line ends alone shows the same text removed and added.

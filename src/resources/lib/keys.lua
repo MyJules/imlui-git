@@ -198,6 +198,14 @@ local PARTS = {
           line = "branch", description = "New branch, from the selected branch or commit" },
     },
 }
+-- In a folder of repositories: the next one of the list and the one before.
+if session.many then
+    local function step(by) return function() repos_list.step(by, s.view) end end
+    local moving = PARTS[2]
+    moving[#moving + 1] = { "RightBracket", run = step(1), when = notTyping, typed = "] [",
+                            description = "The next repository of the list, or the one before, in the same view" }
+    moving[#moving + 1] = { "LeftBracket", run = step(-1), when = notTyping }
+end
 help.parts = PARTS
 
 local M = {}

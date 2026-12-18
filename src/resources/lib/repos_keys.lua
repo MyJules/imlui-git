@@ -21,16 +21,16 @@ local function open(view) return function() repos_list.open(view) end end
 local function busy() return repos_list.doing() ~= "" end
 local function free(hint) return function() return not busy() and hint end end
 local function opens() return repos_list.current() ~= nil and "open" end
+local function hides() return repos_list.state.hiding and "show all" or "hide quiet" end
 
 local function quitNow()
     repos_list.stop()
     quit()
 end
 
-local function reload()
-    repos_list.read(true)
-    snackbar "Read again"
-end
+local function reload() repos_list.read(true) end
+
+local function toggleHiding() M.cursor.to(repos_list.toggleHiding()) end
 
 ---@type { title: string, [integer]: Key }[]
 local PARTS = {
@@ -44,12 +44,15 @@ local PARTS = {
         { "Home", run = move "first", typed = "Home End", description = "First and last" },
         { "End", run = move "last" },
         { "Enter", "KeypadEnter", run = open(), hint = opens, line = "enter",
-          description = "Open the repository: its changes when it has some, else its commits" },
+          description = "Open the repository: its Changes when it has some, else its Commits" },
         { "F2", run = open "commits", typed = "F2 F3 F4",
           description = "Open the repository's Commits, Changes or Branches" },
         { "F3", run = open "changes" },
         { "F4", run = open "branches" },
         { "F5", run = reload, hint = "reload", line = "reload", description = "Read them all again" },
+        { "H", run = toggleHiding, hint = hides, line = "search",
+          description = "Hide the repositories with nothing to do: clean, the same as their upstream, nothing under "
+              .. "way and nothing that failed; again shows them" },
     },
     {
         title = "All of them",
@@ -60,7 +63,7 @@ local PARTS = {
         { "Shift+P", run = repos_list.push, hint = free "push all", line = "push",
           description = "Push every one that has new commits, and publish new branches. It asks first, and never "
               .. "replaces commits on a remote" },
-        { "Escape", run = repos_list.stop, when = busy, hint = "stop", line = "now",
+        { "Escape", run = repos_list.stop, when = repos_list.canStop, hint = "stop", line = "now",
           description = "Stop the fetch, the pull or the push" },
     },
     {

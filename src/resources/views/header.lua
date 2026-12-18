@@ -37,7 +37,9 @@ return Row {
         local narrow = look.columns() < NARROW
         local detached = info.rebasing and "rebasing " or info.branch == "" and "detached at " or ""
         local apart = info.upstream ~= "" and format.apart(info) or ""
-        local free = look.columns() - (narrow and KEYS or TABS) - cells.width(detached .. apart) - 5
+        -- Of a folder's repositories: which one of them it is, "2/10".
+        local place = MANY and look.columns() >= UPSTREAM and ("  %d/%d"):format(repos_list.place()) or ""
+        local free = look.columns() - (narrow and KEYS or TABS) - cells.width(detached .. apart .. place) - 5
         local name = cells.clean(info.name)
         -- The branch says more than the folder, which the terminal's title has too.
         if narrow then name = cells.firstPart(name, math.max(4, free - cells.width(repo.head()))) end
@@ -50,6 +52,7 @@ return Row {
             { apart ~= "" and "  " .. apart or "", color = "warning" },
             { info.upstream ~= "" and look.columns() >= UPSTREAM and "  " .. info.upstream or "",
               color = "onSurfaceVariant" },
+            { place, color = "onSurfaceVariant" },
         }
     end },
     MANY and tab("F1", "Repos", "repos", repos_list.back) or false,

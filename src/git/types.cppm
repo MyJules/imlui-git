@@ -266,11 +266,17 @@ struct RepoLine {
     std::string waits; ///< what waits to be finished: "merge", "rebase", "am", "cherry-pick", "revert", "bisect"; ""
     int changed = 0;   ///< files
     int conflicts = 0; ///< of them
-    std::string doing;    ///< what is done to it now, with all of them: "Fetching", "Pulling", "Pushing"; "" for nothing
+    std::string doing; ///< what is done to it now, with all of them: "Fetching", "Pulling", "Pushing"; "" for nothing
     std::string progress; ///< how far that is: "Receiving objects: 42%"
-    std::string outcome;  ///< of the last one: "done", "left" (nothing was done, `result` says why), "failed"; ""
-    std::string result;   ///< in a few words: "3 new commits"
-    std::string detail;   ///< of a failed one: all git said
+    /// Of the last one: "done", "left" (nothing was done, `result` says why), "failed", "none" (there was nothing to
+    /// do, as without a remote); ""
+    std::string outcome;
+    std::string result; ///< in a few words: "3 new commits"
+    std::string detail; ///< of a failed one: all git said
+    int stashes = 0;
+    bool remote = false; ///< it has a remote: a branch without an upstream isn't on it yet
+    /// What the summary of all of them counts the last one as: "moved forward", "went apart", "failed"; "" for nothing
+    std::string kind;
     bool operator==(const RepoLine&) const = default;
 };
 
@@ -528,7 +534,8 @@ struct imlui::LuaFields<git::RepoLine> {
         imlui::field("changed", &git::RepoLine::changed),   imlui::field("conflicts", &git::RepoLine::conflicts),
         imlui::field("doing", &git::RepoLine::doing),       imlui::field("progress", &git::RepoLine::progress),
         imlui::field("outcome", &git::RepoLine::outcome),   imlui::field("result", &git::RepoLine::result),
-        imlui::field("detail", &git::RepoLine::detail)};
+        imlui::field("detail", &git::RepoLine::detail),     imlui::field("stashes", &git::RepoLine::stashes),
+        imlui::field("remote", &git::RepoLine::remote),     imlui::field("kind", &git::RepoLine::kind)};
 };
 export template <>
 struct imlui::LuaFields<git::PushOffer> {

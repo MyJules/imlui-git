@@ -31,44 +31,63 @@ local function nameColumns()
     return math.min(NAME, longest)
 end
 
--- What a line says of the files: "3 changed", "3 changed, 1 conflict", "rebase, 2 conflicts", "clean".
+-- What a line says of the files: "3 changed", "3 changed, 1 conflict", "rebase, 2 conflicts", "clean"; and of the
+-- stashes, where there is room: "clean, 2 stashed".
 local function stateOf(repo)
     local conflicts = repo.conflicts > 0 and format.count(repo.conflicts, "conflict")
-    if repo.waits ~= "" then return repo.waits .. (conflicts and ", " .. conflicts or " under way"), "error" end
-    if conflicts then return ("%d changed, %s"):format(repo.changed, conflicts), "error" end
-    if repo.changed > 0 then return repo.changed .. " changed", "onSurface" end
-    return "clean", "outline"
+    local text, color = "clean", "outline"
+    if repo.waits ~= "" then
+        text, color = repo.waits .. (conflicts and ", " .. conflicts or " under way"), "error"
+    elseif conflicts then
+        text, color = ("%d changed, %s"):format(repo.changed, conflicts), "error"
+    elseif repo.changed > 0 then
+        text, color = repo.changed .. " changed", "onSurface"
+    end
+    local stashed = ("%s, %d stashed"):format(text, repo.stashes)
+    if repo.stashes > 0 and cells.width(stashed) <= STATE then text = stashed end
+    return text, color
+end
+
+-- How far its branch is from the upstream: "↑2 ↓1", "gone"; "new" for one that isn't on the remote yet.
+local function apartOf(repo)
+    if repo.remote and repo.branch ~= "" and repo.upstream == "" then return "new" end
+    return format.apart(repo)
+end
+
+-- git's words without the word for how bad it is: "fatal: not a git repository" is "not a git repository".
+local GRAVITY = { "fatal: ", "error: ", "warning: " }
+local function plain(text)
+    for _, word in ipairs(GRAVITY) do
+        if text:sub(1, #word) == word then return text:sub(#word + 1) end
+    end
+    return text
 end
 
 -- What is done to it, or what came of that.
-local OUTCOMES = { done = "success", left = "warning", failed = "error" }
+local OUTCOMES = { done = "success", left = "warning", failed = "error", none = "onSurfaceVariant" }
 local function newsOf(repo)
     if repo.doing ~= "" then
         return repo.progress ~= "" and ("%s: %s"):format(repo.doing, repo.progress) or repo.doing .. "...", "warning"
     end
-    return repo.result, OUTCOMES[repo.outcome] or "onSurfaceVariant"
-end
-
--- Whether nothing in it waits for the user.
-local function isQuiet(repo)
-    return repo.problem == "" and repo.changed == 0 and repo.ahead == 0 and repo.behind == 0 and repo.waits == ""
+    return plain(repo.result), OUTCOMES[repo.outcome] or "onSurfaceVariant"
 end
 
 local function row(repo, index)
     local function current() return cursor.index == index end
     local name = Text { cells.firstPart(cells.clean(repo.name), NAME), width = function()
         return (nameColumns() + 1) * look.COLUMN
-    end, style = "titleSmall", color = isQuiet(repo) and "onSurfaceVariant" or "onSurface" }
+    end, style = "titleSmall", color = list.isQuiet(repo) and "onSurfaceVariant" or "onSurface" }
     local content
     if not repo.known then
         content = { name, Text { "", width = "fill" } }
     elseif repo.problem ~= "" then
-        content = { name, Text { cells.clean(repo.problem), width = "fill", color = "error" } }
+        -- In a few words: what git said is beside the list.
+        local short = plain(repo.problem):match("^(.-)[:(]") or plain(repo.problem)
+        content = { name, Text { cells.clean((short:gsub("%s+$", ""))), width = "fill", color = "error" } }
     else
         local state, stateColor = stateOf(repo)
         local news, newsColor = newsOf(repo)
         local detached = repo.branch == ""
-        local usual = list.usualBranch()
         local branch = cells.clean(detached and "detached at " .. repo.head:sub(1, 8) or repo.branch)
         news = cells.clean(news)
         -- The branch and the news share what the other columns leave: the branch keeps a few columns at least.
@@ -82,10 +101,10 @@ local function row(repo, index)
             name,
             Text { width = "fill", text = function()
                 return cells.firstPart(branch, math.max(BRANCH, room() - newsColumns() - 1))
-            end, color = (detached or usual and repo.branch ~= usual) and "warning" or "primary" },
+            end, color = detached and "warning" or "primary" },
             Text { text = function() return cells.firstPart(news, newsColumns()) end, color = newsColor,
                    visible = news ~= "" },
-            Text { format.apart(repo), width = APART * look.COLUMN, color = "warning" },
+            Text { apartOf(repo), width = APART * look.COLUMN, color = "warning" },
             Text { state, width = STATE * look.COLUMN, color = stateColor },
         }
     end
@@ -125,7 +144,7 @@ local function sideRows()
         for text in (repo.detail:gsub("%s+$", "") .. "\n"):gmatch("(.-)\n") do say(text, "error") end
         out[#out + 1] = { text = "" }
     end
-    local files = list.files(list.index)
+    local files = list.files(repo)
     for _, file in ipairs(files) do out[#out + 1] = { file = file } end
     if repo.changed > #files then
         out[#out + 1] = { text = ("and %d more"):format(repo.changed - #files), color = "onSurfaceVariant" }
@@ -159,7 +178,19 @@ local function gap() return Spacer { height = look.ROW, visible = look.roomy } e
 
 local function news()
     if list.doing() == "" then return "" end
+    if list.stopping() then return " Stopping... " end
     return (" %s all... "):format(list.doing())
+end
+
+local function title()
+    local spans = {
+        { " " .. cells.clean(repos.folder) .. "  ", bold = true },
+        { (format.count(#list.all(), "repository"):gsub("ys$", "ies")), color = "onSurfaceVariant" },
+    }
+    if list.state.hiding then
+        spans[#spans + 1] = { (", %d hidden"):format(list.hidden()), color = "onSurfaceVariant" }
+    end
+    return spans
 end
 
 return Column {
@@ -167,12 +198,7 @@ return Column {
     Column {
         height = "fill", spacing = 0,
         shortcuts(keys.all),
-        Text { width = "fill", spans = function()
-            return {
-                { " " .. cells.clean(repos.folder) .. "  ", bold = true },
-                { format.count(#list.lines(), "repository"):gsub("ys$", "ies"), color = "onSurfaceVariant" },
-            }
-        end },
+        Text { width = "fill", spans = title },
         gap(),
         Row {
             spacing = look.COLUMN, height = "fill", align = "start",

@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
     std::vector<git::Repository> repositories;
     for (const std::filesystem::path& inside : git::repositoriesIn(shown)) {
         programs.push_back(std::make_shared<git::GitProgram>(inside));
-        repositories.emplace_back(nameOf(inside), programs.back());
+        repositories.emplace_back(nameOf(inside), programs.back(), inside);
     }
     if (programs.empty()) programs.push_back(std::make_shared<git::GitProgram>(shown));
     imlui::Engine engine{std::move(config)};

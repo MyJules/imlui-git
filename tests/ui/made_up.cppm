@@ -93,6 +93,7 @@ private:
     std::condition_variable_any m_released;
     std::vector<std::string> m_calls;
     std::optional<std::string> m_held, m_failing; ///< the calls that start with it
+    bool m_heldThroughStop = false;               ///< `m_held` isn't let go when the call is stopped
     std::string m_failure;
     struct Stash {
         int number;
@@ -130,6 +131,7 @@ private:
     int m_onlyThere = 0, m_foreign = 0; ///< commits a push would replace, and those of them that were never here
     std::vector<std::string> m_remotes{"origin"};
     bool m_hasUpstream = true;
+    bool m_gone = false; ///< the upstream's branch was deleted on the remote
 };
 
 /// The Lua global `fake`: what a test does to the repository.
@@ -140,6 +142,7 @@ public:
 
     std::vector<std::string> calls();
     void hold(std::string start);
+    void holdThroughStop(std::string start);
     void release();
     void fail(std::string start, std::optional<std::string> message);
     void mend();
@@ -167,6 +170,8 @@ public:
     void of(std::string name);
     /// How far the branch and its upstream are apart.
     void setApart(int ahead, int behind);
+    void setGone();
+    void addStashes(int count);
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -336,7 +341,11 @@ void Repository::answer(const std::string& call, std::stop_token stop) {
         ++m_signsAsked; // at no special time, so not among the calls
     else
         m_calls.push_back(call);
-    m_released.wait(lock, stop, [&] { return !m_held || !call.starts_with(*m_held); });
+    const auto free = [&] { return !m_held || !call.starts_with(*m_held); };
+    if (m_heldThroughStop)
+        m_released.wait(lock, free);
+    else
+        m_released.wait(lock, stop, free);
     if (stop.stop_requested()) throw std::runtime_error{"stopped"};
     if (m_kind == Kind::Broken)
         throw std::runtime_error{"fatal: not a git repository (or any of the parent directories): .git"};
@@ -373,6 +382,7 @@ git::Info Repository::info(std::stop_token stop) {
     if (!m_branch.empty()) info.branch = m_branch;
     if (!m_hasUpstream || !m_branch.empty()) return info;
     info.upstream = "origin/main";
+    info.upstreamGone = m_gone;
     info.ahead = ahead();
     info.behind = m_behind;
     return info;
@@ -807,9 +817,9 @@ void Repository::fetch(bool all, const git::Progress& progress, std::stop_token 
 }
 
 git::Pulled Repository::integrate(git::PullWay way, const git::Checkout& asked, std::stop_token stop) {
-    constexpr std::array names{"ask", "merge", "rebase"};
+    constexpr std::array names{"ask", "merge", "rebase", "forward"};
     answer(std::format("integrate {}", names[static_cast<std::size_t>(way)]), stop);
-    if (way != git::PullWay::Ask) requireCheckout(asked);
+    if (way == git::PullWay::Merge || way == git::PullWay::Rebase) requireCheckout(asked);
     const std::scoped_lock lock{m_mutex};
     git::Pulled pulled = m_pull;
     using enum git::PullResult;
@@ -819,7 +829,7 @@ git::Pulled Repository::integrate(git::PullWay way, const git::Checkout& asked, 
         pulled.result = pulled.files.empty() ? Rebased : RebaseConflicts;
     if (pulled.result == Conflicts || pulled.result == RebaseConflicts)
         leaveConflicts(pulled);
-    else if (pulled.result != Diverged)
+    else if (pulled.result != Diverged && pulled.result != NotForward)
         m_behind = 0;
     return pulled;
 }
@@ -964,6 +974,8 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("What was asked since the last calls().")
         .method("hold", &Fake::hold, {"start"})
         .doc("Keeps back the answers of these calls.")
+        .method("holdThroughStop", &Fake::holdThroughStop, {"start"})
+        .doc("The same, also once they are stopped: as git that takes a while to end.")
         .method("release", &Fake::release)
         .method("fail", &Fake::fail, {"start", "message"})
         .doc("Makes these calls fail, with a message of git's without one.")
@@ -1002,7 +1014,11 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("of", &Fake::of, {"name"})
         .doc("In a folder of repositories: the one that the other calls are about from here on.")
         .method("setApart", &Fake::setApart, {"ahead", "behind"})
-        .doc("How many commits only the branch has, and how many only its upstream.");
+        .doc("How many commits only the branch has, and how many only its upstream.")
+        .method("setGone", &Fake::setGone)
+        .doc("The upstream's branch is deleted on the remote.")
+        .method("addStashes", &Fake::addStashes, {"count"})
+        .doc("Stashes of nothing, as if they were made elsewhere.");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -1012,6 +1028,12 @@ std::vector<std::string> Fake::calls() {
 void Fake::hold(std::string start) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_held = std::move(start);
+    m_repository->m_heldThroughStop = false;
+}
+void Fake::holdThroughStop(std::string start) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_held = std::move(start);
+    m_repository->m_heldThroughStop = true;
 }
 void Fake::release() {
     {
@@ -1120,6 +1142,16 @@ void Fake::setApart(int ahead, int behind) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_ahead = ahead + static_cast<int>(m_repository->m_replaced.size()) - m_repository->m_newer;
     m_repository->m_behind = behind;
+}
+void Fake::setGone() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_gone = true;
+}
+void Fake::addStashes(int count) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    for (int i = 0; i < count; ++i)
+        m_repository->m_stashes.insert(m_repository->m_stashes.begin(),
+                                       {++m_repository->m_stashed, "On main: made elsewhere", {}});
 }
 void Fake::removeMarkers() {
     const std::scoped_lock lock{m_repository->m_mutex};

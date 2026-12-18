@@ -5,6 +5,7 @@ export module git.workspace;
 import std;
 
 import imlui;
+import git.disk;
 import git.source;
 import git.types;
 import git.viewer;
@@ -15,11 +16,14 @@ export namespace git {
 struct Repository {
     std::string name; ///< its folder's
     std::shared_ptr<Source> source;
+    std::filesystem::path folder; ///< its work tree; "" when it is none on the disk
 };
 
-/// The folders right in `folder` that are repositories, by name. None when `folder` is in a repository itself: that
-/// one is shown then.
+/// The folders right in `folder` that are repositories, by name. None when `folder` is a repository itself: that one is
+/// shown then, as is the repository around a folder that has none in it.
 [[nodiscard]] std::vector<std::filesystem::path> repositoriesIn(const std::filesystem::path& folder);
+/// The folder of git's files that the repository in `folder` shares with its linked worktrees, as far as the files say.
+[[nodiscard]] std::filesystem::path commonFolderOf(const std::filesystem::path& folder);
 
 class Workspace final : public imlui::ScriptObject {
 public:
@@ -34,7 +38,8 @@ public:
         workspace->m_folder = std::move(folder);
         for (Repository& repository : repositories) {
             Entry& entry = workspace->m_all->entries.emplace_back();
-            entry.line.name = repository.name;
+            entry.name = entry.line.name = repository.name;
+            if (!repository.folder.empty()) entry.shared = sharedKey(repository.folder);
             entry.source = std::move(repository.source);
         }
         host.registerSingleton("repos", workspace);
@@ -59,6 +64,8 @@ public:
 
 private:
     struct Entry {
+        std::string name;   ///< never another one
+        std::string shared; ///< what names its git's common folder, "" for none: those with the same one share refs
         std::shared_ptr<Source> source; ///< never another one
         RepoLine line;
         std::vector<WorkFile> files; ///< the first ones
@@ -72,26 +79,69 @@ private:
         std::atomic<int> version{0};
     };
     using Tell = std::function<void()>;
+    /// Places in the list, each group done one after the other.
+    using Groups = std::vector<std::vector<int>>;
+    /// What came of a fetch, a pull or a push of one: RepoLine's `outcome`, `kind` and `result`.
+    struct Came {
+        std::string outcome, kind, result;
+    };
+    using Work = std::function<Came(Source&, const Progress&)>;
 
+    /// Ends what is done with all of them, once: when the work is through, or failed, or never began as it was
+    /// stopped before.
+    class Ending {
+    public:
+        Ending(std::shared_ptr<All> all, Tell tell) : m_all{std::move(all)}, m_tell{std::move(tell)} {}
+        Ending(const Ending&) = delete;
+        Ending& operator=(const Ending&) = delete;
+        ~Ending() { now(); }
+        void now() {
+            if (!m_ended.exchange(true)) end(*m_all, m_tell);
+        }
+        /// Runs `work`, then ends, also when it throws.
+        void after(const std::function<void()>& work) {
+            try {
+                work();
+            } catch (...) {
+                now();
+                throw;
+            }
+            now();
+        }
+
+    private:
+        std::shared_ptr<All> m_all;
+        Tell m_tell;
+        std::atomic<bool> m_ended{false};
+    };
+
+    [[nodiscard]] static std::string sharedKey(const std::filesystem::path& folder);
     /// What tells the list, from any thread, that something in it is another now.
     [[nodiscard]] Tell teller();
     [[nodiscard]] std::vector<int> everyIndex() const;
+    /// Each of `which` alone.
+    [[nodiscard]] static Groups alone(const std::vector<int>& which);
+    /// `which` in groups of those that share refs, in the order of the first one of each. `entryOf` gives the place in
+    /// the list of one of them.
+    [[nodiscard]] Groups together(const std::vector<int>& which,
+                                  const std::function<int(int)>& entryOf = [](int index) { return index; }) const;
+    /// Main thread: says that `doing` with all of them is under way, and forgets what the last one came to. Throws
+    /// while another one is.
+    [[nodiscard]] std::shared_ptr<Ending> begin(std::string doing);
 
-    /// Calls `work(index)` for each of `which`, a few at a time.
-    static void each(const std::vector<int>& which, const std::stop_token& stop, const std::function<void(int)>& work);
-    static void readOne(All& all, int index, const std::stop_token& stop);
+    /// Calls `work` for each one of `groups`, a few groups at a time.
+    static void each(const Groups& groups, const std::stop_token& stop, const std::function<void(int)>& work);
+    /// `known`: its signs, when they were asked for just now.
+    static void readOne(All& all, int index, const std::stop_token& stop, std::optional<Signs> known = {});
     /// All of them, or with `changedOnly` those whose signs are others than when they were read.
     static void readAll(All& all, bool changedOnly, const std::stop_token& stop, const Tell& tell);
-    /// Begins `doing` with all: what the last one came to is forgotten.
-    static void begin(All& all, std::string doing, const Tell& tell);
     static void end(All& all, const Tell& tell);
     static void start(All& all, int index, std::string doing, const Tell& tell);
-    static void finish(All& all, int index, std::string outcome, std::string result, const Tell& tell,
-                       std::string detail = {});
-    /// Runs `work`, which returns the outcome and the result, and notes what came of it, then reads the repository
-    /// again.
-    static void doOne(All& all, int index, std::string doing, const std::stop_token& stop, const Tell& tell,
-                      const std::function<std::pair<std::string, std::string>(Source&, const Progress&)>& work);
+    static void finish(All& all, int index, Came came, const Tell& tell, std::string detail = {});
+    /// Runs `work`, and notes what came of it, then reads the repository again. `notDone`: the kind of one that is
+    /// left as it is, "not pulled".
+    static void doOne(All& all, int index, std::string doing, std::string notDone, const std::stop_token& stop,
+                      const Tell& tell, const Work& work);
 
     std::shared_ptr<All> m_all = std::make_shared<All>();
     std::shared_ptr<Viewer> m_viewer;
@@ -109,6 +159,13 @@ namespace {
 
 constexpr std::size_t atOnce = 4;      // repositories: more would only wait for the disk or for the remote's limit
 constexpr std::size_t filesShown = 200; // of a repository, beside the list
+
+// Their outcomes: RepoLine's.
+constexpr std::string_view done = "done", left = "left", failed = "failed";
+constexpr std::string_view nothingToDo = "none"; // nothing was to be done in it: no remote, no branch to pull into
+
+// What a push of all says of a branch to publish that has no commits of its own.
+constexpr std::string_view noCommits = "no commits of its own";
 
 bool isRepository(const std::filesystem::path& folder) {
     std::error_code ec;
@@ -130,24 +187,30 @@ std::string waitsFor(const Info& info) {
     return info.underWay;
 }
 
-/// Why nothing can be pulled into what is checked out, "" when something can.
-std::string pullObstacle(const Info& info) {
-    if (info.remotes.empty()) return "no remote";
-    if (const std::string waits = waitsFor(info); !waits.empty() && waits != "bisect")
-        return std::format("a {} is under way", waits);
-    if (info.branch.empty()) return "on no branch";
-    if (info.upstream.empty()) return "no upstream";
-    if (info.upstreamGone) return "its upstream is gone";
-    return {};
+/// The first line of a file of git's, without its spaces at the end; "" when there is none.
+std::string lineOf(const std::filesystem::path& file) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) return {};
+    try {
+        std::string line = firstLine(readFile(file));
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) line.pop_back();
+        return line;
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+/// `path`, which git wrote, from `folder`.
+std::filesystem::path from(const std::filesystem::path& folder, std::string_view path) {
+    const std::filesystem::path written = pathOf(path);
+    return written.is_absolute() ? written : folder / written;
 }
 
 } // namespace
 
 std::vector<std::filesystem::path> repositoriesIn(const std::filesystem::path& folder) {
-    for (std::filesystem::path at = folder;; at = at.parent_path()) {
-        if (isRepository(at)) return {};
-        if (!at.has_relative_path() || at == at.parent_path()) break;
-    }
+    // Only the folder itself counts: one in a repository, as a home folder with its dotfiles, still has its own.
+    if (isRepository(folder)) return {};
     std::vector<std::filesystem::path> found;
     std::error_code ec;
     for (std::filesystem::directory_iterator it{folder, ec}, end; !ec && it != end; it.increment(ec))
@@ -164,6 +227,31 @@ std::vector<std::filesystem::path> repositoriesIn(const std::filesystem::path& f
     return found;
 }
 
+std::filesystem::path commonFolderOf(const std::filesystem::path& folder) {
+    std::filesystem::path files = folder / ".git";
+    // A linked worktree's .git is a file that names its own folder in the repository's: "gitdir: ...".
+    constexpr std::string_view named = "gitdir:";
+    if (const std::string line = lineOf(files); line.starts_with(named)) {
+        std::string_view path = std::string_view{line}.substr(named.size());
+        while (path.starts_with(' ')) path.remove_prefix(1);
+        files = from(folder, path);
+    }
+    // That one names the folder it shares.
+    if (const std::string common = lineOf(files / "commondir"); !common.empty()) files = from(files, common);
+    std::error_code ec;
+    const std::filesystem::path whole = std::filesystem::weakly_canonical(files, ec);
+    return ec ? files.lexically_normal() : whole;
+}
+
+std::string Workspace::sharedKey(const std::filesystem::path& folder) {
+    // In any case: a name that is matched by mistake only makes two of them wait for each other.
+    std::string key = textOf(commonFolderOf(folder));
+    for (char& c : key)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    while (key.ends_with('/')) key.pop_back();
+    return key;
+}
+
 void Workspace::declare(imlui::TypeBuilder<Workspace>& type) {
     type.doc("The repositories of a folder that holds several. `git` is the one that is open.")
         .property("many", &Workspace::many)
@@ -171,9 +259,10 @@ void Workspace::declare(imlui::TypeBuilder<Workspace>& type) {
         .property("folder", &Workspace::folder)
         .doc("The folder's name.")
         .property("version", &Workspace::version)
-        .doc("Another number whenever `lines()` or `doing` would be others.")
+        .doc("Another number whenever `lines()`, `files()` or `doing` would be others.")
         .property("doing", &Workspace::doing)
-        .doc("What is done to all of them now: \"Fetching\", \"Pulling\", \"Pushing\"; \"\" for nothing.")
+        .doc("What is done to all of them now: \"Fetching\", \"Pulling\", \"Pushing\"; \"\" for nothing. It is said "
+             "at once, and until git has ended, also after the work was cancelled.")
         .property("open", &Workspace::open)
         .doc("The place of the one that is open, 0 for none.")
         .method("lines", &Workspace::lines)
@@ -188,7 +277,7 @@ void Workspace::declare(imlui::TypeBuilder<Workspace>& type) {
         .doc("Reads them again: all of them, or only those in which something has changed since.")
         .method("fetchAll", &Workspace::fetchAll)
         .doc("Fetches in every one, a few at a time. Each line says how far it is and what came of it. Cancelling it "
-             "stops git.")
+             "stops git. It throws while something else is done to all of them, as do the next two.")
         .method("pullAll", &Workspace::pullAll)
         .doc("Pulls where that only moves the branch forward. One whose branch and upstream went apart is left as it "
              "is, and says so.")
@@ -242,24 +331,62 @@ std::vector<int> Workspace::everyIndex() const {
     return every;
 }
 
-void Workspace::each(const std::vector<int>& which, const std::stop_token& stop,
-                     const std::function<void(int)>& work) {
+Workspace::Groups Workspace::alone(const std::vector<int>& which) {
+    Groups groups;
+    for (const int one : which) groups.push_back({one});
+    return groups;
+}
+
+Workspace::Groups Workspace::together(const std::vector<int>& which, const std::function<int(int)>& entryOf) const {
+    Groups groups;
+    std::map<std::string, std::size_t, std::less<>> places; // of the groups, by what the repositories share
+    for (const int one : which) {
+        const std::string& shared = m_all->entries[static_cast<std::size_t>(entryOf(one))].shared;
+        if (shared.empty()) {
+            groups.push_back({one});
+            continue;
+        }
+        const auto [place, isNew] = places.try_emplace(shared, groups.size());
+        if (isNew) groups.emplace_back();
+        groups[place->second].push_back(one);
+    }
+    return groups;
+}
+
+std::shared_ptr<Workspace::Ending> Workspace::begin(std::string doing) {
+    const Tell tell = teller();
+    {
+        const std::scoped_lock lock{m_all->mutex};
+        if (!m_all->doing.empty()) throw std::runtime_error{m_all->doing + ": wait for it"};
+        m_all->doing = std::move(doing);
+        for (Entry& entry : m_all->entries)
+            entry.line.outcome = entry.line.kind = entry.line.result = entry.line.detail = {};
+    }
+    tell();
+    return std::make_shared<Ending>(m_all, tell);
+}
+
+void Workspace::each(const Groups& groups, const std::stop_token& stop, const std::function<void(int)>& work) {
     std::atomic<std::size_t> next{0};
     const auto take = [&] {
-        for (std::size_t i = next++; i < which.size() && !stop.stop_requested(); i = next++) work(which[i]);
+        for (std::size_t i = next++; i < groups.size(); i = next++)
+            for (const int one : groups[i]) {
+                if (stop.stop_requested()) return;
+                work(one);
+            }
     };
     std::vector<std::jthread> others;
-    for (std::size_t i = 1; i < std::min(atOnce, which.size()); ++i) others.emplace_back(take);
+    for (std::size_t i = 1; i < std::min(atOnce, groups.size()); ++i) others.emplace_back(take);
     take();
 }
 
-void Workspace::readOne(All& all, int index, const std::stop_token& stop) {
+void Workspace::readOne(All& all, int index, const std::stop_token& stop, std::optional<Signs> known) {
     Entry& entry = all.entries[static_cast<std::size_t>(index)];
     RepoLine read;
     std::vector<WorkFile> files;
-    std::optional<Signs> signs;
+    std::optional<Signs> signs = std::move(known);
     try {
-        signs = entry.source->signs(stop);
+        if (!signs) signs = entry.source->signs(stop);
         const Info info = entry.source->info(stop);
         files = entry.source->status(stop);
         read.branch = info.branch;
@@ -273,6 +400,8 @@ void Workspace::readOne(All& all, int index, const std::stop_token& stop) {
         read.conflicts = static_cast<int>(std::ranges::count(files, Change::Conflicted, [](const WorkFile& file) {
             return file.unstaged.value_or(Change::Modified);
         }));
+        read.stashes = info.stashes;
+        read.remote = !info.remotes.empty();
         if (files.size() > filesShown) files.resize(filesShown);
     } catch (const std::exception& problem) {
         if (stop.stop_requested()) return; // it wasn't read: what is known of it stays
@@ -281,11 +410,12 @@ void Workspace::readOne(All& all, int index, const std::stop_token& stop) {
     }
     const std::scoped_lock lock{all.mutex};
     RepoLine& line = entry.line;
-    read.name = line.name;
+    read.name = entry.name;
     read.known = true;
     read.doing = line.doing;
     read.progress = line.progress;
     read.outcome = line.outcome;
+    read.kind = line.kind;
     read.result = line.result;
     read.detail = line.detail;
     line = std::move(read);
@@ -296,36 +426,33 @@ void Workspace::readOne(All& all, int index, const std::stop_token& stop) {
 void Workspace::readAll(All& all, bool changedOnly, const std::stop_token& stop, const Tell& tell) {
     std::vector<int> every(all.entries.size());
     std::ranges::iota(every, 0);
-    each(every, stop, [&](int index) {
+    each(alone(every), stop, [&](int index) {
         Entry& entry = all.entries[static_cast<std::size_t>(index)];
+        std::optional<Signs> known;
         if (changedOnly) {
             std::optional<Signs> before;
+            std::string problem;
             {
                 const std::scoped_lock lock{all.mutex};
                 before = entry.signs;
+                problem = entry.line.problem;
             }
             try {
-                if (before && *before == entry.source->signs(stop)) return;
-            } catch (const std::exception&) { // readOne says why
+                known = entry.source->signs(stop);
+                if (before && *before == *known) return;
+            } catch (const std::exception& error) {
+                // One that can't be read for the same reason as before is left as it is: only F5 reads it again.
+                if (stop.stop_requested() || (!problem.empty() && firstLine(error.what()) == problem)) return;
             }
         }
-        const RepoLine was = [&] {
+        const auto [wasLine, wasFiles] = [&] {
             const std::scoped_lock lock{all.mutex};
-            return entry.line;
+            return std::pair{entry.line, entry.files};
         }();
-        readOne(all, index, stop);
+        readOne(all, index, stop, std::move(known));
         const std::scoped_lock lock{all.mutex};
-        if (entry.line != was) tell();
+        if (entry.line != wasLine || entry.files != wasFiles) tell();
     });
-}
-
-void Workspace::begin(All& all, std::string doing, const Tell& tell) {
-    {
-        const std::scoped_lock lock{all.mutex};
-        all.doing = std::move(doing);
-        for (Entry& entry : all.entries) entry.line.outcome = entry.line.result = entry.line.detail = {};
-    }
-    tell();
 }
 
 void Workspace::end(All& all, const Tell& tell) {
@@ -347,21 +474,21 @@ void Workspace::start(All& all, int index, std::string doing, const Tell& tell) 
     tell();
 }
 
-void Workspace::finish(All& all, int index, std::string outcome, std::string result, const Tell& tell,
-                       std::string detail) {
+void Workspace::finish(All& all, int index, Came came, const Tell& tell, std::string detail) {
     {
         const std::scoped_lock lock{all.mutex};
         RepoLine& line = all.entries[static_cast<std::size_t>(index)].line;
         line.doing = line.progress = {};
-        line.outcome = std::move(outcome);
-        line.result = std::move(result);
+        line.outcome = std::move(came.outcome);
+        line.kind = std::move(came.kind);
+        line.result = std::move(came.result);
         line.detail = std::move(detail);
     }
     tell();
 }
 
-void Workspace::doOne(All& all, int index, std::string doing, const std::stop_token& stop, const Tell& tell,
-                      const std::function<std::pair<std::string, std::string>(Source&, const Progress&)>& work) {
+void Workspace::doOne(All& all, int index, std::string doing, std::string notDone, const std::stop_token& stop,
+                      const Tell& tell, const Work& work) {
     Entry& entry = all.entries[static_cast<std::size_t>(index)];
     start(all, index, std::move(doing), tell);
     const Progress progress = [&all, &entry, &tell](std::string text) {
@@ -372,16 +499,16 @@ void Workspace::doOne(All& all, int index, std::string doing, const std::stop_to
         tell();
     };
     try {
-        auto [outcome, result] = work(*entry.source, progress);
-        finish(all, index, std::move(outcome), std::move(result), tell);
+        finish(all, index, work(*entry.source, progress), tell);
     } catch (const std::exception& problem) {
         const std::string_view said = problem.what();
         if (stop.stop_requested())
-            finish(all, index, "left", "stopped", tell);
+            finish(all, index, {std::string{left}, "stopped", "stopped"}, tell);
         else if (said.contains("would be overwritten")) // git's words for it, which name the files
-            finish(all, index, "left", "changed files are in the way", tell, problem.what());
+            finish(all, index, {std::string{left}, std::move(notDone), "would overwrite your changes"}, tell,
+                   problem.what());
         else
-            finish(all, index, "failed", firstLine(said), tell, problem.what());
+            finish(all, index, {std::string{failed}, std::string{failed}, firstLine(said)}, tell, problem.what());
     }
     readOne(all, index, stop);
     tell();
@@ -394,60 +521,82 @@ imlui::Future<void> Workspace::read(bool everyOne) {
 }
 
 imlui::Future<void> Workspace::fetchAll() {
-    return runAsync([all = m_all, every = everyIndex(), tell = teller()](std::stop_token stop) {
-        begin(*all, "Fetching", tell);
-        each(every, stop, [&](int index) {
-            doOne(*all, index, "Fetching", stop, tell,
-                  [&](Source& source, const Progress& progress) -> std::pair<std::string, std::string> {
-                      if (source.info(stop).remotes.empty()) return {"left", "no remote"};
-                      source.fetch(true, progress, stop);
-                      return {"done", "fetched"};
-                  });
+    return runAsync([all = m_all, groups = together(everyIndex()), tell = teller(),
+                     ending = begin("Fetching")](std::stop_token stop) {
+        ending->after([&] {
+            each(groups, stop, [&](int index) {
+                doOne(*all, index, "Fetching", "not fetched", stop, tell,
+                      [&](Source& source, const Progress& progress) -> Came {
+                          const Info before = source.info(stop);
+                          if (before.remotes.empty()) return {std::string{nothingToDo}, "", "no remote"};
+                          source.fetch(true, progress, stop);
+                          const Info after = source.info(stop);
+                          if (after.upstream.empty() || after.upstream != before.upstream)
+                              return {std::string{done}, "with no upstream", "fetched"};
+                          if (after.behind <= before.behind)
+                              return {std::string{done}, "with nothing new", "nothing new"};
+                          return {std::string{done}, "with new commits",
+                                  std::format("{} new on {}", after.behind - before.behind, after.upstream)};
+                      });
+            });
         });
-        end(*all, tell);
     });
 }
 
 imlui::Future<void> Workspace::pullAll() {
-    return runAsync([all = m_all, every = everyIndex(), tell = teller()](std::stop_token stop) {
-        begin(*all, "Pulling", tell);
-        each(every, stop, [&](int index) {
-            doOne(*all, index, "Pulling", stop, tell,
-                  [&](Source& source, const Progress& progress) -> std::pair<std::string, std::string> {
-                      const Info info = source.info(stop);
-                      if (std::string obstacle = pullObstacle(info); !obstacle.empty())
-                          return {"left", std::move(obstacle)};
-                      source.fetch(false, progress, stop);
-                      // Only forward: nothing that could end in a conflict is begun in a repository nobody looks at.
-                      const Pulled pulled = source.integrate(PullWay::Ask, {info.branch, info.head}, stop);
-                      switch (pulled.result) {
-                      case PullResult::UpToDate: return {"done", "up to date"};
-                      case PullResult::FastForward:
-                          return {"done", std::format("{}", plural(pulled.behind, "new commit"))};
-                      case PullResult::Diverged:
-                          return {"left", std::format("went apart: {} here, {} there", pulled.ahead, pulled.behind)};
-                      default: return {"done", "pulled"};
-                      }
-                  });
+    return runAsync([all = m_all, groups = together(everyIndex()), tell = teller(),
+                     ending = begin("Pulling")](std::stop_token stop) {
+        ending->after([&] {
+            each(groups, stop, [&](int index) {
+                doOne(*all, index, "Pulling", "not pulled", stop, tell,
+                      [&](Source& source, const Progress& progress) -> Came {
+                          const Info info = source.info(stop);
+                          // Where there is nothing to pull into, nothing is to be done.
+                          if (info.remotes.empty()) return {std::string{nothingToDo}, "", "no remote"};
+                          if (const std::string waits = waitsFor(info); !waits.empty() && waits != "bisect")
+                              return {std::string{left}, "not pulled", std::format("finish the {} first", waits)};
+                          if (info.branch.empty()) return {std::string{nothingToDo}, "", "detached: nothing to pull"};
+                          if (info.upstream.empty()) return {std::string{nothingToDo}, "", "not published"};
+                          if (info.upstreamGone) return {std::string{left}, "not pulled", "upstream gone"};
+                          source.fetch(false, progress, stop);
+                          // Only forward: nothing that could end in a conflict is begun in a repository nobody looks
+                          // at, and no merge commit is made.
+                          const Pulled pulled = source.integrate(PullWay::Forward, {info.branch, info.head}, stop);
+                          switch (pulled.result) {
+                          case PullResult::UpToDate: return {std::string{done}, "up to date", "up to date"};
+                          case PullResult::FastForward:
+                              return {std::string{done}, "moved forward", plural(pulled.behind, "new commit")};
+                          case PullResult::Diverged:
+                              return {std::string{left}, "went apart", "went apart: open it, p joins them"};
+                          case PullResult::NotForward:
+                              return {std::string{left}, "not pulled", "its config asks for a merge commit"};
+                          default: return {std::string{done}, "moved forward", "pulled"};
+                          }
+                      });
+            });
         });
-        end(*all, tell);
     });
 }
 
 imlui::Future<std::vector<PushOffer>> Workspace::pushOffers() {
     return runAsync([all = m_all, every = everyIndex()](std::stop_token stop) {
         std::vector<std::optional<PushOffer>> found(every.size());
-        each(every, stop, [&](int index) {
+        each(alone(every), stop, [&](int index) {
             const Entry& entry = all->entries[static_cast<std::size_t>(index)];
             try {
                 const Info info = entry.source->info(stop);
                 if (info.remotes.empty() || info.branch.empty() || info.head.empty()) return;
-                PushOffer offer{.index = index + 1, .name = entry.line.name, .plan = entry.source->pushPlan(stop), .left = {}};
+                PushOffer offer{
+                    .index = index + 1, .name = entry.name, .plan = entry.source->pushPlan(stop), .left = {}};
                 const PushPlan& plan = offer.plan;
                 if (!plan.publish && plan.commits == 0) return; // the remote has it all
-                if (!plan.publish && plan.replaced > 0)
-                    offer.left = std::format("the remote has {} that {} here: pull first",
-                                             plural(plan.replaced, "commit"), plan.replaced == 1 ? "isn't" : "aren't");
+                if (info.upstreamGone)
+                    offer.left = std::format("{}/{} is gone: push it from the repository", plan.remote, plan.target);
+                else if (plan.publish && plan.commits == 0)
+                    offer.left = noCommits;
+                else if (!plan.publish && plan.replaced > 0)
+                    offer.left = std::format("{}/{} has {} more: pull first", plan.remote, plan.target,
+                                             plural(plan.replaced, "commit"));
                 found[static_cast<std::size_t>(index)] = std::move(offer);
             } catch (const std::exception&) { // its line says what is wrong with it
             }
@@ -456,6 +605,8 @@ imlui::Future<std::vector<PushOffer>> Workspace::pushOffers() {
         std::vector<PushOffer> offers;
         for (std::optional<PushOffer>& offer : found)
             if (offer) offers.push_back(std::move(*offer));
+        // A branch without commits of its own is named only beside others that have something to push, or are left.
+        if (std::ranges::all_of(offers, [](const PushOffer& offer) { return offer.left == noCommits; })) offers.clear();
         return offers;
     });
 }
@@ -465,20 +616,23 @@ imlui::Future<void> Workspace::pushAll(std::vector<PushOffer> offers) {
     for (std::size_t i = 0; i < offers.size(); ++i)
         if (offers[i].left.empty() && offers[i].index >= 1 && offers[i].index <= std::ssize(m_all->entries))
             which.push_back(static_cast<int>(i));
-    return runAsync([all = m_all, offers = std::move(offers), which = std::move(which),
-                     tell = teller()](std::stop_token stop) {
-        begin(*all, "Pushing", tell);
-        each(which, stop, [&](int offered) {
-            const PushOffer& offer = offers[static_cast<std::size_t>(offered)];
-            doOne(*all, offer.index - 1, "Pushing", stop, tell,
-                  [&](Source& source, const Progress& progress) -> std::pair<std::string, std::string> {
-                      source.push(offer.plan, progress, stop);
-                      const std::string target = std::format("{}/{}", offer.plan.remote, offer.plan.target);
-                      if (offer.plan.publish) return {"done", std::format("published to {}", target)};
-                      return {"done", std::format("pushed {}", plural(offer.plan.commits, "commit"))};
-                  });
+    Groups groups = together(which, [&](int offered) { return offers[static_cast<std::size_t>(offered)].index - 1; });
+    return runAsync([all = m_all, offers = std::move(offers), groups = std::move(groups), tell = teller(),
+                     ending = begin("Pushing")](std::stop_token stop) {
+        ending->after([&] {
+            each(groups, stop, [&](int offered) {
+                const PushOffer& offer = offers[static_cast<std::size_t>(offered)];
+                doOne(*all, offer.index - 1, "Pushing", "not pushed", stop, tell,
+                      [&](Source& source, const Progress& progress) -> Came {
+                          source.push(offer.plan, progress, stop);
+                          const std::string target = std::format("{}/{}", offer.plan.remote, offer.plan.target);
+                          if (offer.plan.publish)
+                              return {std::string{done}, "published", std::format("published to {}", target)};
+                          return {std::string{done}, "updated",
+                                  std::format("pushed {}", plural(offer.plan.commits, "commit"))};
+                      });
+            });
         });
-        end(*all, tell);
     });
 }
 
