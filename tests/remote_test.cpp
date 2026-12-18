@@ -501,6 +501,45 @@ void testPublish() {
     same(errorOf([&] { (void)none.pushPlan({}); }), "There is no commit to push yet", "no commit");
 }
 
+/// Pulled from one remote, pushed to another: the push goes where git's would, and the upstream stays.
+void testPushElsewhere() {
+    Remote r, fork;
+    auto source = r.here.source();
+    const auto inFork = [&] { return runGit(fork.up.path, {"log", "--format=%s", "main"}).out; };
+    r.here.git({"remote", "add", "fork", fork.url()});
+    r.here.git({"config", "remote.pushDefault", "fork"});
+    r.commit("a", "2\n", "Two");
+    auto plan = source.pushPlan({});
+    check(plan.remote == "fork" && plan.target == "main" && !plan.publish && plan.commits == 2 && plan.replaced == 0,
+          std::format("to the fork, which isn't fetched: {}/{} {}", plan.remote, plan.target, plan.commits));
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "pushed");
+    same(inFork(), "Two\nOne\n", "it is in the fork");
+    same(r.refs(), "refs/heads/main One", "and not in origin");
+    same(source.info({}).upstream, "origin/main", "whose branch is the upstream still");
+    runGit(r.here.folder.path, {"push", "-q"});
+    same(r.refs(), "refs/heads/main One", "(git itself pushes there too)");
+
+    r.here.git({"config", "--unset", "remote.pushDefault"});
+    r.here.git({"config", "branch.main.pushRemote", "fork"});
+    r.here.git({"fetch", "-q", "fork"});
+    r.commit("a", "3\n", "Three");
+    plan = source.pushPlan({});
+    check(plan.remote == "fork" && plan.target == "main" && !plan.publish && plan.commits == 1,
+          "the branch's pushRemote, once it is fetched");
+    r.here.git({"config", "push.default", "current"});
+    check(source.pushPlan({}) == plan, "push.default=current is the same");
+    r.here.git({"config", "--unset", "push.default"});
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "pushed");
+    r.here.git({"commit", "-q", "--amend", "-m", "Three again"});
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 1 && plan.there == r.here.git({"rev-parse", "fork/main"}),
+          "what the fork's branch would lose");
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "a forced push");
+    same(inFork(), "Three again\nTwo\nOne\n", "replaces it in the fork");
+    same(r.refs(), "refs/heads/main One", "never in origin");
+    same(source.info({}).upstream, "origin/main", "and the upstream is the same");
+}
+
 /// What a remote may ask for, and one that says nothing.
 void testSigningIn() {
     Remote r;
@@ -697,6 +736,7 @@ int main() {
                                                              {"create", testCreate},
                                                              {"delete", testDelete},
                                                              {"force push", testForcePush},
+                                                             {"push elsewhere", testPushElsewhere},
                                                              {"leaving", testHookLeavesSomething}};
     return runTests(tests);
 }
