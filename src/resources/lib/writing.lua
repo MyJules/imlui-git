@@ -145,7 +145,8 @@ function M.open()
     local obstacle = not staging.isBusy() and M.obstacle()
     if obstacle then return tell.why(obstacle) end
     turnTo(false)
-    restoreDraft()
+    -- Not over the message git has ready for what waits: the text of the last run comes back after that.
+    if not (repo.isMerging() or repo.underWay()) then restoreDraft() end
     if isUntouched() then
         fill ""
         git:preparedMessage():next(function(text)
@@ -215,6 +216,7 @@ function M.commit()
             box.close "commit"
             snackbar(("%s %s: %s"):format(M.amending and "Amended" or "Committed", id, summary))
             turnTo(false)
+            keepDraft() -- the box may have been closed while git worked, with the text kept as if it were unfinished
         end,
         failed = failed, dropped = failed,
     }

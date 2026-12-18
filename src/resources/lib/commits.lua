@@ -89,7 +89,7 @@ M.nextPage = loader.new {
         local page = M.page
         if s.view ~= "commits" or not M.more or page.pending or page.key ~= page.valueKey then return nil end
         local list = M.cursor.list
-        local reached = math.max(M.cursor.index, list and list.firstVisibleIndex + SCREEN or 0)
+        local reached = math.max(M.cursor.index, list and list.firstVisibleIndex + math.max(SCREEN, M.cursor.rows()) or 0)
         return reached > #M.rows() - AHEAD and loads .. "\0" .. #M.rows() or nil
     end,
     ask = function()

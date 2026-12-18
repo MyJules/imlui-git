@@ -1,4 +1,5 @@
 -- What changes the repository: one after the other, in the order it was asked for. Then all that shows is read again.
+local box = require "lib.box"
 local loader = require "lib.loader"
 
 ---@class Job
@@ -75,6 +76,18 @@ end
 --- Calls whenDone() once every change is made, or whenFailed() as soon as one fails.
 function M.whenDone(whenDone, whenFailed) done, failed = whenDone, whenFailed end
 
+--- For a job whose outcome has to be read, as conflicts: what waits for the changes to be made, the quit, is told
+--- that one failed.
+function M.stay()
+    local tell = failed
+    done, failed = nil, nil
+    if tell then tell() end
+end
+
+local begun = 0
+--- How many jobs were asked for so far: another number once something was done meanwhile.
+function M.begun() return begun end
+
 --- Leaves out the fetches and pushes that haven't begun.
 function M.forgetRemotes()
     for i = #queue, 2, -1 do
@@ -105,7 +118,9 @@ end
 function M.isTaken()
     for _, job in ipairs(queue) do
         if job.talks then
-            snackbar(("%s: wait for it%s"):format(job.doing, s.talking and ", or stop it with Esc" or ""))
+            -- In a box Esc closes the box.
+            local stops = s.talking and not box.isAnyOpen()
+            snackbar(("%s: wait for it%s"):format(job.doing, stops and ", or stop it with Esc" or ""))
             return true
         end
     end
@@ -129,6 +144,7 @@ function M.run(job)
         if job.once and other.once == job.once then return end
     end
     queue[#queue + 1] = job
+    begun = begun + 1
     if #queue == 1 then step() end
 end
 

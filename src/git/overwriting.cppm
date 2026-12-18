@@ -75,7 +75,7 @@ Arrivals arrivalsOfEach(Git& git, const std::string& ids) {
 Arrivals arrivalsOfSteps(Git& git, const std::string& ids, const std::string& head, const std::string& onto) {
     Arrivals all = arrivalsOfEach(git, ids);
     // Folders that were moved there take the commits' new files along.
-    const std::string base = firstLine(git.read({"merge-base", head, onto}).out);
+    const std::string base = firstLine(git.read({"merge-base", "--end-of-options", head, onto}).out);
     if (!base.empty()) append(all.renames, arrivalsBetween(git, base, onto).renames);
     return all;
 }

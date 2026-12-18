@@ -107,6 +107,10 @@ all the same: the app says so, and what is still in Changes is in the stash too.
 
 A branch that follows a local branch (`git switch --track -c next main`) is published without that being changed.
 
+Quitting waits for the changes that were asked for, and stays when one of them ends in conflicts, as it does when one
+fails: what is said then would be lost. Below 60 columns the tabs are their keys alone, and the folder's name gives way
+to the branch.
+
 In a folder whose files were copied or touched, git reads every file again for each status, since the app keeps it from
 writing its index while it only looks. When a status is slow the app has git take note of them once (`git update-index
 --refresh`, with no filter of the repository run), at most every five minutes.

@@ -21,7 +21,8 @@ int main(int argc, char** argv) {
         git::Viewer::install(host, repository);
         host.registerSingleton("fake", std::make_shared<made_up::Fake>(repository));
         // What the last run left unfinished, in this repository and in another one.
-        if (host.test().ends_with("::what the last run left unfinished is there again"))
+        if (host.test().ends_with("::what the last run left unfinished is there again") ||
+            host.test().ends_with("::git's message for a merge comes before the text of the last run"))
             host.store("drafts.lua", "{\n"
                                      "    [\"/work/other\"] = { summary = \"Another one's\", description = \"\" },\n"
                                      "    [\"/work/sample\"] = { summary = \"From last time\", description = \"Its second line\" },\n"

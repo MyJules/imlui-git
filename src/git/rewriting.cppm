@@ -92,8 +92,17 @@ std::vector<std::string> writeRewrites(Git& git, const Rewrites& files) {
             }
             // Beside it first: the file must not be lost when the disk is full.
             writeFile(written, text.now);
-            fs::permissions(written, fs::status(file).permissions());
-            fs::rename(written, file);
+            const fs::perms had = fs::status(file).permissions();
+            fs::permissions(written, had);
+            // Windows replaces no file that may not be written, which git itself does: the new one may not either.
+            const bool readOnly = (had & fs::perms::owner_write) == fs::perms::none;
+            if (readOnly) fs::permissions(file, fs::perms::owner_write, fs::perm_options::add);
+            try {
+                fs::rename(written, file);
+            } catch (const std::exception&) {
+                if (readOnly) fs::permissions(file, had, ec);
+                throw;
+            }
         } catch (const std::exception&) {
             fs::remove(written, ec);
             failed.push_back(path);

@@ -38,6 +38,13 @@ test("scrolling with the mouse loads them too", function(t)
     expect(#commits.rows()):eq(400)
 end)
 
+test("in a very tall terminal too, where the last rows show before the end is near", function(t)
+    steps.start(t, 100, 150)
+    t:scroll("commits_list", 400)
+    steps.settle(t)
+    expect(#commits.rows() > 400):eq(true) -- past the second page, to which only the wheel leads
+end)
+
 test("a page that doesn't come says so, and F5 asks again", function(t)
     steps.start(t)
     fake:fail "log  '' 200"

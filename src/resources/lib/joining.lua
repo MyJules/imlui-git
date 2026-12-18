@@ -17,6 +17,7 @@ function M.showConflicts(result)
     changes.show()
     app.state.changes = "files"
     changes.toFirst() -- where the conflicts are
+    work.stay() -- a quit that waited for this would hide it
     local what, c = "merge", "commits"
     if result.result == "rebaseConflicts" then what, c = "rebase", "continues" end
     if result.resolved then
@@ -24,7 +25,7 @@ function M.showConflicts(result)
             :format(what, c))
     end
     if #result.files == 0 then
-        return tell.long("The rebase has stopped: c continues it, x aborts it")
+        return tell.long(("The %s has stopped: c %s it, x aborts it"):format(what, c))
     end
     tell.long(("The %s has conflicts in %s. Resolve them in an editor, mark each with Space, then c %s.")
         :format(what, format.count(#result.files, "file"), c))

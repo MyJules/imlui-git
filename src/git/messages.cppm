@@ -103,6 +103,16 @@ std::string failureText(std::string_view text, std::string_view command) {
         std::string_view line = reader.until('\n');
         line = line.substr(0, line.find_last_not_of("\r \t") + 1);
         line.remove_prefix(line.rfind('\r') + 1); // what the terminal would show of it
+        // Without colors: a hook may think it has a terminal, and the user's config may color git's own lines.
+        std::string plain;
+        while (!line.empty()) {
+            const std::size_t escape = line.find("\x1b[");
+            plain += line.substr(0, escape);
+            if (escape == std::string_view::npos) break;
+            const std::size_t end = line.find_first_not_of("0123456789;?", escape + 2);
+            line.remove_prefix(end == std::string_view::npos ? line.size() : end + 1);
+        }
+        line = plain;
         const bool lineEnds = line.starts_with("warning: ") && line.contains("LF will be replaced by ");
         std::string_view news = line;
         takePrefix(news, "remote: ");
@@ -111,15 +121,7 @@ std::string failureText(std::string_view text, std::string_view command) {
             line.contains("unable to read askpass response"))
             continue;
         if (!takePrefix(line, "fatal: ")) takePrefix(line, "error: ");
-        // Without colors: a hook may think it has a terminal.
-        while (!line.empty()) {
-            const std::size_t escape = line.find("\x1b[");
-            out += line.substr(0, escape);
-            if (escape == std::string_view::npos) break;
-            const std::size_t end = line.find_first_not_of("0123456789;?", escape + 2);
-            line.remove_prefix(end == std::string_view::npos ? line.size() : end + 1);
-        }
-        out += '\n';
+        (out += line) += '\n';
     }
     const std::size_t first = out.find_first_not_of('\n');
     out = first == std::string::npos ? "git failed, and doesn't say why"

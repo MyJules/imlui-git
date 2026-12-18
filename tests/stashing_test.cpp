@@ -484,6 +484,25 @@ void testLockedFile() {
 #endif
 }
 
+/// A file that may not be written is replaced all the same, as git does, and may not be written afterwards either.
+void testReadOnly() {
+    Repo repo{"stash read only"};
+    auto source = repo.source();
+    repo.write("a", lines(1, 9));
+    repo.commit("First");
+    repo.write("a", "0\n" + lines(1, 9));
+    repo.git({"add", "a"});
+    repo.write("a", "0\n" + lines(1, 9) + "end\n");
+    const fs::path a = repo.folder.path / "a";
+    fs::permissions(a, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                    fs::perm_options::remove);
+    same(stashStaged(source), "", "what is staged of it is stashed");
+    same(status(repo), " M a", "and only that");
+    same(read(repo, "a"), lines(1, 9) + "end\n", "the rest is in the file");
+    check((fs::status(a).permissions() & fs::perms::owner_write) == fs::perms::none, "which still may not be written");
+    fs::permissions(a, fs::perms::owner_write, fs::perm_options::add);
+}
+
 /// git stores a stash and then takes the changes from the files: an untracked file it can't remove stops it between.
 void testHalfWay() {
     Repo repo{"stash half way"};
@@ -817,6 +836,7 @@ int main() {
                                                              {"parts left alone", testPartsLeftAlone},
                                                              {"a locked file", testLockedFile},
                                                              {"half way", testHalfWay},
+                                                             {"read only", testReadOnly},
                                                              {"odd files", testOddFiles},
                                                              {"nobody", testNobody},
                                                              {"at random", testAtRandom}};

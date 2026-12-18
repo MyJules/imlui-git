@@ -1,5 +1,6 @@
 -- Quitting while the repository is changed.
 local app = require "lib.app"
+local work = require "lib.work"
 local steps = require "steps"
 
 local quits = 0
@@ -67,6 +68,26 @@ test("the app stays when a change fails, and says why", function(t)
     steps.press(t, "Enter") -- again, and the app goes on
     expect(app.state.box):eq("")
     expect(quits):eq(0)
+end)
+
+test("the app stays when what was asked for ends in conflicts, which are said", function(t)
+    steps.start(t, 100, 30)
+    fake:setFiles({ { path = "a.txt", oldPath = "", unstaged = "modified" } }, {})
+    fake:makeStashesClash()
+    steps.press(t, "F3", "F5", "Z")
+    steps.press(t, "Enter")
+    steps.press(t, "Shift+Z")
+    fake:hold("unstash")
+    t:press("Space")
+    t:waitUntil(function() return work.doing() == "Bringing back the stash" end, 5000, "it has begun")
+    t:press("Ctrl+Q")
+    t:frames(2)
+    expect(quits):eq(0)
+    fake:release()
+    steps.settle(t)
+    expect(quits):eq(0)
+    steps.says(t, "The stash came back with conflicts")
+    steps.saysNot(t, "Quitting")
 end)
 
 test("a fetch isn't waited for, whether it has begun or not", function(t)

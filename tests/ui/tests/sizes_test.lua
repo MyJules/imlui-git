@@ -47,6 +47,22 @@ test("80 x 24 and 60 x 16: one part at a time, all reachable", function(t)
     end
 end)
 
+test("narrow, the branch shows before the folder's name, and the tabs are their keys", function(t)
+    local pieces = require "views.pieces"
+    steps.start(t, 50, 16)
+    local first = steps.line(t, 1)
+    expect(first):contains("main")
+    expect(first):contains("F2")
+    expect(first:find("Commits", 1, true)):eq(nil)
+    steps.start(t, 80, 24)
+    expect(steps.line(t, 1)):contains("F2 Commits")
+
+    -- One long name on a commit leaves the subject its room.
+    local spans = pieces.labels({ { kind = "remote", name = ("dependabot/npm/"):rep(4) } }, 26)
+    expect(#spans):eq(1)
+    expect(#spans[1][1] <= 26 + 3):eq(true) -- the ellipsis is three bytes
+end)
+
 test("a resize keeps the part with the keys and the current line in view", function(t)
     steps.start(t, 120, 40)
     steps.press(t, "PageDown")

@@ -9,15 +9,20 @@ local repo = require "lib.repo"
 local s = app.state
 -- In columns:
 local TABS = 38
+local NARROW = 60 -- below it the tabs are their keys alone, and the folder's name gives way to the branch
+local KEYS = 11   -- the tabs then
 local UPSTREAM = 80 -- with room for its name
 
 local function tab(key, title, view, open)
     local function on() return s.view == view end
     return Row {
         spacing = look.COLUMN, onPressedChanged = function(_, pressed) if pressed then open() end end,
-        Text { key, color = "onSurfaceVariant" },
+        Text { key, color = function()
+            return on() and look.columns() < NARROW and "primary" or "onSurfaceVariant"
+        end },
         Text { title, color = function() return on() and "primary" or "onSurface" end,
-               style = function() return on() and "titleSmall" or "bodyMedium" end },
+               style = function() return on() and "titleSmall" or "bodyMedium" end,
+               visible = function() return look.columns() >= NARROW end },
     }
 end
 
@@ -26,10 +31,15 @@ return Row {
     Text { width = "fill", spans = function()
         local info = repo.info.value
         if not info then return { { repo.info.error and " No repository" or "", bold = true } } end
-        local name = " " .. cells.clean(info.name) .. "  "
+        local narrow = look.columns() < NARROW
         local detached = info.rebasing and "rebasing " or info.branch == "" and "detached at " or ""
         local apart = info.upstream ~= "" and format.apart(info) or ""
-        local room = look.columns() - TABS - cells.width(name .. detached .. apart) - 2
+        local free = look.columns() - (narrow and KEYS or TABS) - cells.width(detached .. apart) - 5
+        local name = cells.clean(info.name)
+        -- The branch says more than the folder, which the terminal's title has too.
+        if narrow then name = cells.firstPart(name, math.max(4, free - cells.width(repo.head()))) end
+        name = " " .. name .. "  "
+        local room = free - cells.width(name) + 3
         return {
             { name, bold = true },
             { detached, color = "onSurfaceVariant" },

@@ -150,6 +150,7 @@ local function bring(keep)
                 changes.show()
                 app.state.changes = "files"
             end
+            if result.resolved or #result.conflicts > 0 then work.stay() end -- not quit over what is said now
             if result.resolved then
                 return problem.show("The stash came back as you resolved it before",
                     "It had conflicts, and git resolved them as you did the last time. Look at the files. The stash "

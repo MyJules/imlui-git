@@ -87,6 +87,10 @@ function M.labels(labels, room)
             spans[#spans + 1] = { "+" .. #labels - i + 1, color = "onSurfaceVariant" }
             break
         end
+        if width > room then -- the first one alone: the subject keeps its place
+            text = cells.firstPart(text, math.max(4, room - 1))
+            width = cells.width(text) + 1
+        end
         used = used + width
         spans[#spans + 1] = { text .. (i < #labels and " " or ""), color = color(),
                               bold = label.kind == "head" or label.kind == "branch" and label.name == head }

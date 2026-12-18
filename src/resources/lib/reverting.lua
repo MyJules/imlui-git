@@ -195,13 +195,21 @@ local function askAboutAll(plan, left, renamed)
     })
 end
 
-local waits = false -- Shift+R was pressed while the files were read again: it is done once they are there
+-- Shift+R was pressed while the files were read again: it is done once they are there, unless they can't be read or
+-- something else was done meanwhile. work.begun() of then, nil when it wasn't pressed.
+local waits
+local function waitForFiles()
+    if not waits then return end
+    if changes.status.stale or changes.status.pending then return setTimeout(waitForFiles, 100) end
+    waits = nil -- they weren't read: what arrives later wasn't waited for
+end
 --- Puts back all that isn't staged or, when there is no such thing, all that is; if that is meant.
 M.all = async(function()
     if work.isTaken() then return end
     if work.doing() ~= "" then return tell.why(work.doing() .. ": wait for it") end
     if changes.status.stale or changes.status.pending then -- the rows aren't what is there now
-        waits = true
+        waits = work.begun()
+        setTimeout(waitForFiles, 100)
         return
     end
     local left = {}
@@ -226,8 +234,8 @@ M.all = async(function()
 end)
 changes.onArrived(function()
     local waited = waits
-    waits = false
-    if waited and not isOver() then M.all() end
+    waits = nil
+    if waited == work.begun() and not isOver() then M.all() end
 end)
 
 return M

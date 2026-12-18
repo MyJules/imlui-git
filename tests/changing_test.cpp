@@ -29,6 +29,9 @@ void testFailureText() {
               "error: failed to push some refs to '../up.git'\n"),
          "remote: error: no\n ! [remote rejected] main -> main (hook declined)", "without progress and colors");
     same(text("error: these files would be overwritten:\n\ta\n"), "these files would be overwritten:\n  a", "tabs");
+    same(text("\x1b[33mhint: Updates were rejected\x1b[m\n ! [rejected] main -> main (fetch first)\n"
+              "\x1b[31merror: failed to push some refs to 'x'\x1b[m\n"),
+         " ! [rejected] main -> main (fetch first)", "colored by the user's config: color.advice");
     same(text(""), "git failed, and doesn't say why", "nothing said");
     same(text("fatal: could not read Username for 'https://tok:en@x.org/r?k=1': terminal prompts disabled\n"),
          "could not read Username for 'https://x.org/r': terminal prompts disabled\n\n"
