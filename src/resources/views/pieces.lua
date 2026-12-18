@@ -7,9 +7,9 @@ local repo = require "lib.repo"
 local M = {}
 
 local CHANGES = {
-    added = { "A", "success" }, modified = { "M", "warning" }, deleted = { "D", "error" },
+    added = { "A", "success" }, modified = { "M", "warning" }, deleted = { "D", look.deleted },
     renamed = { "R", look.remote }, copied = { "C", look.remote }, typeChanged = { "T", "warning" },
-    untracked = { "?", "success" }, conflicted = { "!", "error" },
+    untracked = { "?", "success" }, conflicted = { "!", look.deleted },
 }
 
 --- The mark at the left of a list's current line.
@@ -49,7 +49,7 @@ function M.counts(file)
     if file.binary then return Text { "binary", width = width, align = "end", color = "onSurfaceVariant" } end
     return Row {
         spacing = look.COLUMN, width = width,
-        changed("+", file.added, "success"), changed("-", file.deleted, "error"),
+        changed("+", file.added, "success"), changed("-", file.deleted, look.deleted),
     }
 end
 
