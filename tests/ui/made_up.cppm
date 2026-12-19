@@ -410,14 +410,14 @@ git::CommitDetails Repository::commit(const std::string& id, std::stop_token sto
         const std::scoped_lock lock{m_mutex};
         const Stash* stash = findStash(id);
         if (!stash) throw std::runtime_error{"fatal: bad object " + id};
-        git::CommitDetails d{stashCommit(*stash), "", {}};
+        git::CommitDetails d{stashCommit(*stash), "", {}, ""};
         for (const git::WorkFile& file : stash->files)
             d.files.push_back({file.path, "", git::Change::Modified, 1, 1, false});
         return d;
     }
     const int n = numberOf(id);
     answer(std::format("commit {}", n), stop);
-    git::CommitDetails d{commitNow(n), "", filesOf(n)};
+    git::CommitDetails d{commitNow(n), "", filesOf(n), ""};
     if (const auto message = m_messages.find(n); message != m_messages.end()) {
         const std::size_t line = message->second.find("\n\n");
         if (line != std::string::npos) d.body = message->second.substr(line + 2);

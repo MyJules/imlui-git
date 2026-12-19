@@ -236,7 +236,8 @@ installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`,
 - `package/`: the setup program, the zip and the Linux packages.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
-or file system monitors, and what a partial clone lacks isn't fetched. Filters from your own config, as Git LFS's, do
+or file system monitors, and what a partial clone lacks isn't fetched: a commit's files show without their line counts
+and renames then. Filters from your own config, as Git LFS's, do
 run.
 
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and

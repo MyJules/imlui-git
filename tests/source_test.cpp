@@ -327,6 +327,59 @@ void testUpstream() {
     check(alone.size() == 1 && alone[0].upstreamGone, "a branch's too");
 }
 
+/// A partial clone hasn't the files' texts that a commit's details would count lines in, and isn't to fetch them.
+void testPartialClone() {
+    Repo remote{"partial remote"};
+    remote.git({"config", "uploadpack.allowFilter", "true"});
+    remote.write("a.txt", lines(1, 50));
+    remote.write("b.txt", "one\n");
+    remote.commit("One");
+    remote.git({"rm", "-q", "a.txt"});
+    remote.write("moved.txt", lines(1, 50) + "and more\n");
+    remote.write("b.txt", "one\ntwo\n");
+    const std::string id = remote.commit("Two");
+    Folder clones{"partial clones"};
+    const std::string path = remote.folder.path.generic_string();
+    const std::string url = "file://" + std::string{path.starts_with('/') ? "" : "/"} + path;
+    const auto cloned = runGit(clones.path, {"clone", "-q", "--filter=blob:none", "--no-checkout", url, "copy"});
+    check(cloned.exitCode == 0, "a partial clone: " + cloned.err);
+    git::GitProgram source{clones.path / "copy", testEnvironment};
+    const git::CommitDetails details = source.commit(id, {});
+    same(draw(details.files), "D a.txt +0 -0\nM b.txt +0 -0\nA moved.txt +0 -0\n", "the files, without their lines");
+    check(details.note.contains("this clone hasn't fetched"), "which is said: " + details.note);
+    check(runGit(clones.path / "copy", {"cat-file", "-e", id + ":b.txt"}, {{"GIT_NO_LAZY_FETCH", "1"}}).exitCode != 0,
+          "nor was anything fetched");
+    same(remote.source().commit(id, {}).note, "", "where git has them, nothing is said");
+}
+
+/// A FIFO where a tracked file was, which a reader of it would wait at for ever.
+void testFifo() {
+#if !defined(_WIN32)
+    const auto mkfifo = wrap::findProgram("mkfifo", testEnvironment);
+    check(mkfifo.has_value(), "mkfifo");
+    if (!mkfifo) return;
+    Repo repo{"fifo"};
+    repo.write("f", "one\n");
+    repo.write("g", "one\n");
+    repo.commit("One");
+    repo.write("f", "two\n");
+    repo.write("g", "two\n");
+    repo.git({"add", "f", "g"});
+    repo.write("f", "three\n");
+    fs::remove(repo.folder.path / "f");
+    (void)wrap::run({.file = *mkfifo, .arguments = {"f"}, .folder = repo.folder.path, .environment = testEnvironment},
+                    {});
+    check(fs::is_fifo(repo.folder.path / "f"), "a FIFO");
+    check(errorOf([&] { (void)git::readFile(repo.folder.path / "f"); }).contains("isn't a file that can be read"),
+          "isn't read");
+    auto source = repo.source();
+    const std::string said = errorOf([&] { source.stash({git::StashPart::Staged, {}, false, "Staged"}, {}); });
+    check(said.contains("f: something else is in its place"), "the stash names it instead of reading it");
+    same(status(repo), "MM f\nM  g", "and changes nothing");
+    check(fs::is_fifo(repo.folder.path / "f"), "and stays");
+#endif
+}
+
 void testChanges() {
     Repo repo{"changes"};
     auto source = repo.source();
@@ -950,6 +1003,7 @@ int main(int, char** arguments) {
     const std::pair<std::string_view, void (*)()> tests[] = {
         {"process", testProcess},   {"left running", testLeftRunning}, {"empty", testEmpty},
         {"history", testHistory},   {"upstream", testUpstream},        {"changes", testChanges},
+        {"partial clone", testPartialClone},                           {"fifo", testFifo},
         {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},

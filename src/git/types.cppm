@@ -70,6 +70,9 @@ struct CommitDetails {
     Commit commit;
     std::string body; ///< the message without its subject
     std::vector<CommitFile> files;
+    /// What the files lack, for the user: "" for nothing. In a partial clone their lines aren't counted, nor renames
+    /// found, when git has no texts of them.
+    std::string note;
     bool operator==(const CommitDetails&) const = default;
 };
 
@@ -454,7 +457,8 @@ struct imlui::LuaFields<git::CommitDetails> {
     static constexpr std::string_view name = "GitCommitDetails";
     static constexpr std::tuple fields{imlui::field("commit", &git::CommitDetails::commit),
                                        imlui::field("body", &git::CommitDetails::body),
-                                       imlui::field("files", &git::CommitDetails::files)};
+                                       imlui::field("files", &git::CommitDetails::files),
+                                       imlui::field("note", &git::CommitDetails::note)};
 };
 export template <>
 struct imlui::LuaFields<git::WorkFile> {

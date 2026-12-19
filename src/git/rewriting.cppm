@@ -68,6 +68,7 @@ Rewrites besideChanges(Git& git, const std::vector<Changed>& stashed, const std:
             here, [&](const Changed& other) { return other.path == file.path && other.unstaged != '.'; });
         if (found == here.end()) continue;
         if (!found->hasNewText() || !file.before.isFile() || file.before.mode != file.after.mode) return {};
+        if (!isFile(disk.pathTo(file.path))) return {}; // as a FIFO, which has no text
         std::string now = readFile(disk.pathTo(file.path));
         std::optional<std::string> both = mergedText(git, file.path, now, file.before.id, file.after.id);
         if (!both) return {};
