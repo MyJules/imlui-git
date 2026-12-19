@@ -13,7 +13,10 @@ branch, replacing commits on a remote, and aborting a merge or a rebase or leavi
 imlui_git             # the repository around the current folder
 imlui_git ~/code/app  # the one around this folder
 imlui_git ~/code      # a folder that is no repository but holds some: all of them
+imlui_git --version   # and --help, or -h: these three
 ```
+
+A path that is a file, or where there is nothing, is said in the terminal, and the app doesn't begin.
 
 ![The commits, with the branches and tags they are on, and what is in the selected one](docs/commits.png)
 
@@ -39,6 +42,7 @@ looks every three seconds, and less often when a look takes long, as with many r
 | ] and [ | In a repository: the next one of the list, or the one before, in the same view |
 | F5 | Read them all again |
 | ? or F1 | Help |
+| Ctrl+Q, Ctrl+C | Quit |
 
 A fetch, a pull or a push of all goes on while a repository is open, and one of them at a time. Each line says what came
 of it ("2 new on origin/main", "up to date", "went apart"), and at the end the app counts them: "Pulled: 2 moved
@@ -60,13 +64,13 @@ they are never fetched, pulled or pushed at the same time.
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved. One that still has conflict markers asks first: they may be its own text |
 | Space in the diff | In Changes: stage or unstage a part of the file, the lines with a bar at their left: the block of changed lines at the cursor, on another line the whole hunk, or the marked lines |
 | v | In the diff of Changes: mark lines from the cursor to where it moves, for Space; v again or Esc ends it. One line: v, Space |
-| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file. A file that can't be read, as while another program has it, is named, and the others are staged |
+| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file. A file that can't be read, as while another program has it, is named, and the others are staged. Untracked folders that are repositories of their own aren't staged, and are named too |
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
-| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later, also for the next time the app runs |
+| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later, also for the next time the app runs: what is written for a merge apart, which comes back in the same merge |
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one needs a force push then |
 | x | In Changes, during a merge or a rebase: abort it. It asks first |
-| c, X (Shift+x) | In Changes, during a rebase: continue it; go on without the commit it is at, which asks first |
+| c, X (Shift+x) | In Changes, during a rebase: continue it; where it stopped for conflicts, go on without the commit it is at, which asks first |
 | z | In Changes: stash what isn't committed, with a message or without: everything, and untracked files too if that is ticked; only what is staged; or only the selected file |
 | Z (Shift+z) | The stashes, in the place of the commits: Enter shows the files of one and their diffs, Esc goes back |
 | Space, a, d | In the stashes: bring it back into the files; bring it back and keep it; delete it, which asks first |
@@ -78,10 +82,10 @@ they are never fetched, pulled or pushed at the same time.
 | b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones need a force push then |
 | d | In Branches: delete the branch here, or a remote's one on the remote, for everybody. It asks first, and says how many commits no other branch or tag has. The last line names the commit it was at, to make it again with `git branch name commit` |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
-| ? or F1 | Help: all the keys |
+| ? or F1 | Help: all the keys, and the app's version. In a repository opened from a folder of repositories only ?: F1 goes back to their list |
 | F5 | Reload now, keeping the place |
 | F6 | Light or dark |
-| Ctrl+Q | Quit. The changes you asked for are made first; again quits at once |
+| Ctrl+Q, Ctrl+C | Quit. The changes you asked for are made first; again quits at once |
 
 The cursor goes on to the next change after each part, and to the next file after the last one. When the diff is read
 again, it stays on its line. Of a binary file, one in conflict or one whose changes can't be told apart by lines, Space
@@ -121,7 +125,10 @@ they are resolved. In a merge nothing can be stashed, as git would forget the me
 
 A pull's merge with conflicts waits in Changes: resolve the files in an editor, mark each with Space, then commit with
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
-the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too. Where git
+the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too. Where its list
+of steps stops it (`edit`, `break`, an `exec` that failed) its title says "stopped after", c goes on, and there is no
+commit to leave out. Where it is to reword a commit or join messages (`reword`, `squash`), which takes an editor, it
+is continued in a terminal: the app says so and does nothing. Where git
 resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
 for you to look at the files; so does a stash, which is kept then. A merge that git makes but can't commit, as with a
 key it can't sign with here, waits as well, and the message says so.
@@ -139,8 +146,8 @@ A branch that follows a local branch (`git switch --track -c next main`) is publ
 pushed again like any other: after an amend or a rebase the push asks about what it replaces.
 
 Quitting waits for the changes that were asked for, and stays when one of them ends in conflicts, as it does when one
-fails: what is said then would be lost. Below 60 columns the tabs are their keys alone, and the folder's name gives way
-to the branch.
+fails: what is said then would be lost. Below 60 columns, or where their titles would leave the rest too little room,
+the tabs are their keys alone. The folder's name and the branch give way to what follows them.
 
 In a folder whose files were copied or touched, git reads every file again for each status, since the app keeps it from
 writing its index while it only looks. When a status is slow the app has git take note of them once (`git update-index
@@ -178,7 +185,7 @@ sudo dnf install ./imlui-git-<version>-1.x86_64.rpm    # Fedora; to remove it: s
 ```
 
 On other distributions, or without root, unpack `imlui-git-<version>-linux-x64.tar.gz` anywhere and run
-`bin/imlui_git` from it, with `git` 2.31 or newer installed.
+`imlui-git-<version>-linux-x64/bin/imlui_git` from the folder it makes, with `git` 2.31 or newer installed.
 
 Then type `imlui_git` in a repository. Your settings stay when the app is removed, in `~/.local/share/imlui/imlui-git`.
 
@@ -211,7 +218,9 @@ cpack --preset clang-ship
 
 The Linux packages and the archive are made the same way on Linux with `clang-linux-ship`, the rpm when `rpmbuild` is
 installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`, which takes glibc's static library,
-`libc6-dev` on Ubuntu), so it runs whatever glibc a system has, or none.
+`libc6-dev` on Ubuntu), so it runs whatever glibc a system has, or none. Its notice goes with the program: the configure
+fails without one (`/usr/share/doc/libc6/copyright`, or the file `IMLUI_GIT_GLIBC_NOTICE` names), and beside it a text
+says which version is in and where its source is.
 
 ## How it is made
 
@@ -235,11 +244,12 @@ installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`,
     `overwriting.cppm` with `in_the_way.cppm` finds those that git would overwrite.
   - `workspace.cppm` is the Lua global `repos`: the repositories of a folder, what their list shows of each, and the
     fetch, pull and push of all, a few at a time. `git` is the one of them that is open.
-- `src/wrap/`: running a program and taking its output.
+- `src/wrap/`: running a program and taking its output, and the console the app runs in.
 - `package/`: the setup program, the zip and the Linux packages.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
-or file system monitors, and what a partial clone lacks isn't fetched. Filters from your own config, as Git LFS's, do
+or file system monitors, and what a partial clone lacks isn't fetched: a commit's files show without their line counts
+and renames then. Filters from your own config, as Git LFS's, do
 run.
 
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and
@@ -247,7 +257,8 @@ the signing it asks for. They can't ask anything, as the terminal is the app's: 
 so. Changes are made one after the other, and one that has begun is finished, also when you quit; only fetching and
 pushing can be stopped. Ctrl+Q waits for those that haven't begun yet too; a second one doesn't, and neither does
 closing the terminal's window. What fails or isn't done after that the app says in the terminal, with the message of a
-commit that isn't made.
+commit that isn't made and, of a folder of repositories, the repository's name; its exit code is 1 then. A window
+that Windows opened for the app alone, as from Explorer's menu, waits for a key before it closes.
 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's

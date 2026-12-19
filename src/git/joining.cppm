@@ -91,7 +91,7 @@ Pulled merge(Git& git, Pulled pulled, const std::string& other, MergeKind kind, 
             // Merged, but not committed: a key git can't sign with here, a hook that refuses. `command` again would
             // only say that a merge is going on.
             throw std::runtime_error{std::format("{}\n\nThe merge is made, but not committed: it waits in Changes, "
-                                                 "where c commits it and x stops it.",
+                                                 "where c commits it and x aborts it.",
                                                  failureText(output.out, "git commit"))};
         }
     }
@@ -125,6 +125,34 @@ Pulled rebase(Git& git, Pulled pulled, const std::string& other, MergeCommits me
     if (!pulled.files.empty() || pulled.resolved) return pulled;
     git.changeOrThrow({"rebase", "--abort"});
     throw std::runtime_error{reason + "\n\nThe rebase was undone: all is as before."};
+}
+
+/// Whether a step of a rebase's list has git ask for a commit's message: `reword`, `squash`, `fixup -c`, and `merge`
+/// unless it is told to take the message of a commit (`merge -C`).
+bool needsEditor(std::string_view step) {
+    const std::size_t end = step.find_first_of(" \t");
+    const std::string_view command = step.substr(0, end);
+    std::string_view rest = end == std::string_view::npos ? "" : step.substr(end);
+    rest.remove_prefix(std::min(rest.find_first_not_of(" \t"), rest.size()));
+    if (command == "reword" || command == "r" || command == "squash" || command == "s") return true;
+    if (command == "fixup" || command == "f") return rest.starts_with("-c");
+    if (command == "merge" || command == "m") return !rest.starts_with("-C");
+    return false;
+}
+
+/// Throws when going on would have git ask for a message. Here it would take the one it has, without a word: the
+/// user's wish would be lost. `paused`: RebaseState's.
+void requireNoEditor(Git& git, NextStep next, bool paused) {
+    std::vector<std::string> steps = rebaseSteps(git, RebaseSteps::ToDo);
+    // At conflicts the commit it stopped at is made too.
+    if (const std::vector<std::string> done = rebaseSteps(git, RebaseSteps::Done);
+        next == NextStep::Continue && !done.empty() && !paused)
+        steps.push_back(done.back());
+    if (std::ranges::any_of(steps, needsEditor))
+        throw std::runtime_error{std::format(
+            "The rebase is to reword a commit or to join messages (reword, squash), which needs an editor: go on with "
+            "it in a terminal, with `git rebase {}`.",
+            next == NextStep::Skip ? "--skip" : "--continue")};
 }
 
 } // namespace
@@ -202,9 +230,15 @@ Pulled rebaseOnto(Git& git, RefKind kind, const std::string& name, const Checkou
 
 Pulled continueRebase(Git& git, NextStep next, int step) {
     if (!rebasing(git)) throw std::runtime_error{"There is no rebase to go on with"};
-    if (rebaseState(git).step != step)
+    const RebaseState state = rebaseState(git);
+    if (state.step != step)
         throw std::runtime_error{"The rebase is at another commit by now, so nothing was done. Look at it again."};
+    // There git would throw away what isn't committed, and go on.
+    if (next == NextStep::Skip && state.paused)
+        throw std::runtime_error{"The rebase has stopped where its list of steps says so, not at a commit with "
+                                 "conflicts: there is nothing to leave out. c goes on."};
     if (next == NextStep::Continue) requireNoConflicts(git);
+    requireNoEditor(git, next, state.paused);
     Arrivals left = arrivalsLeft(git);
     if (next == NextStep::Skip) append(left.paths, takenOut(git));
     refuseToOverwrite(git, std::move(left));

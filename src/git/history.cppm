@@ -73,17 +73,30 @@ std::vector<Commit> listCommits(Git& git, const LogQuery& query, const std::stop
 }
 
 CommitDetails commitDetails(Git& git, const std::string& id, const std::stop_token& stop) {
-    Arguments arguments{
-        "show", "-z", "-m", "--first-parent", "--raw", "--numstat", std::format("--format={}", detailsFormat)};
+    // `counted`: with the lines each file has added and deleted, and renames, which take the files' texts.
+    const auto show = [&](Arguments arguments, const std::string& revision, bool counted) {
+        if (counted) arguments.emplace_back("--numstat");
+        // Not those of a patch: `--unified` alone has git make one, of every file, which is thrown away.
+        for (const std::string_view option : diffOptions)
+            if (!option.starts_with("--unified") && !option.starts_with("--inter-hunk-context"))
+                arguments.emplace_back(option);
+        if (!counted) arguments.emplace_back("--no-renames");
+        append(arguments, Arguments{"--end-of-options", revision, "--"});
+        return git.read(std::move(arguments), stop);
+    };
+    Arguments arguments{"show", "-z", "-m", "--first-parent", "--raw", std::format("--format={}", detailsFormat)};
     append(arguments, labelOptions(git, stop));
-    append(arguments, diffOptions);
-    append(arguments, Arguments{"--end-of-options", commitRevision(id), "--"});
-    CommitDetails details = parseCommit(git.readText(std::move(arguments), stop));
+    wrap::Output output = show(arguments, commitRevision(id), true);
+    // A partial clone lacks them, and isn't to fetch them (runner.cppm): the files are listed without.
+    const bool counted = output.exitCode == 0 || !output.err.contains("promisor remote");
+    if (!counted) output = show(arguments, commitRevision(id), false);
+    if (output.exitCode != 0) throw std::runtime_error{errorText(output.err)};
+    CommitDetails details = parseCommit(output.out);
+    if (!counted) details.note = "Without line counts and renames: this clone hasn't fetched the files' texts.";
     if (const std::string untracked = untrackedOf(git, id, details.commit.parents.size(), stop); !untracked.empty()) {
-        Arguments more{"show", "-z", "--raw", "--numstat", "--format="};
-        append(more, diffOptions);
-        append(more, Arguments{"--end-of-options", untracked, "--"});
-        append(details.files, parseFiles(git.readText(std::move(more), stop)));
+        output = show({"show", "-z", "--raw", "--format="}, untracked, counted);
+        if (output.exitCode != 0) throw std::runtime_error{errorText(output.err)};
+        append(details.files, parseFiles(output.out));
     }
     for (CommitFile& file : details.files) {
         file.path = shownPath(file.path);

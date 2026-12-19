@@ -45,13 +45,17 @@ for _, key in ipairs { "Ctrl+Q", "Ctrl+C" } do
     end)
 end
 
-test("Ctrl+Q again quits at once", function(t)
+test("Ctrl+Q again quits at once, and what waited for its turn is said in the terminal", function(t)
     open(t)
     t:press("Ctrl+Q")
     t:frames(2)
+    expect(git.undone):eq("")
     t:press("Ctrl+Q")
     t:frames(2)
     expect(quits):eq(1)
+    -- "Staging" is at work: git has it, and says itself what becomes of it.
+    expect(git.undone):eq("Not done before the app was quit: Committing\n\nThe message was:\n\nWanted\n")
+    fake:release()
 end)
 
 test("the app stays when a change fails, and says why", function(t)

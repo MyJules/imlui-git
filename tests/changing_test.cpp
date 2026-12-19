@@ -212,6 +212,42 @@ void testStageBesideUnreadable() {
     same(status(repo), "MM a\nM  closed\nA  new\nM  z", "as git says");
 }
 
+/// A project's folder that is a repository and has others in it: `a` would stage each as a gitlink, with a warning.
+void testStageRepositories() {
+    Repo repo{"with repositories"};
+    repo.write("a", "1\n");
+    repo.commit("One");
+    Repo inner{"inner"};
+    inner.write("x", "1\n");
+    inner.commit("Inner");
+    for (const std::string folder : {"lib", "tools/[deep]"}) {
+        fs::create_directories(repo.folder.path / pathOf(folder));
+        fs::copy(inner.folder.path, repo.folder.path / pathOf(folder), fs::copy_options::recursive);
+    }
+    repo.write("tools/notes", "n\n");
+    repo.write("a", "2\n");
+    repo.write("new", "x\n");
+    auto source = repo.source();
+    const std::string said = errorOf([&] { source.stageAll({}); });
+    same(said,
+         "These are repositories of their own, so they weren't staged:\n  lib/\n  tools/[deep]/\n\nThe other files "
+         "are staged.",
+         "they are named");
+    same(status(repo), "M  a\nA  new\nA  tools/notes\n?? lib/\n?? tools/[deep]/", "and left out");
+
+    // In a merge with conflicts the others are staged by name.
+    source.unstageAll({});
+    repo.git({"switch", "-q", "-c", "topic"});
+    repo.write("a", "topic\n");
+    repo.git({"commit", "-q", "-am", "Topic"});
+    repo.git({"switch", "-q", "main"});
+    repo.write("a", "main\n");
+    repo.git({"commit", "-q", "-am", "Main"});
+    check(runGit(repo.folder.path, {"merge", "-q", "topic"}).exitCode != 0, "a conflict");
+    same(errorOf([&] { source.stageAll({}); }), said, "the same in a merge");
+    same(status(repo), "UU a\nA  new\nA  tools/notes\n?? lib/\n?? tools/[deep]/", "all but the conflict");
+}
+
 void testStageConflict() {
     Repo repo{"stage conflict"};
     auto source = repo.source();
@@ -440,7 +476,8 @@ int main() {
     const std::pair<std::string_view, void (*)()> tests[] = {
         {"run to end", testRunToEnd},    {"stage", testStage},   {"names", testStageNames},
         {"beside an unreadable file", testStageBesideUnreadable},
-        {"conflict", testStageConflict}, {"commit", testCommit}, {"hooks", testHooks},
+        {"conflict", testStageConflict}, {"repositories", testStageRepositories},
+        {"commit", testCommit},          {"hooks", testHooks},
         {"finishing", testFinishing}};
     return runTests(tests);
 }

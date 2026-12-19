@@ -119,13 +119,15 @@ private:
     /// As git::GitProgram refuses when something else is checked out than the user was asked about.
     void requireCheckout(const git::Checkout& asked) const;
 
-    int m_step = 0; ///< of a rebase that waits, of two
+    int m_step = 0;        ///< of a rebase that waits, of two
+    bool m_paused = false; ///< it waits where its list of steps says so, not for conflicts: git::Info::paused
     git::Distance m_distance{.ours = 2, .theirs = 3, .pushed = 0};
     /// What `pulled` with conflicts leaves.
     void leaveConflicts(const git::Pulled& pulled);
     int m_unmerged = 0;              ///< commits only a branch has
     std::set<std::string> m_deleted; ///< branches
     std::string m_branch;            ///< HEAD's, once it was switched to
+    std::string m_called;            ///< another name for main, which keeps its upstream: git::Info::branch
     git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
     int m_ahead = 2, m_behind = 1;
     int m_onlyThere = 0, m_foreign = 0; ///< commits a push would replace, and those of them that were never here
@@ -154,6 +156,8 @@ public:
     void setFiles(std::vector<git::WorkFile> files, std::vector<std::string> apart);
     void setDiff(std::string path, std::string patch, bool staged);
     void startMerge();
+    /// A rebase begun in a terminal waits at an `edit`, at its first commit of two.
+    void pauseRebase();
     void makeStashesClash();
     /// What was begun in a terminal: git::Info::underWay.
     void setUnderWay(std::string what);
@@ -172,6 +176,8 @@ public:
     void setApart(int ahead, int behind);
     void setGone();
     void addStashes(int count);
+    /// Another name for the branch main, which keeps its upstream.
+    void callBranch(std::string name);
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -365,6 +371,7 @@ git::Info Repository::info(std::stop_token stop) {
         info.rebased = "main";
         info.step = m_step;
         info.steps = 2;
+        info.paused = m_paused;
         return info;
     }
     {
@@ -385,6 +392,7 @@ git::Info Repository::info(std::stop_token stop) {
     info.upstreamGone = m_gone;
     info.ahead = ahead();
     info.behind = m_behind;
+    if (!m_called.empty()) info.branch = m_called;
     return info;
 }
 
@@ -416,14 +424,14 @@ git::CommitDetails Repository::commit(const std::string& id, std::stop_token sto
         const std::scoped_lock lock{m_mutex};
         const Stash* stash = findStash(id);
         if (!stash) throw std::runtime_error{"fatal: bad object " + id};
-        git::CommitDetails d{stashCommit(*stash), "", {}};
+        git::CommitDetails d{stashCommit(*stash), "", {}, ""};
         for (const git::WorkFile& file : stash->files)
             d.files.push_back({file.path, "", git::Change::Modified, 1, 1, false});
         return d;
     }
     const int n = numberOf(id);
     answer(std::format("commit {}", n), stop);
-    git::CommitDetails d{commitNow(n), "", filesOf(n)};
+    git::CommitDetails d{commitNow(n), "", filesOf(n), ""};
     if (const auto message = m_messages.find(n); message != m_messages.end()) {
         const std::size_t line = message->second.find("\n\n");
         if (line != std::string::npos) d.body = message->second.substr(line + 2);
@@ -890,11 +898,13 @@ git::Pulled Repository::continueRebase(bool skip, int step, std::stop_token stop
         pulled.result = git::PullResult::RebaseConflicts;
         leaveConflicts(pulled);
         m_step = 2;
+        m_paused = false;
         return pulled;
     }
     pulled.result = git::PullResult::Rebased;
     pulled.files.clear();
     m_step = 0;
+    m_paused = false;
     m_files.clear();
     return pulled;
 }
@@ -903,6 +913,7 @@ void Repository::abortRebase(std::stop_token stop) {
     answer("abortRebase", stop);
     const std::scoped_lock lock{m_mutex};
     m_step = 0;
+    m_paused = false;
     m_files.clear();
 }
 
@@ -995,6 +1006,7 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("Gives a changed file these changes, none of them staged or all: \"@@ 10 title\", \" context\", "
              "\"-deleted\", \"+added\", \"\\note\" lines.")
         .method("startMerge", &Fake::startMerge)
+        .method("pauseRebase", &Fake::pauseRebase)
         .method("setUnderWay", &Fake::setUnderWay, {"what"})
         .doc("The file in conflict is from a merge, whose message git has prepared.")
         .method("makeStashesClash", &Fake::makeStashesClash)
@@ -1018,7 +1030,9 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("setGone", &Fake::setGone)
         .doc("The upstream's branch is deleted on the remote.")
         .method("addStashes", &Fake::addStashes, {"count"})
-        .doc("Stashes of nothing, as if they were made elsewhere.");
+        .doc("Stashes of nothing, as if they were made elsewhere.")
+        .method("callBranch", &Fake::callBranch, {"name"})
+        .doc("Another name for the branch main, which keeps its upstream.");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -1093,6 +1107,11 @@ void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_merging = true;
 }
+void Fake::pauseRebase() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_step = 1;
+    m_repository->m_paused = true;
+}
 void Fake::setUnderWay(std::string what) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_underWay = std::move(what);
@@ -1137,6 +1156,10 @@ void Fake::of(std::string name) {
     const auto found = m_named.find(name);
     if (found == m_named.end()) throw std::runtime_error{std::format("No repository {}", name)};
     m_repository = found->second;
+}
+void Fake::callBranch(std::string name) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_called = std::move(name);
 }
 void Fake::setApart(int ahead, int behind) {
     const std::scoped_lock lock{m_repository->m_mutex};

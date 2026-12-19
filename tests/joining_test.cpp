@@ -232,6 +232,60 @@ void testOthersRebase() {
     same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "to the end");
 }
 
+/// One begun in a terminal that stops where its list of steps says so: at an `edit`, a `break`. There is no commit to
+/// leave out then, and git's --skip would only throw away what isn't committed.
+void testPausedRebase() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.write(".git/edit.sh", "sed -i -e '1s/^pick/edit/' -e '1a exec true' -e '1a break' \"$1\"\n");
+    (void)runGit(repo.folder.path, {"rebase", "-i", "topic"}, {{"GIT_SEQUENCE_EDITOR", "sh .git/edit.sh"}});
+    git::Info info = source.info({});
+    check(info.rebasing && info.paused, "it has stopped at the edit");
+    check(info.step == 1 && info.steps == 2, std::format("of the commits alone: {} of {}", info.step, info.steps));
+    repo.write("main1", "not committed\n");
+    check(errorOf([&] { (void)continueRebase(source, true); }).contains("there is nothing to leave out"),
+          "nothing is skipped");
+    same(read(repo, "main1"), "not committed\n", "what isn't committed stays");
+    repo.git({"checkout", "-q", "main1"});
+    same(draw(continueRebase(source, false)), "rebase conflicts", "c goes on, to the break");
+    info = source.info({});
+    check(info.paused && info.step == 1 && info.steps == 2, "where it is paused again, after the same commit");
+    same(draw(continueRebase(source, false)), "rebased", "and to the end");
+    same(repo.history(), "Main 2,Main 1,Topic 2,Topic 1,One", "with all of them");
+
+    // At conflicts there is a commit to leave out.
+    Forked clash{true};
+    auto other = clash.source();
+    same(draw(rebaseOnto(other, Branch, "topic")), "rebase conflicts a", "conflicts");
+    check(!other.info({}).paused, "aren't a pause");
+}
+
+/// A step that would have git ask for a message isn't taken: with no editor git would keep the message it has.
+void testRewordedRebase() {
+    Forked repo{false};
+    auto source = repo.source();
+    repo.write(".git/edit.sh", "sed -i -e '1s/^pick/edit/' -e '2s/^pick/reword/' \"$1\"\n");
+    (void)runGit(repo.folder.path, {"rebase", "-i", "topic"}, {{"GIT_SEQUENCE_EDITOR", "sh .git/edit.sh"}});
+    check(source.info({}).paused, "it has stopped at the edit");
+    const std::string said = errorOf([&] { (void)continueRebase(source, false); });
+    check(said.contains("needs an editor") && said.contains("`git rebase --continue`"), "it says why: " + said);
+    git::Info info = source.info({});
+    check(info.rebasing && info.step == 1, "and waits where it was");
+    repo.git({"rebase", "--abort"});
+
+    // A commit that is to be reworded, and has conflicts: going on would make it.
+    Forked clash{true};
+    auto other = clash.source();
+    clash.write(".git/edit.sh", "sed -i -e '1s/^pick/reword/' \"$1\"\n");
+    (void)runGit(clash.folder.path, {"rebase", "-i", "topic"}, {{"GIT_SEQUENCE_EDITOR", "sh .git/edit.sh"}});
+    info = other.info({});
+    check(info.rebasing && !info.paused, "it has conflicts");
+    clash.write("a", "resolved\n");
+    other.stage({"a"}, {});
+    check(errorOf([&] { (void)continueRebase(other, false); }).contains("needs an editor"), "it is to be reworded");
+    same(draw(continueRebase(other, true)), "rebase conflicts a", "but it can be left out");
+}
+
 /// Conflicts that git resolves by itself, as the user did the last time (rerere.autoUpdate): it stops all the same.
 void testResolvedBefore() {
     Forked repo{true};
@@ -286,6 +340,8 @@ int main() {
                                                              {"rebase conflicts", testRebaseConflicts},
                                                              {"old question", testOldQuestion},
                                                              {"another's rebase", testOthersRebase},
+                                                             {"paused rebase", testPausedRebase},
+                                                             {"reworded rebase", testRewordedRebase},
                                                              {"resolved before", testResolvedBefore},
                                                              {"not committed", testNotCommitted}};
     return runTests(tests);

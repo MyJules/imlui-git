@@ -32,6 +32,9 @@ struct Info {
     /// What else git is in the middle of, begun in a terminal and finished there: "am", "cherry-pick", "revert",
     /// "bisect"; "" for nothing.
     std::string underWay;
+    /// The rebase has stopped where its list of steps says so (`edit`, `break`, an `exec` that failed), not for
+    /// conflicts: there is no commit to leave out.
+    bool paused = false;
     bool operator==(const Info&) const = default;
 };
 
@@ -67,6 +70,9 @@ struct CommitDetails {
     Commit commit;
     std::string body; ///< the message without its subject
     std::vector<CommitFile> files;
+    /// What the files lack, for the user: "" for nothing. In a partial clone their lines aren't counted, nor renames
+    /// found, when git has no texts of them.
+    std::string note;
     bool operator==(const CommitDetails&) const = default;
 };
 
@@ -374,7 +380,8 @@ struct imlui::LuaFields<git::Info> {
         imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes),
         imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
         imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps),
-        imlui::field("upstreamGone", &git::Info::upstreamGone), imlui::field("underWay", &git::Info::underWay)};
+        imlui::field("upstreamGone", &git::Info::upstreamGone), imlui::field("underWay", &git::Info::underWay),
+        imlui::field("paused", &git::Info::paused)};
 };
 export template <>
 struct imlui::LuaFields<git::Checkout> {
@@ -464,7 +471,8 @@ struct imlui::LuaFields<git::CommitDetails> {
     static constexpr std::string_view name = "GitCommitDetails";
     static constexpr std::tuple fields{imlui::field("commit", &git::CommitDetails::commit),
                                        imlui::field("body", &git::CommitDetails::body),
-                                       imlui::field("files", &git::CommitDetails::files)};
+                                       imlui::field("files", &git::CommitDetails::files),
+                                       imlui::field("note", &git::CommitDetails::note)};
 };
 export template <>
 struct imlui::LuaFields<git::WorkFile> {

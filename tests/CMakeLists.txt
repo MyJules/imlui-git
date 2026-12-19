@@ -15,3 +15,8 @@ foreach(name source changing picking amending reverting stashing joining keeping
 endforeach()
 
 add_subdirectory(ui)
+
+add_test(NAME cli COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:imlui_git>
+         -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake "-DMISSING=${CMAKE_CURRENT_BINARY_DIR}/no such folder"
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)
+set_tests_properties(cli PROPERTIES TIMEOUT 300)

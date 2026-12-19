@@ -40,32 +40,65 @@ local function turnTo(amending)
 end
 
 -- What was written for a new commit and not committed, by the repository's folder: it is there again the next time
--- the app runs, also after it was quit with the box open.
+-- the app runs, also after it was quit with the box open. `{ summary, description, time, pending }`: `pending` is the
+-- text written while a merge or something else begun in a terminal waits for its commit, `{ summary, description,
+-- head }`, apart from the other one, which is for the commit after it.
 local drafts = savedState("drafts.lua", {})
-local restored = false
+-- Those of repositories that are gone, or have long been committed elsewhere, aren't kept for ever: the newest ones.
+local KEPT = 50 -- drafts
+local OLDEST = 365 * 24 * 60 * 60 -- seconds
+do
+    local folders = {}
+    for folder, draft in pairs(drafts) do
+        if draft.time and os.time() - draft.time > OLDEST then
+            drafts[folder] = nil
+        else
+            folders[#folders + 1] = folder
+        end
+    end
+    table.sort(folders, function(a, b) return (drafts[a].time or 0) > (drafts[b].time or 0) end)
+    for i = KEPT + 1, #folders do drafts[folders[i]] = nil end
+end
+local restored = {} -- by what the text is for, "own" or "pending": the draft of the last time was looked at
 
 local function root() return repo.info.value and repo.info.value.root end
 
+-- What a new commit's text is for now: "pending" while a merge or what was begun in a terminal waits for its commit,
+-- else "own".
+local function purpose() return (repo.isMerging() or repo.underWay()) and "pending" or "own" end
+
 -- Keeps the new commit's text, whichever of the two shows; not the one git had ready, which it will have again.
 local function keepDraft()
-    local folder = root()
-    if not folder or not restored then return end
+    local folder, kind = root(), purpose()
+    if not folder or not restored[kind] then return end
     local now = M.amending and other or { summary = M.summary, description = M.description, prepared = prepared }
     local untouched = now.summary == now.prepared.summary and now.description == now.prepared.description
-    if untouched or trim(now.summary .. now.description) == "" then
-        drafts[folder] = nil
+    local written = not untouched and trim(now.summary .. now.description) ~= ""
+    local was = drafts[folder] or {}
+    local draft = { summary = was.summary, description = was.description, pending = was.pending, time = os.time() }
+    if kind == "pending" then
+        local head = repo.info.value.head
+        draft.pending = written and { summary = now.summary, description = now.description, head = head } or nil
     else
-        drafts[folder] = { summary = now.summary, description = now.description }
+        draft.summary, draft.description = written and now.summary or nil, written and now.description or nil
     end
+    drafts[folder] = (draft.summary or draft.pending) and draft or nil
 end
 
--- Once, when a new commit is first written: the text of the last time.
+-- Once of each kind, when a new commit is first written: the text of the last time. For what waits, the text the user
+-- wrote for it, over git's: of the same commit, as a merge is aborted and begun again.
 local function restoreDraft()
-    if restored or not root() then return end
-    restored = true
-    local draft = drafts[root()]
-    if draft and trim(M.summary .. M.description) == "" then
-        M.summary, M.description = draft.summary or "", draft.description or ""
+    local folder, kind = root(), purpose()
+    if restored[kind] or not folder then return end
+    restored[kind] = true
+    local draft = drafts[folder] or {}
+    local text = draft
+    if kind == "pending" then
+        text = draft.pending and draft.pending.head == repo.info.value.head and draft.pending or {}
+    end
+    if text.summary and trim(M.summary .. M.description) == "" then
+        M.summary, M.description = text.summary, text.description or ""
+        prepared = { summary = "", description = "" } -- git's, which comes later, isn't to replace it
     end
 end
 
@@ -146,8 +179,8 @@ function M.open()
     local obstacle = not staging.isBusy() and M.obstacle()
     if obstacle then return tell.why(obstacle) end
     turnTo(false)
-    -- Not over the message git has ready for what waits: the text of the last run comes back after that.
-    if not (repo.isMerging() or repo.underWay()) then restoreDraft() end
+    -- What was written for a commit of its own comes back after what waits, and git's message comes before it.
+    restoreDraft()
     if isUntouched() then
         fill ""
         git:preparedMessage():next(function(text)
@@ -209,7 +242,7 @@ function M.commit()
         commitButton:focus() -- Enter tries again
     end
     work.run {
-        doing = M.amending and "Amending" or "Committing", movesHead = true,
+        doing = M.amending and "Amending" or "Committing", movesHead = true, text = message,
         ask = function() return M.amending and git:amend(last.id, message) or git:makeCommit(message) end,
         done = function(id)
             M.committing = false

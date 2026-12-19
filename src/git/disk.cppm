@@ -40,7 +40,10 @@ private:
 [[nodiscard]] std::filesystem::path pathOf(std::string_view bytes);
 [[nodiscard]] std::string textOf(const std::filesystem::path& path);
 
-/// A whole file. Both throw when it can't be done.
+/// Whether `path` is a file whose text can be read: a link to one too, but no folder, no device and no FIFO, which
+/// could keep a reader waiting for ever.
+[[nodiscard]] bool isFile(const std::filesystem::path& path);
+/// A whole file. Both throw when it can't be done; reading also when isFile() says it isn't one.
 [[nodiscard]] std::string readFile(const std::filesystem::path& path);
 void writeFile(const std::filesystem::path& path, std::string_view text);
 
@@ -80,7 +83,13 @@ std::string textOf(const fs::path& path) {
 #endif
 }
 
+bool isFile(const fs::path& path) {
+    std::error_code ec;
+    return fs::status(path, ec).type() == regular;
+}
+
 std::string readFile(const fs::path& path) {
+    if (!isFile(path)) throw std::runtime_error{cleanText(textOf(path)) + " isn't a file that can be read"};
     std::ifstream file{path, std::ios::binary};
     if (!file) throw std::runtime_error{cleanText(textOf(path)) + " can't be read"};
     return {std::istreambuf_iterator{file}, {}};

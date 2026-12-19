@@ -114,7 +114,7 @@ local PARTS = {
             or { "F1", run = help.show },
         { "F6", run = look.switchTheme, inBoxes = true, hint = themes, line = "theme", description = "Light or dark" },
         { "Ctrl+Q", "Ctrl+C", run = quitting.start, inBoxes = true, hint = quits, line = quitsAt,
-          description = "Quit" },
+          typed = "Ctrl+Q, Ctrl+C", description = "Quit" },
     },
     {
         title = "Moving",
@@ -159,8 +159,8 @@ local PARTS = {
           description = "Amend the last commit: its message, or with what is staged" },
         { "X", run = joining.abort, when = inChanges, hint = free(joining.abortVerb), line = "own",
           description = "Abort a merge or a rebase. It asks first" },
-        { "Shift+X", run = joining.skip, when = inChanges, hint = onlyIf(repo.isRebasing, "skip commit"), line = "own",
-          description = "In a rebase: leave out the commit it is at. It asks first" },
+        { "Shift+X", run = joining.skip, when = inChanges, hint = onlyIf(joining.canSkip, "skip commit"), line = "own",
+          description = "In a rebase that has stopped for conflicts: leave out the commit it is at. It asks first" },
     },
     {
         title = "Stashes",

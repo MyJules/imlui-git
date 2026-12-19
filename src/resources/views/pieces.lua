@@ -70,31 +70,42 @@ function M.heading(header)
     }
 end
 
+local SHORTEST = 4 -- columns of a name that is cut
+
 local KINDS = {
     head = { "%s", function() return "primary" end }, branch = { "[%s]", function() return "primary" end },
     remote = { "{%s}", look.remote }, tag = { "<%s>", look.tag },
 }
 
---- The names on a commit as a Text's spans, in at most `room` columns; the checked out branch is bold.
+--- The names on a commit as a Text's spans, in at most `room` columns; the checked out branch is bold. Of those that
+--- don't fit the count says how many there are more: "+2".
 function M.labels(labels, room)
-    local spans, used = {}, 0
     local head = repo.head()
+    local texts, used = {}, {} -- used[i]: the columns of the first i names, with a space after each
     for i, label in ipairs(labels) do
-        local form, color = table.unpack(KINDS[label.kind])
-        local text = form:format(label.name)
-        local width = cells.width(text) + 1
-        if used + width > room and #spans > 0 then
-            spans[#spans + 1] = { "+" .. #labels - i + 1, color = "onSurfaceVariant" }
-            break
-        end
-        if width > room then -- the first one alone: the subject keeps its place
-            text = cells.firstPart(text, math.max(4, room - 1))
-            width = cells.width(text) + 1
-        end
-        used = used + width
-        spans[#spans + 1] = { text .. (i < #labels and " " or ""), color = color(),
-                              bold = label.kind == "head" or label.kind == "branch" and label.name == head }
+        texts[i] = KINDS[label.kind][1]:format(label.name)
+        used[i] = (used[i - 1] or 0) + cells.width(texts[i]) + 1
     end
+    local function more(shown) return shown < #labels and "+" .. #labels - shown or "" end
+    -- As many as fit with the count of the others; the last one has no space after it.
+    local shown = #labels
+    while shown > 1 and used[shown] - (shown == #labels and 1 or 0) + cells.width(more(shown)) > room do
+        shown = shown - 1
+    end
+    local counted = shown < #labels
+    if shown == 1 and used[1] - (#labels == 1 and 1 or 0) + cells.width(more(1)) > room then
+        -- The first one alone, cut: the subject keeps its place. Where that leaves too little of it, without the count.
+        local cut = room - 1 - cells.width(more(1))
+        counted = counted and cut >= SHORTEST
+        texts[1] = cells.firstPart(texts[1], math.max(SHORTEST, counted and cut or room - 1))
+    end
+    local spans = {}
+    for i = 1, shown do
+        local label = labels[i]
+        spans[i] = { texts[i] .. (i < #labels and " " or ""), color = KINDS[label.kind][2](),
+                     bold = label.kind == "head" or label.kind == "branch" and label.name == head }
+    end
+    if counted then spans[#spans + 1] = { more(shown), color = "onSurfaceVariant" } end
     return spans
 end
 

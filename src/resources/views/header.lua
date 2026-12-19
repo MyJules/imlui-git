@@ -10,54 +10,90 @@ local session = require "lib.session"
 
 local s = app.state
 -- In columns:
-local MANY = session.many -- repositories: a tab leads back to their list
-local TABS = MANY and 48 or 38
-local NARROW = MANY and 70 or 60 -- below it the tabs are their keys alone, and the folder's name gives way to the branch
-local KEYS = MANY and 15 or 11   -- the tabs then
+local NARROW = 60 -- below it the tabs are their keys alone, and the folder's name gives way to the branch
 local UPSTREAM = 80 -- with room for its name
+local GAP = 2 -- between the header's parts, as the Row below has them
+local EDGE = 1 -- the empty Spacer at the end takes a column of the terminal too, as the tests find
+local NAME, BRANCH = 4, 6 -- the least of the two that shows
+
+-- The tabs, { key, title, view, open }: in a folder of repositories one leads back to their list.
+local TABS = {
+    { "F2", "Commits", "commits", function() app.show("commits") end },
+    { "F3", "Changes", "changes", changes.show },
+    { "F4", "Branches", "branches", function() app.show("branches") end },
+}
+if session.many then table.insert(TABS, 1, { "F1", "Repos", "repos", repos_list.back }) end
+
+-- The columns the tabs take from the text before them, with their titles or their keys alone: each with the gap
+-- before it, and the one at the end.
+local function tabsWidth(titled)
+    local width = GAP + EDGE
+    for _, tab in ipairs(TABS) do
+        width = width + GAP + cells.width(tab[1]) + (titled and 1 + cells.width(tab[2]) or 0)
+    end
+    return width
+end
+local TITLED, KEYS = tabsWidth(true), tabsWidth(false)
+
+-- What the header says beside the folder's name and the branch: { detached, apart, columns of the three and the
+-- spaces around the name }.
+local function around(info)
+    local detached = info.rebasing and "rebasing " or info.branch == "" and "detached at " or ""
+    local apart = info.upstream ~= "" and format.apart(info) or ""
+    return detached, apart, 3 + cells.width(detached) + (apart ~= "" and GAP + cells.width(apart) or 0)
+end
+
+-- Whether the tabs are their keys alone: on a narrow screen, or where their titles leave too little for the rest.
+local function isNarrow()
+    local info = repo.info.value
+    if look.columns() < NARROW or not info then return look.columns() < NARROW end
+    local _, _, fixed = around(info)
+    local least = math.min(NAME, cells.width(info.name)) + math.min(BRANCH, cells.width(repo.head()))
+    return look.columns() - TITLED - fixed < least
+end
 
 local function tab(key, title, view, open)
     local function on() return s.view == view end
     return Row {
         spacing = look.COLUMN, onPressedChanged = function(_, pressed) if pressed then open() end end,
         Text { key, color = function()
-            return on() and look.columns() < NARROW and "primary" or "onSurfaceVariant"
+            return on() and isNarrow() and "primary" or "onSurfaceVariant"
         end },
         Text { title, color = function() return on() and "primary" or "onSurface" end,
                style = function() return on() and "titleSmall" or "bodyMedium" end,
-               visible = function() return look.columns() >= NARROW end },
+               visible = function() return not isNarrow() end },
     }
 end
 
-return Row {
-    spacing = 2 * look.COLUMN,
+local header = {
+    spacing = GAP * look.COLUMN,
     Text { width = "fill", spans = function()
         local info = repo.info.value
         if not info then return { { repo.info.error and " No repository" or "", bold = true } } end
-        local narrow = look.columns() < NARROW
-        local detached = info.rebasing and "rebasing " or info.branch == "" and "detached at " or ""
-        local apart = info.upstream ~= "" and format.apart(info) or ""
+        local narrow = isNarrow()
+        local detached, apart, fixed = around(info)
+        local room = look.columns() - (narrow and KEYS or TITLED) - fixed -- for the folder's name and the branch
+        local name, head = cells.clean(info.name), repo.head()
+        -- The branch says more than the folder, which the terminal's title has too: on a narrow screen it gives way
+        -- first, else where the branch would show too little of its own.
+        if narrow then name = cells.firstPart(name, math.max(NAME, room - cells.width(head))) end
+        head = cells.firstPart(head, math.max(BRANCH, room - cells.width(name)))
+        name = cells.firstPart(name, math.max(NAME, room - cells.width(head)))
+        local left = room - cells.width(name) - cells.width(head)
+        local upstream = info.upstream ~= "" and look.columns() >= UPSTREAM and "  " .. info.upstream or ""
         -- Of a folder's repositories: which one of them it is, "2/10".
-        local place = MANY and look.columns() >= UPSTREAM and ("  %d/%d"):format(repos_list.place()) or ""
-        local free = look.columns() - (narrow and KEYS or TABS) - cells.width(detached .. apart .. place) - 5
-        local name = cells.clean(info.name)
-        -- The branch says more than the folder, which the terminal's title has too.
-        if narrow then name = cells.firstPart(name, math.max(4, free - cells.width(repo.head()))) end
-        name = " " .. name .. "  "
-        local room = free - cells.width(name) + 3
+        local place = session.many and look.columns() >= UPSTREAM and ("  %d/%d"):format(repos_list.place()) or ""
         return {
-            { name, bold = true },
+            { " " .. name .. "  ", bold = true },
             { detached, color = "onSurfaceVariant" },
-            { cells.firstPart(repo.head(), math.max(6, room)), color = "primary", bold = true },
+            { head, color = "primary", bold = true },
             { apart ~= "" and "  " .. apart or "", color = "warning" },
-            { info.upstream ~= "" and look.columns() >= UPSTREAM and "  " .. info.upstream or "",
+            { cells.width(upstream) <= left and upstream or "", color = "onSurfaceVariant" },
+            { place ~= "" and cells.width(upstream) <= left and cells.width(upstream .. place) <= left and place or "",
               color = "onSurfaceVariant" },
-            { place, color = "onSurfaceVariant" },
         }
     end },
-    MANY and tab("F1", "Repos", "repos", repos_list.back) or false,
-    tab("F2", "Commits", "commits", function() app.show("commits") end),
-    tab("F3", "Changes", "changes", changes.show),
-    tab("F4", "Branches", "branches", function() app.show("branches") end),
-    Spacer { width = 0 },
 }
+for _, each in ipairs(TABS) do header[#header + 1] = tab(table.unpack(each)) end
+header[#header + 1] = Spacer { width = 0 }
+return Row(header)

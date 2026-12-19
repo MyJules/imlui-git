@@ -24,7 +24,13 @@ return {
         end,
         title = function()
             if repo.isRebasing() then
-                return ("Changes, in a rebase: commit %d of %d"):format(repo.info.value.step, repo.info.value.steps)
+                local info = repo.info.value
+                if not info.paused then
+                    return ("Changes, in a rebase: commit %d of %d"):format(info.step, info.steps)
+                end
+                -- Where its list says so: after a commit, which `edit` stops at once it is made.
+                if info.step == 0 then return ("Changes, in a rebase: stopped before 1 of %d"):format(info.steps) end
+                return ("Changes, in a rebase: stopped after %d of %d"):format(info.step, info.steps)
             end
             if repo.isMerging() then return "Changes, in a merge" end
             local other = repo.underWay()

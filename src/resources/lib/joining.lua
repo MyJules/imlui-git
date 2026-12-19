@@ -142,9 +142,17 @@ function M.continue()
     work.start(goingOn(false, repo.info.value.step))
 end
 
+--- Whether the rebase has stopped at a commit's conflicts, which it can go on without. Where it stopped as its list of
+--- steps says (`edit`, `break`, `exec`) there is nothing to leave out: git would only throw away what isn't committed.
+function M.canSkip() return repo.isRebasing() and not repo.info.value.paused end
+
 --- Goes on without the commit the rebase is at, if that is meant.
 function M.skip()
     if not repo.isRebasing() or repo.isTaken() then return end
+    if not M.canSkip() then
+        return tell.why("The rebase has stopped where its list of steps says so, not at a commit with conflicts: "
+            .. "there is nothing to leave out. c goes on.")
+    end
     local step, steps = repo.info.value.step, repo.info.value.steps
     question.confirm {
         title = "Leave this commit out?",

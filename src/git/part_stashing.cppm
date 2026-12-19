@@ -74,6 +74,7 @@ Part findPart(Git& git, const StashRequest& request) {
 /// The file's text without what is staged of it; nullopt when the two can't be told apart.
 std::optional<Rewrite> withoutStaged(Git& git, const Changed& file, const Disk& disk) {
     if (file.staged != 'M' || !file.hasNewText() || file.before.mode != file.after.mode) return {};
+    if (!isFile(disk.pathTo(file.path))) return {}; // as a FIFO, which has no text
     std::string now = readFile(disk.pathTo(file.path));
     std::optional<std::string> rest = mergedText(git, file.path, now, file.after.id, file.before.id);
     // It has to come together again.

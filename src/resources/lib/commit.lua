@@ -32,6 +32,10 @@ local function rowsOf(details, width)
         for _, line in ipairs(message(body, width)) do add { text = line } end
         add { text = "" }
     end
+    if details.note ~= "" then
+        for _, line in ipairs(message(details.note, width)) do add { text = line } end
+        add { text = "" }
+    end
     local added, deleted = 0, 0
     for _, file in ipairs(details.files) do added, deleted = added + file.added, deleted + file.deleted end
     add { total = #details.files, added = added, deleted = deleted }
