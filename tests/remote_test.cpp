@@ -4,6 +4,7 @@ import std;
 import git.disk;
 import git.git_program;
 import git.parse;
+import git.runner;
 import git.source;
 import git.types;
 import git_testing;
@@ -524,6 +525,62 @@ void testPublish() {
     same(errorOf([&] { (void)none.pushPlan({}); }), "There is no commit to push yet", "no commit");
 }
 
+/// Pulled from one remote, pushed to another: the push goes where git's would, and the upstream stays.
+void testPushElsewhere() {
+    Remote r, fork;
+    auto source = r.here.source();
+    const auto inFork = [&] { return runGit(fork.up.path, {"log", "--format=%s", "main"}).out; };
+    r.here.git({"remote", "add", "fork", fork.url()});
+    r.here.git({"config", "remote.pushDefault", "fork"});
+    r.commit("a", "2\n", "Two");
+    auto plan = source.pushPlan({});
+    check(plan.remote == "fork" && plan.target == "main" && !plan.publish && plan.commits == 2 && plan.replaced == 0,
+          std::format("to the fork, which isn't fetched: {}/{} {}", plan.remote, plan.target, plan.commits));
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "pushed");
+    same(inFork(), "Two\nOne\n", "it is in the fork");
+    same(r.refs(), "refs/heads/main One", "and not in origin");
+    same(source.info({}).upstream, "origin/main", "whose branch is the upstream still");
+    runGit(r.here.folder.path, {"push", "-q"});
+    same(r.refs(), "refs/heads/main One", "(git itself pushes there too)");
+
+    r.here.git({"config", "--unset", "remote.pushDefault"});
+    r.here.git({"config", "branch.main.pushRemote", "fork"});
+    r.here.git({"fetch", "-q", "fork"});
+    r.commit("a", "3\n", "Three");
+    plan = source.pushPlan({});
+    check(plan.remote == "fork" && plan.target == "main" && !plan.publish && plan.commits == 1,
+          "the branch's pushRemote, once it is fetched");
+    r.here.git({"config", "push.default", "current"});
+    check(source.pushPlan({}) == plan, "push.default=current is the same");
+    r.here.git({"config", "--unset", "push.default"});
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "pushed");
+    r.here.git({"commit", "-q", "--amend", "-m", "Three again"});
+    plan = source.pushPlan({});
+    check(plan.commits == 1 && plan.replaced == 1 && plan.there == r.here.git({"rev-parse", "fork/main"}),
+          "what the fork's branch would lose");
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "a forced push");
+    same(inFork(), "Three again\nTwo\nOne\n", "replaces it in the fork");
+    same(r.refs(), "refs/heads/main One", "never in origin");
+    same(source.info({}).upstream, "origin/main", "and the upstream is the same");
+}
+
+/// A remote that sends nothing for long ends a fetch or a push, unless the user's config says otherwise.
+void testStall() {
+    same(git::stallSettings("").size(), 4, "settings when the user has none");
+    check(git::stallSettings("http.lowspeedtime 5\n").empty(), "none when the user has some");
+    Remote r;
+    auto source = r.here.source();
+    hook(r.here.folder.path / ".git/hooks", "pre-push",
+         "git config --get http.lowSpeedLimit > .git/seen; git config --get http.lowSpeedTime >> .git/seen");
+    r.commit("a", "2\n", "Two");
+    source.push(source.pushPlan({}), quiet, {});
+    same(read(r.here, ".git/seen"), "1\n60\n", "a push is given them");
+    r.here.git({"config", "http.lowSpeedTime", "600"});
+    r.commit("a", "3\n", "Three");
+    source.push(source.pushPlan({}), quiet, {});
+    same(read(r.here, ".git/seen"), "600\n", "the user's own are kept");
+}
+
 /// What a remote may ask for, and one that says nothing.
 void testSigningIn() {
     Remote r;
@@ -721,6 +778,8 @@ int main() {
                                                              {"create", testCreate},
                                                              {"delete", testDelete},
                                                              {"force push", testForcePush},
+                                                             {"push elsewhere", testPushElsewhere},
+                                                             {"stall", testStall},
                                                              {"leaving", testHookLeavesSomething}};
     return runTests(tests);
 }

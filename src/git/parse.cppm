@@ -22,9 +22,10 @@ constexpr std::size_t commitFields = 8;
 constexpr std::string_view searchFormat = "tformat:%H%x00%h%x00%aN%x00%aE%x00%at%x00%P%x00%D%x00%s%x00%B";
 /// With the message's body after them, for parseCommit().
 constexpr std::string_view detailsFormat = "tformat:%H%x00%h%x00%aN%x00%aE%x00%at%x00%P%x00%D%x00%s%x00%b%x00";
-/// `git for-each-ref`'s, for parseRefs(). The starred fields are those of what an annotated tag names.
+/// `git for-each-ref`'s, for parseRefs(). The starred fields are those of what an annotated tag names. The names are
+/// whole: git takes long to find the short ones, looking for each whether other refs have it too.
 constexpr std::string_view refFormat =
-    "%(refname)%00%(refname:short)%00%(symref)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00"
+    "%(refname)%00%(refname)%00%(symref)%00%(HEAD)%00%(upstream)%00%(upstream:track,nobracket)%00"
     "%(objecttype)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)%00"
     "%(*objecttype)%00%(*objectname)%00%(*committerdate:unix)%00%(*contents:subject)%00";
 
@@ -48,8 +49,13 @@ struct Status {
 [[nodiscard]] Status parseStatus(std::string_view text);
 
 /// `git for-each-ref` with refFormat: branches, remote branches, tags, the newest first in each. Only what names a
-/// commit, and without the remotes' HEAD.
-[[nodiscard]] std::vector<Ref> parseRefs(std::string_view text);
+/// commit, and without the remotes' HEAD. `shorten`: what makes the names and the upstreams' short ones.
+[[nodiscard]] std::vector<Ref> parseRefs(std::string_view text,
+                                         const std::function<std::string(std::string_view)>& shorten = {});
+
+/// The name `git for-each-ref` prints of the ref `full` with `%(refname:short)` and core.warnAmbiguousRefs: the
+/// shortest that no other ref has too, else the whole one. `exists`: whether there is a ref of that whole name.
+[[nodiscard]] std::string shortRefName(std::string_view full, const std::function<bool(std::string_view)>& exists);
 
 struct DiffLimits {
     std::size_t lines = 20'000;
@@ -68,6 +74,8 @@ struct DiffLimits {
 /// naming programs for git to run. What it says of a driver is replaced by what the user's or the system's says, or
 /// nothing.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view text);
+/// Whether the same text's last core.fsmonitor, the one git takes, is git's own daemon rather than a program.
+[[nodiscard]] bool isBuiltInMonitor(std::string_view text);
 
 } // namespace git
 
@@ -269,7 +277,10 @@ Status parseStatus(std::string_view text) {
     return status;
 }
 
-std::vector<Ref> parseRefs(std::string_view text) {
+std::vector<Ref> parseRefs(std::string_view text, const std::function<std::string(std::string_view)>& shorten) {
+    const auto shortened = [&](std::string_view name) {
+        return shorten && !name.empty() ? shorten(name) : std::string{name};
+    };
     std::vector<Ref> refs;
     TextReader reader{text};
     for (reader.skip("\n"); reader.has(refFields); reader.skip("\n")) {
@@ -283,10 +294,10 @@ std::vector<Ref> parseRefs(std::string_view text) {
         const bool annotated = type == "tag";
         if ((annotated ? tagType : type) != "commit") continue;
         refs.push_back({.kind = named->kind,
-                        .name = cleanText(name),
+                        .name = cleanText(shortened(name)),
                         .id = std::string{annotated ? tagId : id},
                         .current = head == "*",
-                        .upstream = cleanText(upstream),
+                        .upstream = cleanText(shortened(upstream)),
                         .ahead = numberAfter(track, "ahead "),
                         .behind = numberAfter(track, "behind "),
                         .time = number<std::int64_t>(annotated ? tagTime : time),
@@ -296,6 +307,28 @@ std::vector<Ref> parseRefs(std::string_view text) {
     std::ranges::stable_sort(
         refs, [](const Ref& a, const Ref& b) { return a.kind != b.kind ? a.kind < b.kind : a.time > b.time; });
     return refs;
+}
+
+std::string shortRefName(std::string_view full, const std::function<bool(std::string_view)>& exists) {
+    // How git finds a ref by a short name, in this order: the short name goes between the two.
+    constexpr std::pair<std::string_view, std::string_view> rules[] = {{"", ""},
+                                                                       {"refs/", ""},
+                                                                       {"refs/tags/", ""},
+                                                                       {"refs/heads/", ""},
+                                                                       {"refs/remotes/", ""},
+                                                                       {"refs/remotes/", "/HEAD"}};
+    // The first rule would take any name, so it is left out; the last ones give the shortest.
+    for (std::size_t rule = std::size(rules) - 1; rule > 0; --rule) {
+        const auto [before, after] = rules[rule];
+        if (full.size() <= before.size() + after.size() || !full.starts_with(before) || !full.ends_with(after))
+            continue;
+        const std::string_view name = full.substr(before.size(), full.size() - before.size() - after.size());
+        const auto isOther = [&](const auto& other) {
+            return &other != &rules[rule] && exists(std::format("{}{}{}", other.first, name, other.second));
+        };
+        if (std::ranges::none_of(rules, isOther)) return std::string{name};
+    }
+    return std::string{full};
 }
 
 Diff parseDiff(std::string_view text, bool cut, const DiffLimits& limits, std::vector<std::string_view>* raw) {
@@ -371,6 +404,7 @@ std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view te
         const std::string_view scope = reader.until();
         TextReader entry{reader.until()};
         std::string key{entry.until('\n')};
+        if (!key.starts_with("filter.")) continue;
         if (scope == "system" || scope == "global")
             trusted[std::move(key)] = entry.rest();
         else
@@ -382,6 +416,27 @@ std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view te
         out.emplace_back(key, found != trusted.end() ? found->second : key.ends_with(".required") ? "false" : "");
     }
     return out;
+}
+
+bool isBuiltInMonitor(std::string_view text) {
+    std::optional<std::string> value;
+    for (TextReader reader{text}; !reader.done();) {
+        reader.until(); // the scope
+        const std::string_view entry = reader.until();
+        if (entry.starts_with("core.fsmonitor\n"))
+            value = entry.substr(entry.find('\n') + 1);
+        else if (entry == "core.fsmonitor")
+            value = "true"; // a name alone is true
+    }
+    if (!value) return false;
+    std::string word = *value;
+    for (char& c : word)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    // git's words for true, or a number other than 0. Anything else names a program.
+    long long number = 0;
+    const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), number);
+    const bool isNumber = !word.empty() && error == std::errc{} && end == word.data() + word.size();
+    return word == "true" || word == "yes" || word == "on" || (isNumber && number != 0);
 }
 
 } // namespace git

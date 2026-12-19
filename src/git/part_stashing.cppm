@@ -58,15 +58,24 @@ Part findPart(Git& git, const StashRequest& request) {
             if (file.staged != '.') part.asked.push_back(std::move(file.path));
     } else {
         part.asked.push_back(gitPath(request.path));
-        for (const WorkFile& file : workFiles(git, Untracked::Each))
-            if (file.path == part.asked.front() && (file.staged == Change::Renamed || file.unstaged == Change::Renamed))
-                part.asked.push_back(file.oldPath);
     }
     part.ways = partWays(git, part);
+    // A file renamed comes with its old one. git finds the rename only when it looks at all tracked files, so that is
+    // done only for a new one.
+    const auto isNew = [&](const RevertFile& file) {
+        return file.path == part.asked.front() && file.change == Change::Added;
+    };
+    if (!part.staged && std::ranges::any_of(part.ways, isNew)) {
+        for (const WorkFile& file : workFiles(git, Untracked::None))
+            if (file.path == part.asked.front() && (file.staged == Change::Renamed || file.unstaged == Change::Renamed))
+                part.asked.push_back(file.oldPath);
+        if (part.asked.size() > 1) part.ways = partWays(git, part);
+    }
     Names names;
     for (const RevertFile& file : part.ways)
         names.insert(file.path);
-    part.files = changedFiles(git);
+    if (names.empty()) return part;
+    part.files = changedFiles(git, onlyThese({names.begin(), names.end()}));
     std::erase_if(part.files, [&](const Changed& file) { return !names.contains(file.path); });
     return part;
 }

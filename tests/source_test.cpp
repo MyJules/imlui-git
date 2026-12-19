@@ -4,6 +4,7 @@ import std;
 
 import git.commit_search;
 import git.disk;
+import git.file_diffs;
 import git.git_program;
 import git.messages;
 import git.parse;
@@ -384,6 +385,44 @@ void testFifo() {
 #endif
 }
 
+/// The short names of refs are git's, also of those that another ref's name would make ambiguous.
+void testAmbiguousRefs() {
+    Repo repo{"ambiguous"};
+    const std::string one = repo.commit("One");
+    for (const char* ref : {"refs/heads/x", "refs/tags/x", "refs/heads/origin/y", "refs/remotes/origin/y",
+                            "refs/remotes/origin/z", "refs/heads/stash", "refs/stash", "refs/heads/ORIG_HEAD",
+                            "refs/heads/heads/w", "refs/heads/w", "refs/tags/w"})
+        repo.git({"update-ref", ref, one});
+    repo.git({"update-ref", "ORIG_HEAD", one});
+    repo.git({"remote", "add", "origin", "nowhere"});
+    repo.git({"config", "branch.x.remote", "origin"});
+    repo.git({"config", "branch.x.merge", "refs/heads/y"});
+    repo.git({"config", "branch.w.remote", "origin"});
+    repo.git({"config", "branch.w.merge", "refs/heads/z"});
+    std::map<std::string, std::string> wanted;
+    const std::string said =
+        repo.git({"-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%(refname:short) %(upstream:short)",
+                  "refs/heads", "refs/remotes", "refs/tags"});
+    for (const auto line : said | std::views::split('\n')) {
+        const std::string_view text{line};
+        wanted[std::string{text.substr(0, text.find(' '))}] = text.substr(text.find(' ') + 1);
+    }
+    std::map<std::string, std::string> got;
+    for (const git::Ref& ref : repo.source().refs({}))
+        got[ref.name] = ref.upstream;
+    std::string drawn;
+    for (const auto& [name, upstream] : got)
+        drawn += name + ">" + upstream + " ";
+    for (const auto& [name, upstream] : wanted)
+        drawn += "| " + name + ">" + upstream + " ";
+    check(got == wanted, "the names git gives them: " + drawn);
+    check(got.contains("heads/x") && got.contains("tags/x") && got.contains("heads/origin/y") &&
+              got.contains("remotes/origin/y") && got["heads/x"] == "remotes/origin/y" &&
+              got["refs/heads/w"] == "origin/z" && got.contains("heads/stash") && got.contains("heads/ORIG_HEAD") &&
+              got.contains("heads/heads/w") && got["main"].empty(),
+          "(which are those)");
+}
+
 void testChanges() {
     Repo repo{"changes"};
     auto source = repo.source();
@@ -507,6 +546,44 @@ void testSubmodule() {
     same(draw(source.workDiff("nested/", false, {})), "\\.,.|Another git repository\n", "is only named");
 }
 
+/// A big untracked file isn't given to git: its first part is read here, and shown as git shows it.
+void testBigUntracked() {
+    Repo repo{"big untracked"};
+    repo.commit("Empty");
+    std::string text;
+    for (int i = 0; i < 200; ++i)
+        text += std::format("line {}\r\n", i);
+    const std::string zero{"x\0y\n", 4};
+    const std::map<std::string, std::string> files{
+        {"text", text},          {"no end", text + "end"}, {"one", "only line"}, {"binary", text + zero},
+        {"forced", zero + text}, {"not a diff", text},     {"encoded", text},    {"driver", zero + text}};
+    for (const auto& [name, content] : files)
+        repo.write(name, content);
+    repo.write(".gitattributes", "forced diff\nnot?a?diff -diff\nencoded working-tree-encoding=UTF-8\ndriver diff=x\n");
+    git::Git git{repo.folder.path, testEnvironment};
+    const auto patch = [&](const std::string& name, git::ReadLimits limits) {
+        return git::workPatch(git, name, git::Section::Unstaged, {}, limits);
+    };
+    constexpr git::ReadLimits small{.patch = 1'000'000, .untracked = 10};
+    for (const auto& [name, content] : files) {
+        const git::WorkPatch here = patch(name, small), byGit = patch(name, {});
+        same(draw(here.diff), draw(byGit.diff), "as git shows " + name);
+        check(here.untracked && here.diff.binary == byGit.diff.binary && !here.diff.truncated,
+              "binary or not: " + name);
+    }
+    check(patch("binary", small).diff.binary && !patch("forced", small).diff.binary &&
+              patch("not a diff", small).diff.binary && !patch("text", small).diff.binary,
+          "(some are binary)");
+    const git::WorkPatch cut = patch("text", {.patch = 1000, .untracked = 10});
+    const auto all = patch("text", {}).diff.lines;
+    check(cut.diff.truncated && cut.diff.stamp.empty() && cut.diff.lines.size() > 10 &&
+              cut.diff.lines.size() < all.size() &&
+              std::ranges::equal(cut.diff.lines, all | std::views::take(cut.diff.lines.size())),
+          "its first part");
+    repo.git({"config", "core.bigFileThreshold", "100"});
+    check(patch("text", small).diff.binary && patch("text", {}).diff.binary, "a file git takes for too big to diff");
+}
+
 void testText() {
     Repo repo{"text"};
     auto source = repo.source();
@@ -614,7 +691,9 @@ void testOldGit() {
             fs::copy_file(file.path(), folder.path / file.path().filename());
     const auto with = [&](const std::string& version) {
         wrap::Environment environment = testEnvironment;
-        std::erase_if(environment, [](const auto& variable) { return variable.first == "PATH"; });
+        // Windows has it as Path too.
+        std::erase_if(environment,
+                      [](const auto& variable) { return variable.first == "PATH" || variable.first == "Path"; });
         environment.emplace_back("PATH", git::textOf(folder.path));
         environment.emplace_back(versionVariable, version);
         git::GitProgram source{folder.path, environment};
@@ -733,6 +812,142 @@ void testHostile() {
 
     runGit(repo.folder.path, {"diff"});
     check(fs::exists(ran), "(git itself would have run one)");
+}
+
+/// What the repository's config says is kept, but never once it may name a filter that wasn't there.
+void testKeptConfig() {
+    Repo repo{"kept config"};
+    repo.write("f", "one\n");
+    repo.commit("One");
+    repo.write(".git/ran.sh", "#!/bin/sh\ntouch .git/ran\ncat\n");
+    repo.write(".git/info/attributes", "* filter=late\n");
+    const fs::path config = repo.folder.path / ".git/config", ran = repo.folder.path / ".git/ran";
+    const auto age = [&] { fs::last_write_time(config, fs::file_time_type::clock::now() - std::chrono::hours{1}); };
+    // git looks into the file again, and would run a filter on it.
+    const auto touch = [&] { fs::last_write_time(repo.folder.path / "f", fs::file_time_type::clock::now()); };
+    const std::string text = read(repo, ".git/config"), filter = "[filter \"late\"]\n\tclean = sh .git/ran.sh\n";
+    repo.write(".git/config", text + "#" + std::string(filter.size() - 2, '-') + "\n");
+    age();
+    auto source = repo.source();
+    touch();
+    same(draw(source.status({})), "", "nothing changed");
+    repo.write(".git/config", text + filter); // as long as before
+    touch();
+    same(draw(source.status({})), "", "nothing changed, with a filter");
+    check(!fs::exists(ran), "a filter the repository's config names later isn't run");
+
+    // A config file that brings in another one.
+    repo.write(".git/config", text);
+    repo.git({"config", "include.path", "../more"});
+    age();
+    touch();
+    same(draw(source.status({})), "", "nothing changed, with an include");
+    repo.write("more", filter);
+    touch();
+    same(draw(source.status({})), ".? more\n", "nothing changed in f, with a filter in the other file");
+    check(!fs::exists(ran), "a filter that file names isn't run either");
+    runGit(repo.folder.path, {"diff"});
+    check(fs::exists(ran), "(git itself would have run it)");
+}
+
+/// Git for Windows' cmd\git.exe only starts the real git: that one is run, as the wrapper would run it.
+void testRealGit() {
+    const Folder root{"git for windows"};
+    for (const char* file : {"cmd/git.exe", "mingw64/bin/git.exe", "usr/bin/sh.exe", "shims/git.exe"}) {
+        fs::create_directories((root.path / file).parent_path());
+        std::ofstream{root.path / file};
+    }
+    const wrap::Environment some{{"Path", "C:\\Windows"},
+                                 {"HOMEDRIVE", "Q:"},
+                                 {"HOMEPATH", "\\nowhere"},
+                                 {"USERPROFILE", "C:\\Users\\me"},
+                                 {"MSYSTEM", "MSYS"}};
+    const auto real = git::realGit(root.path / "cmd/git.exe", some);
+    check(real && real->program == root.path / "mingw64/bin/git.exe", "the real one");
+    if (real) {
+        std::map<std::string, std::string> set{real->variables.begin(), real->variables.end()};
+        for (auto& [name, value] : set)
+            std::ranges::replace(value, '\\', '/');
+        same(set["MSYSTEM"], "MINGW64", "MSYSTEM");
+        same(set["PLINK_PROTOCOL"], "ssh", "PLINK_PROTOCOL");
+        same(set["HOME"], "C:/Users/me", "HOME, without the one of HOMEDRIVE and HOMEPATH");
+#if defined(_WIN32) // elsewhere C:\Users\me is no whole path
+        const std::string bin = git::textOf(root.path / "mingw64/bin"), usr = git::textOf(root.path / "usr/bin");
+        same(set["PATH"], std::format("{};{};C:/Users/me/bin;C:/Windows", bin, usr), "PATH");
+#endif
+    }
+    if (const auto bare = git::realGit(root.path / "cmd/git.exe", {{"PATH", "C:\\Windows"}}); bare) {
+        const auto path = std::ranges::find(bare->variables, "PATH", &std::pair<std::string, std::string>::first);
+        const std::string value = path != bare->variables.end() ? path->second : "";
+        check(value.ends_with(";C:\\Windows") && !value.contains(";bin;"),
+              "without a HOME no folder of it is in PATH: " + value);
+    }
+    check(!git::realGit(root.path / "shims/git.exe", some), "another git.exe is run itself");
+    fs::remove_all(root.path / "usr");
+    check(!git::realGit(root.path / "cmd/git.exe", some), "as is one that isn't of Git for Windows");
+
+    // The one in PATH gives what its wrapper does to what it starts.
+    Repo repo{"real git"};
+    const auto variables = [](std::string_view env) {
+        std::string out;
+        for (const auto line : env | std::views::split('\n'))
+            for (const char* name : {"PATH=", "MSYSTEM=", "HOME=", "PLINK_PROTOCOL="})
+                if (std::string_view{line}.starts_with(name)) (out += std::string_view{line}) += '\n';
+        return out;
+    };
+    const git::Arguments env{"-c", "alias.e=!env", "e"};
+    const std::string wrapped = variables(runGit(repo.folder.path, env).out);
+    check(!wrapped.empty(), "(git says them)");
+    same(variables(git::Git{repo.folder.path, testEnvironment}.readText(env)), wrapped, "the same environment");
+}
+
+/// The index is refreshed after a slow status, and again only when a status is slower than with a fresh one.
+void testFreshness() {
+    using namespace std::chrono_literals;
+    git::Freshness fresh;
+    const auto at = git::Freshness::Clock::time_point{} + 1h;
+    check(!fresh.isDue(100ms, at), "not after a fast status");
+    check(fresh.isDue(400ms, at), "after a slow one");
+    fresh.done();
+    check(!fresh.isDue(400ms, at + 1s), "(the next one tells how long one takes with a fresh index)");
+    bool again = false;
+    for (int i = 1; i <= 12; ++i)
+        again |= fresh.isDue(500ms, at + i * 10min);
+    check(!again, "a big repository's fresh index isn't refreshed again and again");
+    check(fresh.isDue(3s, at + 2h + 1min), "but once all its files look changed to git, after a build");
+    check(!fresh.isDue(3s, at + 2h + 2min), "not again so soon");
+    fresh.undone();
+    check(fresh.isDue(3s, at + 2h + 3min), "unless it wasn't done");
+    fresh.done();
+    check(!fresh.isDue(3s, at + 2h + 4min), "(it didn't help: they have changed)");
+    check(!fresh.isDue(3s, at + 3h), "so it isn't done again");
+}
+
+/// git's own file system monitor is used where the user has it, and only when it runs: a status would start it.
+void testMonitor() {
+#if defined(_WIN32) || defined(__APPLE__)
+    Repo repo{"monitor"};
+    repo.write("f", "one\n");
+    repo.commit("One");
+    repo.git({"config", "core.fsmonitor", "true"});
+    const auto runs = [&] { return runGit(repo.folder.path, {"fsmonitor--daemon", "status"}).exitCode == 0; };
+    repo.write("f", "two\n");
+    same(draw(repo.source().status({})), ".M f\n", "a change");
+    check(!runs(), "no monitor was started");
+    const bool started = runGit(repo.folder.path, {"fsmonitor--daemon", "start"}).exitCode == 0;
+    check(started, "(a monitor starts)");
+    if (!started) return;
+    struct Stop {
+        const Repo& repo;
+        ~Stop() { runGit(repo.folder.path, {"fsmonitor--daemon", "stop"}); }
+    } stop{repo};
+    check(runs(), "(one runs)");
+    auto source = repo.source();
+    same(draw(source.status({})), ".M f\n", "with the monitor");
+    repo.write("g", "new\n");
+    repo.write("f", "one\n");
+    same(draw(source.status({})), ".? g\n", "it tells what changed");
+#endif
 }
 
 /// A folder that holds repositories, one that is in a repository itself, and what a repository shares with its
@@ -1024,6 +1239,9 @@ int main(int, char** arguments) {
         {"conflict", testConflict}, {"submodule", testSubmodule},      {"text", testText},
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
-        {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories}};
+        {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories},
+        {"ambiguous refs", testAmbiguousRefs}, {"big untracked", testBigUntracked},
+        {"kept config", testKeptConfig},       {"monitor", testMonitor},
+        {"freshness", testFreshness},          {"real git", testRealGit}};
     return runTests(tests);
 }

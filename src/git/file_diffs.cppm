@@ -10,6 +10,7 @@ import git.path_text;
 import git.pick_lines;
 import git.queries;
 import git.runner;
+import git.text_pieces;
 import git.types;
 import imlui.platform.utf8;
 import wrap.process;
@@ -42,8 +43,17 @@ struct WorkPatch {
     std::string text; ///< git's
     bool untracked = false;
 };
+/// How much of a file is read.
+struct ReadLimits {
+    std::size_t patch = 8 * 1024 * 1024; ///< of a diff
+    /// An untracked file that is bigger isn't given to git, which would read all of it at once: its first part is
+    /// read here instead, and shown as git would.
+    std::uintmax_t untracked = 2 * patch;
+};
+
 /// What is staged in `path`, or what isn't yet. An untracked file is all added. `path` is git's.
-[[nodiscard]] WorkPatch workPatch(Git& git, const std::string& path, Section section, const std::stop_token& stop = {});
+[[nodiscard]] WorkPatch workPatch(Git& git, const std::string& path, Section section, const std::stop_token& stop = {},
+                                  const ReadLimits& limits = {});
 
 } // namespace git
 
@@ -55,7 +65,10 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr std::size_t maxPatch = 8 * 1024 * 1024; ///< what is read of a diff
+/// What git looks at for a zero byte, which makes a file binary.
+constexpr std::size_t binaryLook = 8000;
+/// core.bigFileThreshold's: git takes a bigger file for binary.
+constexpr std::uintmax_t defaultBigFile = 512 * 1024 * 1024;
 
 struct Patch {
     std::string text;
@@ -75,11 +88,11 @@ Diff note(std::string text) {
     return diff;
 }
 
-Patch patchOf(Git& git, Arguments arguments, const std::stop_token& stop) {
+Patch patchOf(Git& git, Arguments arguments, const std::stop_token& stop, std::size_t most = ReadLimits{}.patch) {
     Patch patch;
     const wrap::Output output = git.read(std::move(arguments), stop, [&](std::string_view more) {
-        patch.text += more.substr(0, maxPatch - patch.text.size());
-        return patch.text.size() < maxPatch;
+        patch.text += more.substr(0, most - patch.text.size());
+        return patch.text.size() < most;
     });
     // 1: --no-index found differences.
     if (!output.enough && output.exitCode > 1) throw std::runtime_error{errorText(output.err)};
@@ -108,7 +121,57 @@ Patch filePatch(Git& git, const Arguments& command, const Arguments& revision, c
     return from == renamed.end() ? alone : patchOf(git, arguments({"--patch"}, {from->oldPath, path}), stop);
 }
 
-WorkPatch untrackedPatch(Git& git, const std::string& path, const std::stop_token& stop) {
+/// git's patch of the untracked file `path`, of `size` bytes, made here from its first `most` bytes. nullopt when git
+/// would show other bytes than the file has, by its attributes.
+std::optional<Patch> bigFilePatch(Git& git, const std::string& path, std::uintmax_t size, std::size_t most,
+                                  const std::stop_token& stop) {
+    // "path\0attribute\0value\0" for each.
+    const std::vector<std::string> says =
+        parseNames(git.readText({"check-attr", "-z", "diff", "working-tree-encoding", "--", path}, stop));
+    if (says.size() < 6 || says[5] != "unspecified") return {};
+    const std::string& diff = says[2];
+    if (diff != "unspecified" && diff != "set" && diff != "unset") return {}; // a driver, which may say it is binary
+    const fs::path file = git.repository(stop).root / pathOf(path);
+    std::ifstream in{file, std::ios::binary};
+    std::string bytes(most, '\0');
+    in.read(bytes.data(), static_cast<std::streamsize>(most));
+    bytes.resize(static_cast<std::size_t>(in.gcount()));
+    if (bytes.empty()) return {};
+    const bool cut = bytes.size() < size;
+
+#if defined(_WIN32)
+    const std::string_view mode = "100644"; // as git has it on Windows
+#else
+    std::error_code ec;
+    const bool runs = (fs::status(file, ec).permissions() & fs::perms::owner_exec) != fs::perms::none;
+    const std::string_view mode = runs ? "100755" : "100644";
+#endif
+    Patch patch{.text = std::format("diff --git a/./{0} b/./{0}\nnew file mode {1}\n", path, mode), .cut = cut};
+    // git takes a file for binary when it is too big to be read at once too.
+    std::uintmax_t big = defaultBigFile;
+    if (const std::string setting =
+            firstLine(git.read({"config", "--type=int", "--get", "core.bigFileThreshold"}, stop).out);
+        !setting.empty())
+        std::from_chars(setting.data(), setting.data() + setting.size(), big);
+    if (diff == "unset" || size > big || (diff != "set" && bytes.substr(0, binaryLook).contains('\0'))) {
+        patch.text += std::format("Binary files /dev/null and b/./{} differ\n", path);
+        patch.cut = false;
+        return patch;
+    }
+    const bool ends = bytes.ends_with('\n');
+    const auto lines = std::ranges::count(bytes, '\n') + (ends ? 0 : 1);
+    patch.text += std::format("--- /dev/null\n+++ b/./{}\n@@ -0,0 +1{} @@\n", path,
+                              lines == 1 ? std::string{} : std::format(",{}", lines));
+    for (const auto line : std::views::split(std::string_view{bytes}.substr(0, bytes.size() - (ends ? 1 : 0)), '\n')) {
+        patch.text += '+';
+        patch.text += std::string_view{line};
+        patch.text += '\n';
+    }
+    if (!cut && !ends) patch.text += "\\ No newline at end of file\n";
+    return patch;
+}
+
+WorkPatch untrackedPatch(Git& git, const std::string& path, const ReadLimits& limits, const std::stop_token& stop) {
     const bool folder = path.ends_with('/');
     Arguments list{"ls-files", "-z", "--others"};
     if (folder) list.emplace_back("--exclude-standard");
@@ -128,11 +191,17 @@ WorkPatch untrackedPatch(Git& git, const std::string& path, const std::stop_toke
     std::error_code ec;
     if (const fs::path link = fs::read_symlink(git.repository(stop).root / pathOf(path), ec); !ec)
         return {.diff = note("A link to " + pathText(link)), .text = {}};
-    Arguments arguments{"diff", "--no-index", "--patch"};
-    append(arguments, diffOptions);
-    append(arguments, Arguments{"--", "/dev/null", "./" + path}); // "./": a file named "-" isn't the input
-    Patch added = patchOf(git, std::move(arguments), stop);
-    return {.diff = parseDiff(added.text, added.cut), .text = std::move(added.text), .untracked = true};
+    std::optional<Patch> added;
+    if (const std::uintmax_t size = fs::file_size(git.repository(stop).root / pathOf(path), ec);
+        !ec && size > limits.untracked)
+        added = bigFilePatch(git, path, size, limits.patch, stop);
+    if (!added) {
+        Arguments arguments{"diff", "--no-index", "--patch"};
+        append(arguments, diffOptions);
+        append(arguments, Arguments{"--", "/dev/null", "./" + path}); // "./": a file named "-" isn't the input
+        added = patchOf(git, std::move(arguments), stop, limits.patch);
+    }
+    return {.diff = parseDiff(added->text, added->cut), .text = std::move(added->text), .untracked = true};
 }
 
 /// Whether `git add` would run a filter on the file that isn't run here.
@@ -158,13 +227,14 @@ Diff commitDiff(Git& git, const std::string& id, const std::string& path, const 
     return parseDiff(patch.text, patch.cut);
 }
 
-WorkPatch workPatch(Git& git, const std::string& path, Section section, const std::stop_token& stop) {
+WorkPatch workPatch(Git& git, const std::string& path, Section section, const std::stop_token& stop,
+                    const ReadLimits& limits) {
     // --ours: a file in conflict is compared with our side.
     Patch changed =
         filePatch(git, {"diff", "--full-index", section == Section::Staged ? "--cached" : "--ours"}, {}, path, stop);
     WorkPatch work;
     if (changed.text.empty() && section == Section::Unstaged)
-        work = untrackedPatch(git, path, stop);
+        work = untrackedPatch(git, path, limits, stop);
     else
         work = {.diff = parseDiff(changed.text, changed.cut), .text = std::move(changed.text)};
     if (section == Section::Unstaged && work.diff.lines.empty() && work.text.starts_with("* Unmerged path"))

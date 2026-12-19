@@ -115,7 +115,16 @@ PushPlan pushPlan(Git& git, const std::stop_token& stop) {
     // As git, not to an upstream of another name by itself: a branch made from origin/main has that one.
     const std::string usually = setting(git, "push.default", stop);
     const bool sameName = follows && ref.substr(branchRefs.size()) == plan.branch;
-    if (follows && (other || sameName || usually == "upstream" || usually == "tracking")) {
+    // Pulled from one remote and pushed to another (pushRemote, remote.pushDefault): git pushes the branch under its
+    // own name there, also where for-each-ref names no branch to push to, as it does with push.default=simple.
+    const bool elsewhere = follows && sameName && !other && pushRemote != remote &&
+                           std::ranges::contains(plan.remotes, pushRemote) && usually != "upstream" &&
+                           usually != "tracking";
+    if (elsewhere) {
+        // Not published: the upstream stays as the user has it, also when the branch isn't there yet.
+        plan.remote = pushRemote;
+        plan.target = plan.branch;
+    } else if (follows && (other || sameName || usually == "upstream" || usually == "tracking")) {
         plan.remote = other ? pushRemote : remote;
         plan.target = other ? push.substr(tracked.size()) : ref.substr(branchRefs.size());
     } else {

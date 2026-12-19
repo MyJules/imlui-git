@@ -19,6 +19,9 @@ struct GitSays {
     std::function<std::vector<std::string>(const std::vector<std::string>&)> ignored;
     /// All that the index has and HEAD hasn't, those that `git add --intent-to-add` named included.
     std::function<std::vector<std::string>()> added;
+    /// When `status` is of the paths asked for alone: what is staged as new of some folders and the files in them,
+    /// which `status` doesn't have then.
+    std::function<std::vector<std::string>(const std::vector<std::string>&)> addedIn{};
 };
 
 /// What reverting does with the files `paths` and those in its folders ("new/").
@@ -185,6 +188,15 @@ std::vector<RevertFile> decideRevert(const GitSays& git, const std::vector<std::
         if (file = wayByDisk(std::move(*file), entry, disk); file) files.push_back(std::move(*file));
     }
     keepIgnored(files, git, section);
+    // A file that goes back to the index can't while a folder of it is a new file there.
+    std::vector<std::string> folders;
+    for (const RevertFile& file : files)
+        if (section == Section::Staged && file.change == Change::Deleted && file.way != RevertWay::Leave)
+            anyFolder(file.path, [&](std::string_view folder) {
+                folders.emplace_back(folder);
+                return false;
+            });
+    if (git.addedIn && !folders.empty()) added.insert_range(git.addedIn(folders));
     leaveDisplaced(files, std::move(added), disk, section);
     return files;
 }

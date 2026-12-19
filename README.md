@@ -249,8 +249,9 @@ says which version is in and where its source is.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
 or file system monitors, and what a partial clone lacks isn't fetched: a commit's files show without their line counts
-and renames then. Filters from your own config, as Git LFS's, do
-run.
+and renames then. Filters from your own config, as Git LFS's, do run.
+git's own file system monitor (`core.fsmonitor=true`) is used when it already runs in the work tree; it isn't started.
+On Windows the git that Git for Windows' `cmd\git.exe` starts is run, as that one would run it.
 
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and
 the signing it asks for. They can't ask anything, as the terminal is the app's: what would need an answer fails and says
@@ -263,7 +264,8 @@ that Windows opened for the app alone, as from Explorer's menu, waits for a key 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's
 passphrase or a name that would be asked for in the terminal fails instead: run `git fetch` once in a terminal.
-Passwords and tokens in a remote's URL aren't shown.
+Passwords and tokens in a remote's URL aren't shown. A fetch or a push over https that gets nothing from the remote for
+a minute ends, unless your config sets `http.lowSpeedLimit` or `http.lowSpeedTime` itself.
 
 ## Tests
 
