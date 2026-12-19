@@ -8,6 +8,7 @@ import git.messages;
 import git.viewer;
 import git.workspace;
 import wrap.console;
+import wrap.process;
 
 namespace {
 
@@ -155,7 +156,8 @@ int main(int argc, char** argv) {
     std::vector<git::Repository> repositories;
     std::vector<std::string> names; ///< of the repositories in the folder
     for (const fs::path& inside : git::repositoriesIn(shown)) {
-        programs.push_back(std::make_shared<git::GitProgram>(inside));
+        programs.push_back(
+            std::make_shared<git::GitProgram>(inside, git::listedEnvironment(inside, wrap::environment())));
         names.push_back(nameOf(inside));
         repositories.emplace_back(names.back(), programs.back(), inside);
     }

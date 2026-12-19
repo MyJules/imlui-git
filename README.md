@@ -278,7 +278,8 @@ temporary folder, and the UI tests (`tests/ui/tests/`).
   there are more than 1,000.
 - The commit a search, a branch or F5 goes back to is looked for among the first 10,000.
 - A submodule shows which commit it is at, not the uncommitted work in it.
-- A folder's repositories are those right in it: not the ones deeper, and not a repository's submodules. A folder that
+- A folder's repositories are those right in it: not the ones deeper, and not a repository's submodules. One whose
+  `.git` is broken says "not a git repository", also in a folder that is inside a repository. A folder that
   is a repository itself is shown alone. One that is inside a repository, as a home folder with its dotfiles is, lists
   the repositories in it, and shows that repository only when it has none.
 - A bare repository isn't shown.

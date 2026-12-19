@@ -140,6 +140,15 @@ Signs signsOf(Git& git, const std::stop_token& stop) {
         std::ifstream file{own / step, std::ios::binary};
         history.append(std::istreambuf_iterator{file}, {});
     }
+    // The config, which names the remotes and the upstreams: `git remote add` makes no ref. A worktree's own folder
+    // says where the one of all of them is.
+    std::string common;
+    std::getline(std::ifstream{own / "commondir", std::ios::binary}, common);
+    while (common.ends_with('\r'))
+        common.pop_back();
+    const fs::path config = (common.empty() ? own : (own / pathOf(common)).lexically_normal()) / "config";
+    const auto written = fs::last_write_time(config, ec);
+    history += std::format("\n{} {}", ec ? 0 : written.time_since_epoch().count(), fs::file_size(config, ec));
 
     // What changes in a file that is listed already.
     const Disk disk{git.repository(stop).root};

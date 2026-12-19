@@ -9,6 +9,7 @@ import git.disk;
 import git.source;
 import git.types;
 import git.viewer;
+import wrap.process;
 
 export namespace git {
 
@@ -24,6 +25,9 @@ struct Repository {
 [[nodiscard]] std::vector<std::filesystem::path> repositoriesIn(const std::filesystem::path& folder);
 /// The folder of git's files that the repository in `folder` shares with its linked worktrees, as far as the files say.
 [[nodiscard]] std::filesystem::path commonFolderOf(const std::filesystem::path& folder);
+/// `environment` for git in `folder`, one of the repositories a folder holds: git looks for that one in the folder
+/// itself and no higher up, so that one whose .git is broken isn't taken for a repository the folder is in.
+[[nodiscard]] wrap::Environment listedEnvironment(const std::filesystem::path& folder, wrap::Environment environment);
 
 class Workspace final : public imlui::ScriptObject {
 public:
@@ -241,6 +245,30 @@ std::filesystem::path commonFolderOf(const std::filesystem::path& folder) {
     std::error_code ec;
     const std::filesystem::path whole = std::filesystem::weakly_canonical(files, ec);
     return ec ? files.lexically_normal() : whole;
+}
+
+wrap::Environment listedEnvironment(const std::filesystem::path& folder, wrap::Environment environment) {
+    constexpr std::string_view ceilings = "GIT_CEILING_DIRECTORIES";
+#if defined(_WIN32)
+    constexpr std::string_view separator = ";";
+    const auto isCeilings = [&](std::string name) { // in any case
+        for (char& c : name)
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        return name == ceilings;
+    };
+#else
+    constexpr std::string_view separator = ":";
+    const auto isCeilings = [&](const std::string& name) { return name == ceilings; };
+#endif
+    // git doesn't go into the folder the repositories are in, nor higher up; the user's own ceilings stay too.
+    std::string value = textOf(folder.parent_path());
+    std::erase_if(environment, [&](const auto& variable) {
+        if (!isCeilings(variable.first)) return false;
+        if (!variable.second.empty()) value += std::format("{}{}", separator, variable.second);
+        return true;
+    });
+    environment.emplace_back(ceilings, std::move(value));
+    return environment;
 }
 
 std::string Workspace::sharedKey(const std::filesystem::path& folder) {

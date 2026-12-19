@@ -985,6 +985,40 @@ void testFolderOfRepositories() {
     check(fs::exists(common / "HEAD") && fs::exists(common / "worktrees"), "the repository's own: " + common.string());
     check(git::commonFolderOf(linked.path / "wt") == common, "a worktree shares it");
     check(git::commonFolderOf(other.folder.path) != common, "another repository doesn't");
+
+    // In a repository, as a home folder with its dotfiles: one of the folder's whose .git is broken is none, and not
+    // the repository around it.
+    Repo outer{"outer"};
+    outer.commit("Outer");
+    fs::create_directories(outer.folder.path / "code/broken/.git");
+    fs::create_directories(outer.folder.path / "code/fine");
+    check(runGit(outer.folder.path / "code/fine", {"init", "-q", "-b", "main"}).exitCode == 0, "(a repository in it)");
+    same(names(outer.folder.path / "code"), "broken,fine,", "both are listed");
+    const auto listed = [&](std::string_view name) {
+        const fs::path folder = outer.folder.path / "code" / name;
+        return git::GitProgram{folder, git::listedEnvironment(folder, testEnvironment)};
+    };
+    same(git::GitProgram{outer.folder.path / "code/broken", testEnvironment}.info({}).name,
+         outer.folder.path.filename().string(), "(alone, git takes the one around it for its repository)");
+    check(errorOf([&] { (void)listed("broken").info({}); }).contains("isn't in a git repository"),
+          "listed, it is no repository");
+    same(listed("fine").info({}).name, "fine", "one that is fine is itself");
+    git::GitProgram worktree{linked.path / "wt", git::listedEnvironment(linked.path / "wt", testEnvironment)};
+    same(worktree.info({}).branch, "wt", "a linked worktree is found through its .git file");
+    // The user's own ceilings stay.
+    wrap::Environment own = testEnvironment;
+    own.emplace_back("GIT_CEILING_DIRECTORIES", (outer.folder.path / "elsewhere").generic_string());
+    const wrap::Environment both = git::listedEnvironment(outer.folder.path / "code/broken", own);
+    const auto ceilings = [](const auto& variable) { return variable.first == "GIT_CEILING_DIRECTORIES"; };
+    same(std::ranges::count_if(both, ceilings), std::ranges::count_if(own, ceilings), "one variable");
+    check(both.back().second.ends_with("/elsewhere"), "with the user's folders in it");
+
+    // A remote that is added shows in the signs, which are the same while nothing changes.
+    auto source = repo.source();
+    const git::Signs before = source.signs({});
+    same(source.signs({}).history, before.history, "the same");
+    repo.git({"remote", "add", "origin", "https://example.com/shared.git"});
+    check(source.signs({}).history != before.history, "a remote was added");
 }
 
 /// What git is in the middle of besides a merge and a rebase.
