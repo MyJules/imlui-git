@@ -90,9 +90,11 @@ local begun = 0
 function M.begun() return begun end
 
 --- For a quit that doesn't wait: the jobs that wait for their turn are handed to `git`, which says in the terminal,
---- once the app has ended, that they weren't done. The one at work is git's already.
+--- once the app has ended, that they weren't done. The one at work is git's already. Those handed over are git's then,
+--- so a second quit hands nothing again.
 function M.leaveUndone()
     for i = 2, #queue do git:leaveUndone(queue[i].doing, queue[i].text or "") end
+    for i = #queue, 2, -1 do queue[i] = nil end
 end
 
 --- Leaves out the fetches and pushes that haven't begun.

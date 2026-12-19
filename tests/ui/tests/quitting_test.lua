@@ -58,6 +58,14 @@ test("Ctrl+Q again quits at once, and what waited for its turn is said in the te
     fake:release()
 end)
 
+test("two quits in one frame name what waited once", function(t)
+    open(t)
+    t:press("Ctrl+Q", "Ctrl+Q", "Ctrl+Q")
+    t:frames(2)
+    expect(git.undone):eq("Not done before the app was quit: Committing\n\nThe message was:\n\nWanted\n")
+    fake:release()
+end)
+
 test("the app stays when a change fails, and says why", function(t)
     open(t)
     fake:fail("makeCommit", "pre-commit: 2 tests fail")
