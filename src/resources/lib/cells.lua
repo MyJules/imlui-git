@@ -24,15 +24,17 @@ function M.width(text)
     return width
 end
 
+local C1 = "\xC2[\x80-\x9F]" -- the control characters U+0080 to U+009F, which %c doesn't know
+
 --- A line as it can be shown: tabs as spaces, control characters as a sign for one.
 function M.clean(text)
-    if not text:find("%c") then return text end
+    if not text:find("%c") and not text:find(C1) then return text end
     local out, column = {}, 0
     for character in text:gmatch(CHARACTER) do
         local shown = character
         if character == "\t" then
             shown = (" "):rep(M.TAB - column % M.TAB)
-        elseif character:find("%c") then
+        elseif character:find("%c") or character:find("^" .. C1 .. "$") then
             shown = "\u{FFFD}"
         end
         out[#out + 1] = shown

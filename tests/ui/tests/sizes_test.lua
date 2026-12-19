@@ -107,3 +107,7 @@ test("a resize keeps the part with the keys and the current line in view", funct
     resize(t, 40, 10) -- too small to be nice, but nothing breaks
     steps.says(t, "public:")
 end)
+
+test("control characters are shown as a sign, those of two bytes too", function()
+    expect(cells.clean("a\tb\x1B[2Jc\xC2\x9B2Jd\xC2\x85e\xC2\xA0f")):eq("a   b\u{FFFD}[2Jc\u{FFFD}2Jd\u{FFFD}e\xC2\xA0f")
+end)
