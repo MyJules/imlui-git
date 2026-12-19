@@ -98,10 +98,6 @@ private:
         std::vector<FileStamp> stamps; ///< of the repository's config files
         std::chrono::steady_clock::time_point asked;
     };
-    struct Monitor {
-        bool running = false; ///< in this work tree
-        std::chrono::steady_clock::time_point asked;
-    };
 
     struct Found {
         std::filesystem::path program;
@@ -119,7 +115,7 @@ private:
     ConfigSays configSays(const Found& at, const std::stop_token& stop);
     /// For a command that reads the work tree's files.
     wrap::Environment withoutFilters(const ConfigSays& says);
-    /// Whether git's own file system monitor watches the work tree now. Asked for now and then.
+    /// Whether git's own file system monitor watches the work tree now. Asked each time.
     bool monitorRuns(const Found& at, const std::stop_token& stop);
 
     const std::filesystem::path m_folder;
@@ -128,7 +124,6 @@ private:
     std::optional<Found> m_found; ///< guarded by m_mutex
     std::mutex m_keptMutex;
     std::optional<KeptConfig> m_config; ///< guarded by m_keptMutex
-    std::optional<Monitor> m_monitor;   ///< guarded by m_keptMutex
 };
 
 } // namespace git
@@ -169,8 +164,6 @@ constexpr std::string_view settings[] = {
 constexpr std::chrono::seconds configKept{30};
 /// A config file written so shortly before it was read may be written again in the same tick of the file's time.
 constexpr std::chrono::seconds configSettled{3};
-/// How long it is taken for known whether the file system monitor runs.
-constexpr std::chrono::seconds monitorKept{60};
 
 /// The GIT_ variables kept to look: how git and its config are found. The others say which repository, or what to run.
 constexpr std::string_view keptToLook[] = {"GIT_EXEC_PATH",           "GIT_CONFIG_GLOBAL",
@@ -454,16 +447,10 @@ Git::ConfigSays Git::configSays(const Found& at, const std::stop_token& stop) {
 }
 
 bool Git::monitorRuns(const Found& at, const std::stop_token& stop) {
-    const auto now = std::chrono::steady_clock::now();
-    {
-        const std::scoped_lock lock{m_keptMutex};
-        if (m_monitor && now - m_monitor->asked < monitorKept) return m_monitor->running;
-    }
-    // Only one that runs is used: a status would start one, which goes on after the app.
-    const bool running = look(at, {"fsmonitor--daemon", "status"}, m_toLook, stop).exitCode == 0;
-    const std::scoped_lock lock{m_keptMutex};
-    m_monitor = Monitor{.running = running, .asked = now};
-    return running;
+    // Only one that runs is used: a status would start one, which goes on after the app. So it is asked right before
+    // each command: the user may have stopped it. One stopped in the few milliseconds between the two is started
+    // again by that command; git has no setting that keeps a status from starting it.
+    return look(at, {"fsmonitor--daemon", "status"}, m_toLook, stop).exitCode == 0;
 }
 
 wrap::Environment Git::withoutFilters(const ConfigSays& says) {

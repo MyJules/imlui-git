@@ -250,7 +250,8 @@ says which version is in and where its source is.
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
 or file system monitors, and what a partial clone lacks isn't fetched: a commit's files show without their line counts
 and renames then. Filters from your own config, as Git LFS's, do run.
-git's own file system monitor (`core.fsmonitor=true`) is used when it already runs in the work tree; it isn't started.
+git's own file system monitor (`core.fsmonitor=true`) is used when it already runs in the work tree, which is asked
+right before each command that would use it; it isn't started.
 On Windows the git that Git for Windows' `cmd\git.exe` starts is run, as that one would run it.
 
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and

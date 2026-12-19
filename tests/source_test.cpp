@@ -947,6 +947,11 @@ void testMonitor() {
     repo.write("g", "new\n");
     repo.write("f", "one\n");
     same(draw(source.status({})), ".? g\n", "it tells what changed");
+    // The user stops it: the next status is without it, and doesn't start it again.
+    check(runGit(repo.folder.path, {"fsmonitor--daemon", "stop"}).exitCode == 0 && !runs(), "(it is stopped)");
+    repo.write("f", "three\n");
+    same(draw(source.status({})), ".M f\n.? g\n", "a status once it is stopped");
+    check(!runs(), "doesn't start it again");
 #endif
 }
 
