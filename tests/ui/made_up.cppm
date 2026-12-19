@@ -139,6 +139,7 @@ private:
     /// What a fetch brings, in this one and those that share its refs: how far the upstream is ahead, whether it is gone.
     std::optional<std::pair<int, bool>> m_fetched;
     std::vector<Repository*> m_sharing; ///< those that share its refs, as a repository's linked worktrees do
+    std::string m_pushRemote; ///< another remote than the upstream's, which hasn't the branch yet; "" for none
 };
 
 /// The Lua global `fake`: what a test does to the repository.
@@ -174,6 +175,7 @@ public:
     void setUnmerged(int commits);
     void setReplaced(int commits, int foreign);
     void setRemotes(std::vector<std::string> names, bool hasUpstream);
+    void pushElsewhere(std::string remote);
     /// One of a folder's repositories, which `of(name)` makes the one that the calls above are about.
     void add(std::string name, std::shared_ptr<Repository> repository);
     void of(std::string name);
@@ -954,7 +956,7 @@ void Repository::abortMerge(std::stop_token stop) {
 git::PushPlan Repository::pushPlan(std::stop_token stop) {
     answer("pushPlan", stop);
     return {.branch = "main",
-            .remote = m_remotes.front(),
+            .remote = m_pushRemote.empty() ? m_remotes.front() : m_pushRemote,
             .target = "main",
             .publish = !m_hasUpstream,
             .commits = ahead(),
@@ -962,7 +964,9 @@ git::PushPlan Repository::pushPlan(std::stop_token stop) {
             .id = idOf(head()),
             .replaced = m_onlyThere,
             .foreign = m_foreign,
-            .there = m_onlyThere > 0 ? idOf(2) : ""};
+            .there = m_onlyThere > 0 ? idOf(2) : "",
+            .followsLocal = false,
+            .isNew = !m_pushRemote.empty()};
 }
 
 void Repository::push(const git::PushPlan& plan, const git::Progress& progress, std::stop_token stop) {
@@ -975,6 +979,7 @@ void Repository::push(const git::PushPlan& plan, const git::Progress& progress, 
     m_onlyThere = m_foreign = 0;
     m_ahead -= ahead();
     m_hasUpstream = true;
+    m_pushRemote.clear();
 }
 
 std::string Repository::switchTo(git::RefKind kind, const std::string& name, std::stop_token stop) {
@@ -1050,6 +1055,8 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("setReplaced", &Fake::setReplaced, {"commits", "foreign"})
         .doc("How many commits a push would replace on the remote, and how many of those were never in the branch.")
         .method("setRemotes", &Fake::setRemotes, {"names", "hasUpstream"})
+        .method("pushElsewhere", &Fake::pushElsewhere, {"remote"})
+        .doc("A push goes to this remote, which hasn't the branch yet, rather than to the upstream's.")
         .method("of", &Fake::of, {"name"})
         .doc("In a folder of repositories: the one that the other calls are about from here on.")
         .method("setApart", &Fake::setApart, {"ahead", "behind"})
@@ -1183,6 +1190,10 @@ void Fake::setRemotes(std::vector<std::string> names, bool hasUpstream) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_remotes = std::move(names);
     m_repository->m_hasUpstream = hasUpstream;
+}
+void Fake::pushElsewhere(std::string remote) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_pushRemote = std::move(remote);
 }
 void Fake::add(std::string name, std::shared_ptr<Repository> repository) {
     repository->m_name = name;

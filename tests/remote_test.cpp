@@ -564,6 +564,45 @@ void testPushElsewhere() {
     same(source.info({}).upstream, "origin/main", "and the upstream is the same");
 }
 
+/// Pulled from one remote and pushed to another, which has its commits under other names only: the branch is made
+/// there, and its upstream stays. What the other remote has that isn't here is fetched, not pulled.
+void testPushNewElsewhere() {
+    Remote r, fork;
+    auto source = r.here.source();
+    r.here.git({"remote", "add", "fork", fork.url()});
+    r.here.git({"config", "remote.pushDefault", "fork"});
+    r.there.git({"push", "-q", "origin", "main:feature"});
+    r.here.git({"fetch", "-q", "origin"});
+    r.here.git({"switch", "-q", "-c", "feature", "--track", "origin/feature"});
+    r.here.git({"push", "-q", "fork", "feature:refs/heads/other"});
+    r.here.git({"fetch", "-q", "fork"});
+    git::PushPlan plan = source.pushPlan({});
+    check(
+        plan.remote == "fork" && plan.target == "feature" && !plan.publish && plan.isNew && plan.commits == 0 &&
+            plan.replaced == 0,
+        std::format("a new branch on the fork, without new commits: {}/{} {}", plan.remote, plan.target, plan.commits));
+    same(errorOf([&] { source.push(plan, quiet, {}); }), "", "pushed");
+    same(runGit(fork.up.path, {"for-each-ref", "--format=%(refname)", "refs/heads/feature"}).out,
+         "refs/heads/feature\n", "it is on the fork");
+    same(source.info({}).upstream, "origin/feature", "and its upstream is the same");
+    check(!source.pushPlan({}).isNew, "(it isn't new there any more)");
+
+    // Somebody else pushes to the fork's branch.
+    r.there.git({"remote", "add", "fork", fork.url()});
+    r.there.git({"fetch", "-q", "fork"});
+    r.there.git({"switch", "-q", "-c", "feature", "fork/feature"});
+    r.there.write("c", "theirs\n");
+    r.there.commit("Theirs");
+    r.there.git({"push", "-q", "fork", "feature"});
+    r.commit("c", "ours\n", "Ours");
+    plan = source.pushPlan({});
+    check(!plan.isNew && plan.commits == 1 && plan.replaced == 0, "(as far as is known it only goes forward)");
+    const std::string said = errorOf([&] { source.push(plan, quiet, {}); });
+    check(said.contains("fork/feature has commits that aren't here") && said.contains("Fetch (f)") &&
+              !said.contains("Pull") && !said.contains("pull"),
+          "the fork has commits that a pull wouldn't bring in: " + said);
+}
+
 /// A remote that sends nothing for long ends a fetch or a push, unless the user's config says otherwise.
 void testStall() {
     same(git::stallSettings("").size(), 4, "settings when the user has none");
@@ -785,6 +824,7 @@ int main() {
                                                              {"delete", testDelete},
                                                              {"force push", testForcePush},
                                                              {"push elsewhere", testPushElsewhere},
+                                                             {"push new elsewhere", testPushNewElsewhere},
                                                              {"stall", testStall},
                                                              {"leaving", testHookLeavesSomething}};
     return runTests(tests);

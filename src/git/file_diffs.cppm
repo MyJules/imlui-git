@@ -121,15 +121,84 @@ Patch filePatch(Git& git, const Arguments& command, const Arguments& revision, c
     return from == renamed.end() ? alone : patchOf(git, arguments({"--patch"}, {from->oldPath, path}), stop);
 }
 
+/// What git counts of a file's bytes to tell whether `text=auto` or core.autocrlf has it take CRLF for LF: not in a
+/// file that it takes for binary by them.
+class ByteCounts {
+public:
+    void add(std::string_view bytes) {
+        for (const char c : bytes) {
+            if (std::exchange(m_afterCr, false)) {
+                if (c == '\n') continue; // CRLF
+                ++m_loneCr;
+            }
+            const auto byte = static_cast<unsigned char>(c);
+            if (c == '\r')
+                m_afterCr = true;
+            else if (c == '\0')
+                ++m_nul;
+            else if (byte == del || (byte < ' ' && !std::string_view{"\b\t\n\x1b\f"}.contains(c)))
+                ++m_others;
+            else if (c != '\n')
+                ++m_printable;
+            m_last = c;
+        }
+    }
+    [[nodiscard]] bool binary() const {
+        // A last end-of-file sign doesn't count.
+        const std::uintmax_t others = m_others - (m_last == endOfFile ? 1 : 0);
+        return m_afterCr || m_loneCr > 0 || m_nul > 0 || (m_printable >> printableShift) < others;
+    }
+
+private:
+    static constexpr unsigned char del = 127;
+    static constexpr char endOfFile = '\x1a';
+    static constexpr int printableShift = 7; ///< a text has 128 printable bytes or more for each other one
+    std::uintmax_t m_loneCr = 0, m_nul = 0, m_printable = 0;
+    std::uintmax_t m_others = 0; ///< bytes that aren't printable, zeros apart
+    bool m_afterCr = false;
+    char m_last = 0;
+};
+
+/// How git reads a file into what it compares, by its attributes and config.
+enum class LineEnds {
+    AsTheyAre,
+    Lf,      ///< CRLF is taken for LF
+    IfText,  ///< so, unless ByteCounts take the file for binary
+    Unknown, ///< in another way: only git can tell
+};
+
+/// By the values of the attributes text, eol and crlf.
+LineEnds lineEndsOf(Git& git, std::string_view text, std::string_view eol, std::string_view crlf,
+                    const std::stop_token& stop) {
+    if (crlf != "unspecified") return LineEnds::Unknown; // the older attribute
+    if (text == "unset") return LineEnds::AsTheyAre;
+    if (text == "set" || (text == "unspecified" && (eol == "lf" || eol == "crlf"))) return LineEnds::Lf;
+    if (text == "auto") return LineEnds::IfText;
+    if (text != "unspecified") return LineEnds::Unknown;
+    const std::string autocrlf = setting(git, "core.autocrlf", stop);
+    return autocrlf.empty() || isOff(autocrlf) ? LineEnds::AsTheyAre : LineEnds::IfText;
+}
+
 /// git's patch of the untracked file `path`, of `size` bytes, made here from its first `most` bytes. nullopt when git
-/// would show other bytes than the file has, by its attributes.
+/// would show other bytes than the file has, by its attributes, in a way that isn't done here.
 std::optional<Patch> bigFilePatch(Git& git, const std::string& path, std::uintmax_t size, std::size_t most,
                                   const std::stop_token& stop) {
-    // "path\0attribute\0value\0" for each.
-    const std::vector<std::string> says =
-        parseNames(git.readText({"check-attr", "-z", "diff", "working-tree-encoding", "--", path}, stop));
-    if (says.size() < 6 || says[5] != "unspecified") return {};
-    const std::string& diff = says[2];
+    // Those asked for, in this order.
+    enum Attribute : std::size_t { Diff, Encoding, Filter, Ident, Text, Eol, Crlf, Attributes };
+    const std::vector<std::string> says = parseNames(git.readText(
+        {"check-attr", "-z", "diff", "working-tree-encoding", "filter", "ident", "text", "eol", "crlf", "--", path},
+        stop));
+    constexpr std::size_t fields = 3; // "path\0attribute\0value\0" for each
+    if (says.size() < fields * Attributes) return {};
+    const auto valueOf = [&](Attribute attribute) -> const std::string& { return says[(attribute + 1) * fields - 1]; };
+    const auto isSet = [&](Attribute attribute) {
+        return valueOf(attribute) != "unspecified" && valueOf(attribute) != "unset";
+    };
+    // A filter (as Git LFS's) or the encoding git converts the file from, or `ident`, which shortens "$Id: ...$".
+    if (valueOf(Encoding) != "unspecified" || isSet(Filter) || isSet(Ident)) return {};
+    const LineEnds lineEnds = lineEndsOf(git, valueOf(Text), valueOf(Eol), valueOf(Crlf), stop);
+    if (lineEnds == LineEnds::Unknown) return {};
+    const std::string& diff = valueOf(Diff);
     if (diff != "unspecified" && diff != "set" && diff != "unset") return {}; // a driver, which may say it is binary
     const fs::path file = git.repository(stop).root / pathOf(path);
     std::ifstream in{file, std::ios::binary};
@@ -153,7 +222,25 @@ std::optional<Patch> bigFilePatch(Git& git, const std::string& path, std::uintma
             firstLine(git.read({"config", "--type=int", "--get", "core.bigFileThreshold"}, stop).out);
         !setting.empty())
         std::from_chars(setting.data(), setting.data() + setting.size(), big);
-    if (diff == "unset" || size > big || (diff != "set" && bytes.substr(0, binaryLook).contains('\0'))) {
+    // `diff` makes it text whatever its size. Else a zero in its first part makes it binary, once its line ends are
+    // as git takes them.
+    const bool binary = diff == "unset" || (diff != "set" && size > big);
+    bool toLf = !binary && lineEnds == LineEnds::Lf;
+    if (!binary && lineEnds == LineEnds::IfText) { // by all of the file's bytes
+        ByteCounts counts;
+        counts.add(bytes);
+        std::string more(most, '\0');
+        while (in.read(more.data(), static_cast<std::streamsize>(more.size())) || in.gcount() > 0)
+            counts.add(std::string_view{more}.substr(0, static_cast<std::size_t>(in.gcount())));
+        toLf = !counts.binary();
+    }
+    if (toLf) {
+        std::string lf;
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            if (bytes[i] != '\r' || i + 1 >= bytes.size() || bytes[i + 1] != '\n') lf += bytes[i];
+        bytes = std::move(lf);
+    }
+    if (binary || (diff != "set" && bytes.substr(0, binaryLook).contains('\0'))) {
         patch.text += std::format("Binary files /dev/null and b/./{} differ\n", path);
         patch.cut = false;
         return patch;

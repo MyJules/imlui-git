@@ -92,8 +92,9 @@ std::vector<RevertFile> revertWays(Git& git, const std::vector<std::string>& nam
                      }};
     if (!only.empty())
         says.addedIn = [&](const std::vector<std::string>& folders) {
-            Arguments arguments{"diff", "--cached", "--diff-filter=A", "--no-renames", "--name-only", "-z", "--"};
-            append(arguments, folders);
+            // Of all files, when the folders are too many for a command line.
+            Arguments arguments{"diff", "--cached", "--diff-filter=A", "--no-renames", "--name-only", "-z"};
+            append(arguments, onlyThese(folders));
             return parseNames(git.readText(std::move(arguments), stop));
         };
     return decideRevert(says, names, section, git.repository(stop).root);

@@ -142,6 +142,13 @@ function M.push()
     question.after(git:pushPlan(), nil, function(plan)
         local count, target = format.count(plan.commits, "commit"), plan.remote .. "/" .. plan.target
         if not plan.publish then
+            if plan.isNew then -- pushed to another remote than its upstream's, which stays
+                return question.confirm {
+                    title = "Push", text = ("It isn't on %s yet: %s to %s."):format(plan.remote,
+                        plan.commits > 0 and count or "its name goes, without new commits,", target),
+                    answer = "Push", byEnter = true, job = pushing(plan),
+                }
+            end
             if plan.commits == 0 and plan.foreign > 0 then -- just behind: there is nothing to push
                 return tell.why(("%s has everything already, and %s more"):format(target,
                     format.count(plan.replaced, "commit")))
