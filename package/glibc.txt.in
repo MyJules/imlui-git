@@ -4,7 +4,7 @@ program holds a copy of the library.
 The GNU C Library is free software, under the GNU Lesser General Public License, version 2.1 or later. Its copyright
 notices and license are in glibc.txt, beside this file.
 
-The version that is in the program: @IMLUI_GIT_GLIBC_VERSION@
+The version that is in the program: @glibc_version@
 What the system it was built on said of it: @glibc_said@
 
 The source code of the GNU C Library: https://sourceware.org/glibc/ has every release, and the distribution the
