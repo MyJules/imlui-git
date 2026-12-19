@@ -646,14 +646,16 @@ imlui::Future<std::vector<PushOffer>> Workspace::pushOffers() {
                 PushOffer offer{
                     .index = index + 1, .name = entry.name, .plan = entry.source->pushPlan(stop), .left = {}};
                 const PushPlan& plan = offer.plan;
-                if (!plan.publish && plan.commits == 0) return; // the remote has it all
+                if (!plan.publish && plan.commits == 0 && !plan.isNew) return; // the remote has it all
                 if (info.upstreamGone)
                     offer.left = std::format("{}/{} is gone: push it from the repository", plan.remote, plan.target);
                 else if (plan.publish && plan.commits == 0)
                     offer.left = withoutCommits(*entry.source, plan, stop);
                 else if (!plan.publish && plan.replaced > 0)
-                    offer.left = std::format("{}/{} has {} more: pull first", plan.remote, plan.target,
-                                             plural(plan.replaced, "commit"));
+                    // A pull brings the upstream's commits, not those of another remote the branch is pushed to.
+                    offer.left = std::format("{}/{} has {} more: {} first", plan.remote, plan.target,
+                                             plural(plan.replaced, "commit"),
+                                             info.upstream == plan.remote + "/" + plan.target ? "pull" : "fetch");
                 found[static_cast<std::size_t>(index)] = std::move(offer);
             } catch (const std::exception&) { // its line says what is wrong with it
             }
@@ -683,6 +685,8 @@ imlui::Future<void> Workspace::pushAll(std::vector<PushOffer> offers) {
                           const std::string target = std::format("{}/{}", offer.plan.remote, offer.plan.target);
                           if (offer.plan.publish)
                               return {std::string{done}, "published", std::format("published to {}", target)};
+                          // Its name alone went, to a remote that had its commits under other names.
+                          if (offer.plan.commits == 0) return {std::string{done}, "updated", "pushed to " + target};
                           return {std::string{done}, "updated",
                                   std::format("pushed {}", plural(offer.plan.commits, "commit"))};
                       });

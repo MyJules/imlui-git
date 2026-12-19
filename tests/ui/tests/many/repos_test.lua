@@ -301,6 +301,31 @@ test("P says what would go where in each, and pushes it once that is confirmed",
     says(t, "Pushed: 1 updated, 1 published")
 end)
 
+test("P pushes a branch to another remote that hasn't it yet, also one with no new commits", function(t)
+    fake:of("ui")
+    fake:setApart(0, 2)
+    fake:of("docs")
+    fake:setApart(0, 0)
+    fake:pushElsewhere("fork")
+    start(t)
+    for _, name in ipairs { "docs", "engine", "ui" } do calls(name) end
+    ask(t, "Shift+P")
+    says(t, "docs: main to fork/main, new there, 0 commits")
+    fake:of("ui")
+    press(t, "Enter")
+    expect(calls("docs")):eq("pushPlan; push main fork/main")
+    expect(lineOf(t, "docs")):contains("pushed to fork/main")
+end)
+
+test("P tells to fetch, not to pull, where another remote than the upstream's has more", function(t)
+    fake:of("ui")
+    fake:setReplaced(3, 1)
+    fake:pushElsewhere("fork")
+    start(t)
+    ask(t, "Shift+P")
+    says(t, "ui: not pushed, fork/main has 3 commits more: fetch first")
+end)
+
 test("P says so when no repository has something to push", function(t)
     for _, name in ipairs { "docs", "engine", "ui" } do
         fake:of(name)

@@ -196,6 +196,8 @@ local function offered(offer)
     if offer.left ~= "" then return ("%s: not pushed, %s"):format(offer.name, offer.left) end
     local commits = ("%d commit%s"):format(plan.commits, plan.commits == 1 and "" or "s")
     if plan.publish then return ("%s: publish %s to %s, %s"):format(offer.name, plan.branch, target, commits) end
+    -- To another remote than its upstream's, which hasn't the branch yet: its upstream stays.
+    if plan.isNew then return ("%s: %s to %s, new there, %s"):format(offer.name, plan.branch, target, commits) end
     return ("%s: %s to %s"):format(offer.name, commits, target)
 end
 
