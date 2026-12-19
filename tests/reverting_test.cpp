@@ -354,6 +354,28 @@ void testRevertMany() {
     }
     revert(source, names, false);
     same(status(repo), "", "restored");
+
+    // Staged deletions in a deep folder: their names fit on a command line, but not each with all its folders.
+    const auto deep = [](int i) {
+        return std::format("first level/second level/third level/fourth level/fifth level/sixth level/{:03} with a "
+                           "long name.txt",
+                           i);
+    };
+    constexpr int deleted = 150;
+    std::vector<std::string> gone;
+    for (int i = 0; i < deleted; ++i) {
+        repo.write(deep(i), "x\n");
+        gone.push_back(deep(i));
+    }
+    repo.commit("Deep");
+    repo.git({"rm", "-q", "-r", "first level"});
+    const git::RevertPlan staged = source.revertPlan(gone, true, {});
+    check(staged.files.size() == deleted &&
+              std::ranges::all_of(staged.files,
+                                  [](const git::RevertFile& file) { return file.way == git::RevertWay::Restore; }),
+          "all of them come back: " + draw(staged).substr(0, 200));
+    source.revert(staged, {});
+    same(status(repo), "", "staged deletions in a deep folder are reverted");
 }
 
 void testRevertFailures() {
