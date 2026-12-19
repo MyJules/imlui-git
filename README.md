@@ -13,7 +13,10 @@ branch, replacing commits on a remote, and aborting a merge or a rebase or leavi
 imlui_git             # the repository around the current folder
 imlui_git ~/code/app  # the one around this folder
 imlui_git ~/code      # a folder that is no repository but holds some: all of them
+imlui_git --version   # and --help, or -h: these three
 ```
+
+A path that is a file, or where there is nothing, is said in the terminal, and the app doesn't begin.
 
 ![The commits, with the branches and tags they are on, and what is in the selected one](docs/commits.png)
 
@@ -36,6 +39,7 @@ by itself.
 | Esc | Stop the fetch, the pull or the push |
 | F5 | Read them all again |
 | ? or F1 | Help |
+| Ctrl+Q, Ctrl+C | Quit |
 
 A fetch, a pull or a push of all goes on while a repository is open. What git said of one that failed is beside the
 list on a wide terminal.
@@ -72,10 +76,10 @@ list on a wide terminal.
 | b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones need a force push then |
 | d | In Branches: delete the branch here, or a remote's one on the remote, for everybody. It asks first, and says how many commits no other branch or tag has. The last line names the commit it was at, to make it again with `git branch name commit` |
 | n | In Commits and Branches: make a branch at the selected one, and switch to it |
-| ? or F1 | Help: all the keys |
+| ? or F1 | Help: all the keys, and the app's version. In a repository opened from a folder of repositories only ?: F1 goes back to their list |
 | F5 | Reload now, keeping the place |
 | F6 | Light or dark |
-| Ctrl+Q | Quit. The changes you asked for are made first; again quits at once |
+| Ctrl+Q, Ctrl+C | Quit. The changes you asked for are made first; again quits at once |
 
 The cursor goes on to the next change after each part, and to the next file after the last one. When the diff is read
 again, it stays on its line. Of a binary file, one in conflict or one whose changes can't be told apart by lines, Space
@@ -232,7 +236,7 @@ installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`,
     `overwriting.cppm` with `in_the_way.cppm` finds those that git would overwrite.
   - `workspace.cppm` is the Lua global `repos`: the repositories of a folder, what their list shows of each, and the
     fetch, pull and push of all, a few at a time. `git` is the one of them that is open.
-- `src/wrap/`: running a program and taking its output.
+- `src/wrap/`: running a program and taking its output, and the console the app runs in.
 - `package/`: the setup program, the zip and the Linux packages.
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
@@ -245,7 +249,8 @@ the signing it asks for. They can't ask anything, as the terminal is the app's: 
 so. Changes are made one after the other, and one that has begun is finished, also when you quit; only fetching and
 pushing can be stopped. Ctrl+Q waits for those that haven't begun yet too; a second one doesn't, and neither does
 closing the terminal's window. What fails or isn't done after that the app says in the terminal, with the message of a
-commit that isn't made.
+commit that isn't made and, of a folder of repositories, the repository's name; its exit code is 1 then. A window
+that Windows opened for the app alone, as from Explorer's menu, waits for a key before it closes.
 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's

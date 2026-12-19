@@ -161,6 +161,10 @@ void testParseOther() {
          "the error's line");
     same(git::errorText("warning: slow\n"), "git failed", "no line");
     same(git::cleanText("a\r\nb\tc\rd\xFF"), "a\nb\tc\rd\xEF\xBF\xBD", "clean text");
+    same(git::terminalText("a\r\nb\tc\x1B]0;title\x07"
+                           "d\x7F\xC2\x9B"
+                           "2J\xC2\xA0\xFF"),
+         "a\nb\tc?]0;title?d??2J\xC2\xA0\xEF\xBF\xBD", "text for a terminal");
 
     const auto safe = git::safeFilters("system\0filter.lfs.clean\ngit-lfs clean\0"
                                        "local\0filter.lfs.clean\nevil\0local\0filter.a=b.c.process\nevil\0"

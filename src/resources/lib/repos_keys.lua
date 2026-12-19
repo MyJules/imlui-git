@@ -68,7 +68,8 @@ local PARTS = {
         { "Shift+Slash", run = help.show, hint = "help", line = "help", typed = "? F1", description = "This help" },
         { "F1", run = help.show },
         { "F6", run = look.switchTheme, inBoxes = true, description = "Light or dark" },
-        { "Ctrl+Q", "Ctrl+C", run = quitNow, inBoxes = true, hint = "quit", line = "quit", description = "Quit" },
+        { "Ctrl+Q", "Ctrl+C", run = quitNow, inBoxes = true, hint = "quit", line = "quit", typed = "Ctrl+Q, Ctrl+C",
+          description = "Quit" },
     },
 }
 help.parts = PARTS

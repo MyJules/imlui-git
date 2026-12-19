@@ -24,6 +24,10 @@ export namespace git {
 /// Valid UTF-8, with \n as its line ends.
 [[nodiscard]] std::string cleanText(std::string_view text);
 
+/// cleanText() for a terminal: no control characters but line ends and tabs, which could have it do what a file's name
+/// or git's words ask (move the cursor, set the title, write to the clipboard). Each other one is a question mark.
+[[nodiscard]] std::string terminalText(std::string_view text);
+
 /// `text` and below it the paths, a line each; of very many only the first ones.
 [[nodiscard]] std::string listed(std::string text, const std::vector<std::string>& paths);
 
@@ -40,6 +44,23 @@ std::string cleanText(std::string_view text) {
     for (std::size_t i = 0; i < out.size(); ++i)
         if (out[i] != '\r' || i + 1 == out.size() || out[i + 1] != '\n') lines += out[i];
     return lines;
+}
+
+std::string terminalText(std::string_view text) {
+    const std::string clean = cleanText(text);
+    constexpr unsigned char space = 0x20, del = 0x7F, c1Lead = 0xC2, c1First = 0x80, c1Last = 0x9F;
+    std::string out;
+    for (std::size_t i = 0; i < clean.size(); ++i) {
+        const auto c = static_cast<unsigned char>(clean[i]);
+        const auto next = i + 1 < clean.size() ? static_cast<unsigned char>(clean[i + 1]) : 0;
+        if (c == c1Lead && next >= c1First && next <= c1Last) { // U+0080 to U+009F, two bytes in UTF-8
+            out += '?';
+            ++i;
+        } else {
+            out += (c < space && c != '\n' && c != '\t') || c == del ? '?' : clean[i];
+        }
+    }
+    return out;
 }
 
 std::string errorText(std::string_view text) {

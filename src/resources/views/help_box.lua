@@ -23,7 +23,7 @@ local function move(by) return function() help.view.move(by) end end
 local function page(by) return function() help.view.page(by) end end
 
 return dialog("help", {
-    title = "Keys",
+    title = "Keys \u{00B7} imlui git " .. git.version,
     Shortcut { keys = { "UpArrow", "K" }, onActivated = move(-1), hint = scrolls, priority = line.priority "move" },
     Shortcut { keys = { "DownArrow", "J" }, onActivated = move(1), hint = scrolls, priority = line.priority "move" },
     Shortcut { "PageUp", onActivated = page(-1) },

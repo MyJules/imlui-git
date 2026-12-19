@@ -209,7 +209,7 @@ function M.commit()
         commitButton:focus() -- Enter tries again
     end
     work.run {
-        doing = M.amending and "Amending" or "Committing", movesHead = true,
+        doing = M.amending and "Amending" or "Committing", movesHead = true, text = message,
         ask = function() return M.amending and git:amend(last.id, message) or git:makeCommit(message) end,
         done = function(id)
             M.committing = false

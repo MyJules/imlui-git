@@ -114,7 +114,7 @@ local PARTS = {
             or { "F1", run = help.show },
         { "F6", run = look.switchTheme, inBoxes = true, hint = themes, line = "theme", description = "Light or dark" },
         { "Ctrl+Q", "Ctrl+C", run = quitting.start, inBoxes = true, hint = quits, line = quitsAt,
-          description = "Quit" },
+          typed = "Ctrl+Q, Ctrl+C", description = "Quit" },
     },
     {
         title = "Moving",

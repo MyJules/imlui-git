@@ -8,7 +8,7 @@ test("? shows every key, and ?, F1 and Esc close it", function(t)
         steps.says(t, "? help")
         for _, key in ipairs { "Shift+Slash", "F1", "Escape" } do
             steps.press(t, "Shift+Slash")
-            steps.says(t, "\u{250C}\u{2500} Keys")
+            steps.says(t, "\u{250C}\u{2500} Keys \u{00B7} imlui git " .. git.version)
             steps.says(t, "Search the commits")
             steps.press(t, key)
             steps.saysNot(t, "\u{250C}\u{2500} Keys")
@@ -33,6 +33,10 @@ test("? shows every key, and ?, F1 and Esc close it", function(t)
         steps.says(t, "Search the commits")
         steps.press(t, "Escape")
     end
+end)
+
+test("the version is the app's", function()
+    expect(git.version:match("^%d+%.%d+%.%d+$")):eq(git.version)
 end)
 
 test("the app's keys rest while the help shows, and ? is typed in a search", function(t)

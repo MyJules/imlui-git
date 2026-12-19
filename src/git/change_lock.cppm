@@ -6,6 +6,12 @@ import std;
 
 export namespace git {
 
+/// The text the user wrote for a change, as it is said when the change is lost: "" for none.
+[[nodiscard]] std::string writtenText(std::string_view text);
+/// What is said of a change that wasn't made before the app was quit. `what`: "Staging"; `text`: what the user wrote
+/// for it, "" for nothing.
+[[nodiscard]] std::string notDoneText(std::string_view what, std::string_view text);
+
 class ChangeLock {
 public:
     /// Calls `change` once no other change is being made. One that has begun is finished, whatever happens to `stop`;
@@ -14,8 +20,8 @@ public:
     /// `what` is being done: "Staging". `text`: what the user has written for it, so that it isn't lost.
     template <class Change>
     auto run(const std::stop_token& stop, std::string_view what, Change change, std::string_view text = {}) {
-        const std::string written = text.empty() ? "" : std::format("\n\nThe message was:\n\n{}", text);
-        begin(stop, std::format("Not done before the app was quit: {}{}", what, written));
+        const std::string written = writtenText(text);
+        begin(stop, notDoneText(what, text));
         const End end{*this};
         try {
             return change();
@@ -64,6 +70,14 @@ private:
 module :private;
 
 namespace git {
+
+std::string writtenText(std::string_view text) {
+    return text.empty() ? "" : std::format("\n\nThe message was:\n\n{}", text);
+}
+
+std::string notDoneText(std::string_view what, std::string_view text) {
+    return std::format("Not done before the app was quit: {}{}", what, writtenText(text));
+}
 
 void ChangeLock::begin(const std::stop_token& stop, std::string_view lost) {
     std::unique_lock lock{m_mutex};

@@ -4,10 +4,14 @@ export module git.viewer;
 import std;
 
 import imlui;
+import git.change_lock;
 import git.source;
 import git.types;
 
 export namespace git {
+
+/// The app's: "0.2.0", the project's version in CMakeLists.txt.
+inline constexpr std::string_view appVersion = IMLUI_GIT_VERSION;
 
 class Viewer final : public imlui::ScriptObject {
 public:
@@ -66,6 +70,15 @@ public:
     imlui::Future<void> deleteBranch(RefKind kind, std::string name, std::string id);
 
     [[nodiscard]] std::string progress() const { return m_progress; }
+    [[nodiscard]] std::string version() const { return std::string{appVersion}; }
+
+    /// Of a change that never reached the repository, as the app was quit before its turn: no ChangeLock knows it, so
+    /// main.cpp says it after the app has ended. `what`: "Committing"; `text`: what the user wrote for it.
+    void leaveUndone(std::string what, std::string text);
+    /// What leaveUndone() was told of the changes of the repository shown now, said as ChangeLock::finish() says it.
+    [[nodiscard]] std::string undone() const { return undoneIn(*m_source); }
+    /// The same of any repository.
+    [[nodiscard]] std::string undoneIn(const Source& source) const;
 
 private:
     void setProgress(std::string text);
@@ -74,6 +87,7 @@ private:
 
     std::shared_ptr<Source> m_source;
     std::string m_progress;
+    std::vector<std::pair<const Source*, std::string>> m_undone;
 };
 
 } // namespace git
@@ -175,7 +189,14 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .doc("Deletes a branch, merged or not, if it is still at the commit `id`; a remote's one on the remote. "
              "Cancelling that stops git.")
         .property("progress", &Viewer::progress)
-        .doc("How far the last fetch or push is: \"Receiving objects: 42%\".");
+        .doc("How far the last fetch or push is: \"Receiving objects: 42%\".")
+        .property("version", &Viewer::version)
+        .doc("The app's version: \"0.2.0\".")
+        .method("leaveUndone", &Viewer::leaveUndone, {"what", "text"})
+        .doc("Of a change that waited for its turn when the app was quit at once: it is said in the terminal after the "
+             "app has ended. `what`: \"Committing\"; `text`: the message the user wrote for it, \"\" for none.")
+        .property("undone", &Viewer::undone)
+        .doc("What leaveUndone() was told of this repository's changes, as the terminal is told it.");
 }
 
 imlui::Future<Info> Viewer::info() {
@@ -270,6 +291,17 @@ imlui::Future<Unstashed> Viewer::unstash(std::string id, bool keep) {
 }
 imlui::Future<void> Viewer::dropStash(std::string id) {
     return runAsync([source = m_source, id = std::move(id)](std::stop_token stop) { source->dropStash(id, stop); });
+}
+
+void Viewer::leaveUndone(std::string what, std::string text) {
+    m_undone.emplace_back(m_source.get(), notDoneText(what, text));
+}
+
+std::string Viewer::undoneIn(const Source& source) const {
+    std::string out;
+    for (const auto& [of, text] : m_undone)
+        if (of == &source) out += (out.empty() ? "" : "\n\n") + text;
+    return out;
 }
 
 void Viewer::setProgress(std::string text) {

@@ -11,6 +11,7 @@ local loader = require "lib.loader"
 ---@field talks? boolean  it begins with a remote
 ---@field movesHead? boolean  HEAD may be another commit or branch after it
 ---@field once? string  a name for what can't be done twice: a second one isn't taken while the first one waits
+---@field text? string  what the user wrote for it, as a commit's message: said in the terminal if it is never done
 
 local s = state { doing = "", talking = false } -- what is being done, "" for nothing; whether a remote is awaited
 local queue = {} ---@type Job[] the first one is at work
@@ -87,6 +88,12 @@ end
 local begun = 0
 --- How many jobs were asked for so far: another number once something was done meanwhile.
 function M.begun() return begun end
+
+--- For a quit that doesn't wait: the jobs that wait for their turn are handed to `git`, which says in the terminal,
+--- once the app has ended, that they weren't done. The one at work is git's already.
+function M.leaveUndone()
+    for i = 2, #queue do git:leaveUndone(queue[i].doing, queue[i].text or "") end
+end
 
 --- Leaves out the fetches and pushes that haven't begun.
 function M.forgetRemotes()
