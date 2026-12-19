@@ -385,9 +385,31 @@ void testFifo() {
 #endif
 }
 
-/// The short names of refs are git's, also of those that another ref's name would make ambiguous.
-void testAmbiguousRefs() {
-    Repo repo{"ambiguous"};
+/// The short names and upstreams the app gives the refs of the work tree `folder`, which have to be git's.
+std::map<std::string, std::string> sameRefNames(const fs::path& folder,
+                                                std::source_location where = std::source_location::current()) {
+    std::map<std::string, std::string> wanted;
+    const wrap::Output said =
+        runGit(folder, {"-c", "core.warnAmbiguousRefs=true", "for-each-ref",
+                        "--format=%(refname:short) %(upstream:short)", "refs/heads", "refs/remotes", "refs/tags"});
+    for (const auto line : said.out | std::views::split('\n')) {
+        const std::string_view text{line};
+        if (!text.empty()) wanted[std::string{text.substr(0, text.find(' '))}] = text.substr(text.find(' ') + 1);
+    }
+    std::map<std::string, std::string> got;
+    for (const git::Ref& ref : git::GitProgram{folder, testEnvironment}.refs({}))
+        got[ref.name] = ref.upstream;
+    std::string drawn;
+    for (const auto& [name, upstream] : got)
+        drawn += name + ">" + upstream + " ";
+    for (const auto& [name, upstream] : wanted)
+        drawn += "| " + name + ">" + upstream + " ";
+    check(got == wanted, "the names git gives them: " + drawn, where);
+    return got;
+}
+
+/// Refs whose short names other refs' names make ambiguous; the app's names for them.
+std::map<std::string, std::string> ambiguousRefs(Repo& repo) {
     const std::string one = repo.commit("One");
     for (const char* ref : {"refs/heads/x", "refs/tags/x", "refs/heads/origin/y", "refs/remotes/origin/y",
                             "refs/remotes/origin/z", "refs/heads/stash", "refs/stash", "refs/heads/ORIG_HEAD",
@@ -399,28 +421,60 @@ void testAmbiguousRefs() {
     repo.git({"config", "branch.x.merge", "refs/heads/y"});
     repo.git({"config", "branch.w.remote", "origin"});
     repo.git({"config", "branch.w.merge", "refs/heads/z"});
-    std::map<std::string, std::string> wanted;
-    const std::string said =
-        repo.git({"-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--format=%(refname:short) %(upstream:short)",
-                  "refs/heads", "refs/remotes", "refs/tags"});
-    for (const auto line : said | std::views::split('\n')) {
-        const std::string_view text{line};
-        wanted[std::string{text.substr(0, text.find(' '))}] = text.substr(text.find(' ') + 1);
-    }
-    std::map<std::string, std::string> got;
-    for (const git::Ref& ref : repo.source().refs({}))
-        got[ref.name] = ref.upstream;
-    std::string drawn;
-    for (const auto& [name, upstream] : got)
-        drawn += name + ">" + upstream + " ";
-    for (const auto& [name, upstream] : wanted)
-        drawn += "| " + name + ">" + upstream + " ";
-    check(got == wanted, "the names git gives them: " + drawn);
+    return sameRefNames(repo.folder.path);
+}
+
+/// The short names of refs are git's, also of those that another ref's name would make ambiguous.
+void testAmbiguousRefs() {
+    Repo repo{"ambiguous"};
+    auto got = ambiguousRefs(repo);
     check(got.contains("heads/x") && got.contains("tags/x") && got.contains("heads/origin/y") &&
               got.contains("remotes/origin/y") && got["heads/x"] == "remotes/origin/y" &&
               got["refs/heads/w"] == "origin/z" && got.contains("heads/stash") && got.contains("heads/ORIG_HEAD") &&
               got.contains("heads/heads/w") && got["main"].empty(),
           "(which are those)");
+
+    // In a reftable repository the refs outside refs/ aren't files.
+    if (git::parseVersion(runGit(repo.folder.path, {"version"}).out) >= std::pair{2, 46}) {
+        Repo table{"ambiguous reftable"};
+        fs::remove_all(table.folder.path / ".git");
+        table.git({"init", "-q", "-b", "main", "--ref-format=reftable"});
+        got = ambiguousRefs(table);
+        check(got.contains("heads/ORIG_HEAD") && got.contains("heads/stash"), "(those of reftable are found)");
+    }
+
+    // A linked work tree has its own refs outside refs/ that are written in capitals, and shares the others.
+    Repo shared{"ambiguous shared"};
+    const std::string one = shared.commit("One");
+    for (const char* branch : {"foo", "MINE_HEAD"})
+        shared.git({"branch", branch});
+    shared.write(".git/foo", one + "\n");
+    shared.write(".git/MINE_HEAD", one + "\n");
+    const Folder linked{"ambiguous linked"};
+    const fs::path tree = linked.path / "tree";
+    shared.git({"worktree", "add", "-q", "--detach", git::textOf(tree)});
+    got = sameRefNames(tree);
+    check(got.contains("heads/foo") && got.contains("MINE_HEAD"), "(which are those)");
+
+#if defined(_WIN32) || defined(__APPLE__)
+    // A branch and a tag whose names differ in their letters alone, where the file system doesn't tell them apart.
+    Repo cases{"ambiguous by case"};
+    const std::string first = cases.commit("One");
+    cases.git({"branch", "Feature"});
+    cases.git({"tag", "feature"});
+    got = sameRefNames(cases.folder.path);
+    check(got.contains("heads/Feature") && got.contains("tags/feature"), "(which are those)");
+    auto source = cases.source();
+    std::string name;
+    for (const git::Ref& ref : source.refs({}))
+        if (ref.kind == RefKind::Branch && ref.name != "main") name = ref.name;
+    same(errorOf([&] { source.switchTo(RefKind::Branch, name, {}); }), "", "switching to it by that name");
+    same(source.info({}).branch, "Feature", "(it is)");
+    source.switchTo(RefKind::Branch, "main", {});
+    same(errorOf([&] { source.deleteBranch(RefKind::Branch, name, first, [](const std::string&) {}, {}); }), "",
+         "deleting it by that name");
+    same(cases.git({"branch", "--list", "Feature"}), "", "(it is gone)");
+#endif
 }
 
 void testChanges() {

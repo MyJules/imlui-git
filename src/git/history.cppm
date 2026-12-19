@@ -36,11 +36,25 @@ namespace fs = std::filesystem;
 
 constexpr std::size_t shortestObjectId = 40; ///< SHA-1's
 
+std::string lower(std::string_view text) {
+    std::string out{text};
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return out;
+}
+
+/// Whether git keeps a ref of this name outside refs/ in each work tree's own folder, as HEAD and ORIG_HEAD: it is
+/// written in capitals, "_" and "-".
+bool isWorkTreeRef(std::string_view name) {
+    return std::ranges::all_of(name, [](char c) { return (c >= 'A' && c <= 'Z') || c == '_' || c == '-'; });
+}
+
 /// Whether there is a ref `name` outside refs/, as FETCH_HEAD: a file of git's with an object's id or "ref:" first.
-bool isRootRef(const fs::path& own, std::string_view name) {
+/// It is looked for where git looks: in the work tree's own folder `own`, or in the one all of them share.
+bool isRootRef(const fs::path& own, const fs::path& common, std::string_view name) {
     if (name.empty() || name.contains('/')) return false;
     std::string first;
-    std::ifstream{own / pathOf(name), std::ios::binary} >> first;
+    std::ifstream{(isWorkTreeRef(name) ? own : common) / pathOf(name), std::ios::binary} >> first;
     const auto isHex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
     return first == "ref:" || (first.size() >= shortestObjectId && std::ranges::all_of(first, isHex));
 }
@@ -122,12 +136,28 @@ CommitDetails commitDetails(Git& git, const std::string& id, const std::stop_tok
 std::vector<Ref> listRefs(Git& git, const std::stop_token& stop) {
     const std::string text = git.readText(
         {"for-each-ref", std::format("--format={}", refFormat), "refs/heads", "refs/remotes", "refs/tags"}, stop);
-    // The short names are found here, from the names of all refs.
-    Names all;
-    for (const auto line : git.readText({"for-each-ref", "--format=%(refname)"}, stop) | std::views::split('\n'))
+    // The short names are found here, from the names of all refs. Those outside refs/ are files of git's, but not in
+    // a reftable repository: a newer git lists them too.
+    Arguments every{"for-each-ref", "--format=%(refname)"};
+    if (git.isAtLeast(2, 46, stop)) every.emplace_back("--include-root-refs");
+    Names all, lowered;
+    for (const auto line : git.readText(std::move(every), stop) | std::views::split('\n')) {
         all.emplace(std::string_view{line});
-    const fs::path own = git.repository(stop).own;
-    const auto exists = [&](std::string_view name) { return all.contains(name) || isRootRef(own, name); };
+        lowered.insert(lower(std::string_view{line}));
+    }
+    const fs::path own = git.repository(stop).own, common = commonFolder(own);
+    // With core.ignorecase git finds a ref's file by a name in other letters too. Not one in packed-refs, but the
+    // longer name that it then has here works as well. Asked for only when there is such a name.
+    std::optional<bool> anyCase;
+    const auto exists = [&](std::string_view name) {
+        if (all.contains(name) || isRootRef(own, common, name)) return true;
+        if (!lowered.contains(lower(name))) return false;
+        if (!anyCase) {
+            const std::string ignores = setting(git, "core.ignorecase", stop);
+            anyCase = !ignores.empty() && !isOff(ignores);
+        }
+        return *anyCase;
+    };
     return parseRefs(text, [&](std::string_view full) { return shortRefName(full, exists); });
 }
 
