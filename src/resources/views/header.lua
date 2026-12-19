@@ -35,19 +35,26 @@ local function tabsWidth(titled)
 end
 local TITLED, KEYS = tabsWidth(true), tabsWidth(false)
 
--- What the header says beside the folder's name and the branch: { detached, apart, columns of the three and the
--- spaces around the name }.
+-- Of a folder's repositories: which one of them it is, "  2/10", where there is room for the upstream's name.
+local function placeOf()
+    return session.many and look.columns() >= UPSTREAM and ("  %d/%d"):format(repos_list.place()) or ""
+end
+
+-- What the header says beside the folder's name and the branch: { detached, apart, place, columns of the four and the
+-- spaces around the name }. The two give way to the place, the upstream gives way to all.
 local function around(info)
     local detached = info.rebasing and "rebasing " or info.branch == "" and "detached at " or ""
     local apart = info.upstream ~= "" and format.apart(info) or ""
-    return detached, apart, 3 + cells.width(detached) + (apart ~= "" and GAP + cells.width(apart) or 0)
+    local place = placeOf()
+    return detached, apart, place,
+        3 + cells.width(detached) + (apart ~= "" and GAP + cells.width(apart) or 0) + cells.width(place)
 end
 
 -- Whether the tabs are their keys alone: on a narrow screen, or where their titles leave too little for the rest.
 local function isNarrow()
     local info = repo.info.value
     if look.columns() < NARROW or not info then return look.columns() < NARROW end
-    local _, _, fixed = around(info)
+    local _, _, _, fixed = around(info)
     local least = math.min(NAME, cells.width(info.name)) + math.min(BRANCH, cells.width(repo.head()))
     return look.columns() - TITLED - fixed < least
 end
@@ -71,7 +78,7 @@ local header = {
         local info = repo.info.value
         if not info then return { { repo.info.error and " No repository" or "", bold = true } } end
         local narrow = isNarrow()
-        local detached, apart, fixed = around(info)
+        local detached, apart, place, fixed = around(info)
         local room = look.columns() - (narrow and KEYS or TITLED) - fixed -- for the folder's name and the branch
         local name, head = cells.clean(info.name), repo.head()
         -- The branch says more than the folder, which the terminal's title has too: on a narrow screen it gives way
@@ -81,16 +88,13 @@ local header = {
         name = cells.firstPart(name, math.max(NAME, room - cells.width(head)))
         local left = room - cells.width(name) - cells.width(head)
         local upstream = info.upstream ~= "" and look.columns() >= UPSTREAM and "  " .. info.upstream or ""
-        -- Of a folder's repositories: which one of them it is, "2/10".
-        local place = session.many and look.columns() >= UPSTREAM and ("  %d/%d"):format(repos_list.place()) or ""
         return {
             { " " .. name .. "  ", bold = true },
             { detached, color = "onSurfaceVariant" },
             { head, color = "primary", bold = true },
             { apart ~= "" and "  " .. apart or "", color = "warning" },
             { cells.width(upstream) <= left and upstream or "", color = "onSurfaceVariant" },
-            { place ~= "" and cells.width(upstream) <= left and cells.width(upstream .. place) <= left and place or "",
-              color = "onSurfaceVariant" },
+            { place, color = "onSurfaceVariant" },
         }
     end },
 }
