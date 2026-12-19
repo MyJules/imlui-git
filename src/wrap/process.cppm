@@ -690,7 +690,8 @@ Output run(const Program& program, const std::stop_token& stop) {
         }
         if (output.enough) child.kill();
         constexpr std::chrono::milliseconds betweenChecks{1}; // most often it has ended with its pipes
-        while (!child.hasEnded()) { // `stop` still ends it here
+        // `stop` still ends it here. Without one that can be requested it is just waited for, below.
+        while (stop.stop_possible() && !child.hasEnded()) {
             insist();
             std::this_thread::sleep_for(betweenChecks);
         }
