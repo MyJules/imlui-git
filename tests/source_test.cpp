@@ -634,7 +634,9 @@ void testOldGit() {
             fs::copy_file(file.path(), folder.path / file.path().filename());
     const auto with = [&](const std::string& version) {
         wrap::Environment environment = testEnvironment;
-        std::erase_if(environment, [](const auto& variable) { return variable.first == "PATH"; });
+        // Windows has it as Path too.
+        std::erase_if(environment,
+                      [](const auto& variable) { return variable.first == "PATH" || variable.first == "Path"; });
         environment.emplace_back("PATH", git::textOf(folder.path));
         environment.emplace_back(versionVariable, version);
         git::GitProgram source{folder.path, environment};
@@ -789,6 +791,46 @@ void testKeptConfig() {
     check(!fs::exists(ran), "a filter that file names isn't run either");
     runGit(repo.folder.path, {"diff"});
     check(fs::exists(ran), "(git itself would have run it)");
+}
+
+/// Git for Windows' cmd\git.exe only starts the real git: that one is run, as the wrapper would run it.
+void testRealGit() {
+    const Folder root{"git for windows"};
+    for (const char* file : {"cmd/git.exe", "mingw64/bin/git.exe", "usr/bin/sh.exe", "shims/git.exe"}) {
+        fs::create_directories((root.path / file).parent_path());
+        std::ofstream{root.path / file};
+    }
+    const wrap::Environment some{{"Path", "C:\\Windows"}, {"HOMEDRIVE", "Q:"}, {"HOMEPATH", "\\nowhere"},
+                                 {"USERPROFILE", "C:\\Users\\me"}, {"MSYSTEM", "MSYS"}};
+    const auto real = git::realGit(root.path / "cmd/git.exe", some);
+    check(real && real->program == root.path / "mingw64/bin/git.exe", "the real one");
+    if (real) {
+        const std::string bin = git::textOf(root.path / "mingw64/bin"), usr = git::textOf(root.path / "usr/bin");
+        std::map<std::string, std::string> set{real->variables.begin(), real->variables.end()};
+        for (auto& [name, value] : set)
+            std::ranges::replace(value, '\\', '/');
+        same(set["MSYSTEM"], "MINGW64", "MSYSTEM");
+        same(set["PLINK_PROTOCOL"], "ssh", "PLINK_PROTOCOL");
+        same(set["HOME"], "C:/Users/me", "HOME, without the one of HOMEDRIVE and HOMEPATH");
+        same(set["PATH"], std::format("{};{};C:/Users/me/bin;C:/Windows", bin, usr), "PATH");
+    }
+    check(!git::realGit(root.path / "shims/git.exe", some), "another git.exe is run itself");
+    fs::remove_all(root.path / "usr");
+    check(!git::realGit(root.path / "cmd/git.exe", some), "as is one that isn't of Git for Windows");
+
+    // The one in PATH gives what its wrapper does to what it starts.
+    Repo repo{"real git"};
+    const auto variables = [](std::string_view env) {
+        std::string out;
+        for (const auto line : env | std::views::split('\n'))
+            for (const char* name : {"PATH=", "MSYSTEM=", "HOME=", "PLINK_PROTOCOL="})
+                if (std::string_view{line}.starts_with(name)) (out += std::string_view{line}) += '\n';
+        return out;
+    };
+    const git::Arguments env{"-c", "alias.e=!env", "e"};
+    const std::string wrapped = variables(runGit(repo.folder.path, env).out);
+    check(!wrapped.empty(), "(git says them)");
+    same(variables(git::Git{repo.folder.path, testEnvironment}.readText(env)), wrapped, "the same environment");
 }
 
 /// The index is refreshed after a slow status, and again only when a status is slower than with a fresh one.
@@ -1118,6 +1160,6 @@ int main(int, char** arguments) {
         {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories},
         {"ambiguous refs", testAmbiguousRefs}, {"big untracked", testBigUntracked},
         {"kept config", testKeptConfig},       {"monitor", testMonitor},
-        {"freshness", testFreshness}};
+        {"freshness", testFreshness},          {"real git", testRealGit}};
     return runTests(tests);
 }

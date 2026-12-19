@@ -20,6 +20,15 @@ using Arguments = std::vector<std::string>;
 /// them in `configured`: the user's are kept.
 [[nodiscard]] std::vector<std::string> stallSettings(std::string_view configured);
 
+/// What Git for Windows' cmd\git.exe starts, which is the git that does the work.
+struct RealGit {
+    std::filesystem::path program;
+    wrap::Environment variables; ///< those the wrapper sets for it
+};
+/// Where `found` is Git for Windows' cmd\git.exe: the git it starts, and what it would set of `environment`. That one
+/// is run instead, which saves a process each time. nullopt for any other, as Scoop's: that is run.
+[[nodiscard]] std::optional<RealGit> realGit(const std::filesystem::path& found, const wrap::Environment& environment);
+
 /// Adds `more` to the end of `to`.
 template <class To, class More>
 void append(To& to, const More& more) {
@@ -100,6 +109,8 @@ private:
         Repository repository;
         /// Options that name the repository, where git wouldn't find it from its root.
         Arguments options{};
+        /// What is set for it in every environment, as Git for Windows' wrapper would.
+        wrap::Environment variables{};
     };
     Found find(const std::stop_token& stop);
     wrap::Output look(const Found& at, Arguments arguments, wrap::Environment environment, const std::stop_token& stop,
@@ -252,6 +263,21 @@ bool includes(const fs::path& file) {
     return text.contains("include");
 }
 
+/// `environment` with `variables` instead of those of their names.
+wrap::Environment withVariables(wrap::Environment environment, const wrap::Environment& variables) {
+    for (const auto& [name, value] : variables) {
+        std::erase_if(environment, [&](const auto& variable) { return upper(variable.first) == upper(name); });
+        environment.emplace_back(name, value);
+    }
+    return environment;
+}
+
+/// A path as Windows writes it, in UTF-8.
+std::string nativeText(const fs::path& path) {
+    const std::u8string text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
 /// What the user would type for it: "git commit".
 std::string commandOf(const Arguments& arguments) {
     for (auto argument = arguments.begin(); argument != arguments.end(); ++argument)
@@ -270,6 +296,48 @@ std::vector<std::string> stallSettings(std::string_view configured) {
     return {"-c", "http.lowSpeedLimit=1", "-c", std::format("http.lowSpeedTime={}", stallTime)};
 }
 
+std::optional<RealGit> realGit(const fs::path& found, const wrap::Environment& environment) {
+    const auto lower = [](const fs::path& name) {
+        std::string text = nativeText(name);
+        for (char& c : text)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return text;
+    };
+    const fs::path root = found.parent_path().parent_path();
+    std::error_code ec;
+    if (lower(found.filename()) != "git.exe" || lower(found.parent_path().filename()) != "cmd" ||
+        !fs::is_directory(root / "usr" / "bin", ec))
+        return {};
+    const auto valueOf = [&](std::string_view name) -> std::optional<std::string> {
+        const auto variable = std::ranges::find(environment, upper(name), [](const auto& v) { return upper(v.first); });
+        if (variable == environment.end()) return {};
+        return variable->second;
+    };
+    // Its folder of programs, and what MSYSTEM says of it, by the computer it is made for.
+    constexpr std::pair<std::string_view, std::string_view> systems[] = {
+        {"mingw64", "MINGW64"}, {"clangarm64", "CLANGARM64"}, {"mingw32", "MINGW32"}};
+    for (const auto& [folder, system] : systems) {
+        const fs::path bin = root / folder / "bin";
+        if (!fs::is_regular_file(bin / "git.exe", ec)) continue;
+        // What the wrapper does: git finds its shell for hooks, ssh, credential helpers and gpg through PATH.
+        RealGit real{.program = bin / "git.exe", .variables = {{"MSYSTEM", std::string{system}}}};
+        if (!valueOf("PLINK_PROTOCOL")) real.variables.emplace_back("PLINK_PROTOCOL", "ssh");
+        std::optional<std::string> home = valueOf("HOME");
+        if (!home) {
+            const std::string profile = valueOf("HOMEDRIVE").value_or("") + valueOf("HOMEPATH").value_or("");
+            const bool there = !valueOf("HOMEDRIVE").value_or("").empty() && !valueOf("HOMEPATH").value_or("").empty() &&
+                               fs::is_directory(pathOf(profile), ec);
+            home = there ? profile : valueOf("USERPROFILE").value_or("");
+            real.variables.emplace_back("HOME", *home);
+        }
+        const std::string path = valueOf("PATH").value_or("");
+        real.variables.emplace_back("PATH", std::format("{};{};{};{}", nativeText(bin), nativeText(root / "usr" / "bin"),
+                                                        nativeText(pathOf(*home) / "bin"), path));
+        return real;
+    }
+    return {};
+}
+
 Git::Git(fs::path folder, wrap::Environment environment)
     : m_folder{std::move(folder)}, m_toLook{environmentToLook(environment)},
       m_toChange{environmentToChange(std::move(environment))} {}
@@ -282,6 +350,10 @@ Git::Found Git::find(const std::stop_token& stop) {
     if (!program) throw std::runtime_error{"git isn't installed, or isn't in PATH"};
 
     Found found{.program = *program, .repository = {.root = m_folder, .own = {}}};
+    if (std::optional<RealGit> real = realGit(*program, m_toLook)) {
+        found.program = std::move(real->program);
+        found.variables = std::move(real->variables);
+    }
     const auto ask = [&](Arguments arguments) { return look(found, std::move(arguments), m_toLook, stop); };
     // An older one doesn't know GIT_CONFIG_COUNT, and would run the filters that a repository's config names.
     const wrap::Output version = ask({"version"});
@@ -329,7 +401,7 @@ wrap::Output Git::look(const Found& at, Arguments arguments, wrap::Environment e
     wrap::Output output = wrap::run({.file = at.program,
                                      .arguments = std::move(arguments),
                                      .folder = at.repository.root,
-                                     .environment = std::move(environment),
+                                     .environment = withVariables(std::move(environment), at.variables),
                                      .read = std::move(take)},
                                     stop);
     if (output.stopped) throw std::runtime_error{"Stopped"};
@@ -434,7 +506,7 @@ wrap::Output Git::change(Arguments arguments, std::string_view input, wrap::Erro
                          const wrap::Environment& extra) {
     const Found at = find({});
     arguments.insert_range(arguments.begin(), at.options);
-    wrap::Environment environment = m_toChange;
+    wrap::Environment environment = withVariables(m_toChange, at.variables);
     for (const auto& [name, value] : extra) {
         std::erase_if(environment, [&](const auto& variable) { return variable.first == name; });
         environment.emplace_back(name, value);
@@ -488,7 +560,7 @@ wrap::Output Git::talk(Arguments arguments, const Progress& progress, const std:
     wrap::Output output = wrap::run({.file = at.program,
                                      .arguments = std::move(arguments),
                                      .folder = at.repository.root,
-                                     .environment = m_toChange,
+                                     .environment = withVariables(m_toChange, at.variables),
                                      .readError = read},
                                     stop);
     if (output.stopped) throw std::runtime_error{"Stopped"};

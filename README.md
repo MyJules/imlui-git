@@ -234,7 +234,8 @@ installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`,
 
 A repository may come from anywhere, so nothing its config names is run by looking at it: no hooks, filters, diff tools
 or file system monitors, and what a partial clone lacks isn't fetched. Filters from your own config, as Git LFS's, do
-run.
+run. git's own file system monitor (`core.fsmonitor=true`) is used when it already runs in the work tree; it isn't
+started. On Windows the git that Git for Windows' `cmd\git.exe` starts is run, as that one would run it.
 
 What you do yourself is done as on the command line: staging runs the repository's filters, and committing its hooks and
 the signing it asks for. They can't ask anything, as the terminal is the app's: what would need an answer fails and says
