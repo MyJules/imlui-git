@@ -37,11 +37,16 @@ export namespace git {
 /// Info::underWay.
 [[nodiscard]] std::string underWay(Git& git, const std::stop_token& stop = {});
 struct RebaseState {
-    std::string branch; ///< the ref's whole name
-    int step = 0, steps = 0;
+    std::string branch;      ///< the ref's whole name
+    int step = 0, steps = 0; ///< of the commits in its list of steps, not of the others (`exec`, `break`, `label`)
+    bool paused = false;     ///< Info::paused
 };
 /// Of the rebase that waits.
 [[nodiscard]] RebaseState rebaseState(Git& git, const std::stop_token& stop = {});
+/// The steps of the rebase that waits, without git's comments: those it has done, the one it has stopped at last, or
+/// those still to do. Empty for one of `git rebase --apply`, which has no such list.
+enum class RebaseSteps { Done, ToDo };
+[[nodiscard]] std::vector<std::string> rebaseSteps(Git& git, RebaseSteps which, const std::stop_token& stop = {});
 /// The commit an amend would replace; throws when one isn't to be made now.
 [[nodiscard]] std::string commitToAmend(Git& git, const std::stop_token& stop = {});
 
@@ -170,11 +175,44 @@ std::string underWay(Git& git, const std::stop_token& stop) {
     return fs::exists(own / "BISECT_LOG", ec) ? "bisect" : "";
 }
 
+std::vector<std::string> rebaseSteps(Git& git, RebaseSteps which, const std::stop_token& stop) {
+    const fs::path list =
+        git.repository(stop).own / "rebase-merge" / (which == RebaseSteps::Done ? "done" : "git-rebase-todo");
+    std::vector<std::string> steps;
+    std::ifstream file{list, std::ios::binary};
+    for (std::string line; std::getline(file, line);) {
+        const std::size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos || line[start] == '#') continue;
+        line.erase(0, start);
+        if (line.ends_with('\r')) line.pop_back();
+        steps.push_back(std::move(line));
+    }
+    return steps;
+}
+
 RebaseState rebaseState(Git& git, const std::stop_token& stop) {
     const fs::path own = git.repository(stop).own, folder = own / "rebase-merge", older = own / "rebase-apply";
-    if (std::string branch = wordIn(folder / "head-name"); !branch.empty())
-        return {std::move(branch), numberIn(folder / "msgnum"), numberIn(folder / "end")};
-    return {wordIn(older / "head-name"), numberIn(older / "next"), numberIn(older / "last")}; // with --apply
+    std::string branch = wordIn(folder / "head-name");
+    if (branch.empty()) // with --apply, which stops for conflicts alone
+        return {
+            .branch = wordIn(older / "head-name"), .step = numberIn(older / "next"), .steps = numberIn(older / "last")};
+    // git counts every step; the user's are the commits. Short names too: `git rebase -i` keeps what it is given.
+    const auto commits = [](const std::vector<std::string>& steps) {
+        return static_cast<int>(std::ranges::count_if(steps, [](std::string_view step) {
+            static constexpr std::string_view makers[] = {"pick",   "p", "reword", "r", "edit",  "e",
+                                                          "squash", "s", "fixup",  "f", "merge", "m"};
+            return std::ranges::contains(makers, step.substr(0, step.find_first_of(" \t")));
+        }));
+    };
+    const int done = commits(rebaseSteps(git, RebaseSteps::Done, stop));
+    std::error_code ec;
+    // At conflicts git notes the commit it stopped at. At an `edit` it notes that one too, for an amend; at a `break`
+    // or an `exec` that failed neither.
+    const bool paused = !fs::exists(folder / "stopped-sha", ec) || fs::exists(folder / "amend", ec);
+    return {.branch = std::move(branch),
+            .step = done,
+            .steps = done + commits(rebaseSteps(git, RebaseSteps::ToDo, stop)),
+            .paused = paused};
 }
 
 std::string commitToAmend(Git& git, const std::stop_token& stop) {

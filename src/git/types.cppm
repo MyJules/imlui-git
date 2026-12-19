@@ -32,6 +32,9 @@ struct Info {
     /// What else git is in the middle of, begun in a terminal and finished there: "am", "cherry-pick", "revert",
     /// "bisect"; "" for nothing.
     std::string underWay;
+    /// The rebase has stopped where its list of steps says so (`edit`, `break`, an `exec` that failed), not for
+    /// conflicts: there is no commit to leave out.
+    bool paused = false;
     bool operator==(const Info&) const = default;
 };
 
@@ -360,7 +363,8 @@ struct imlui::LuaFields<git::Info> {
         imlui::field("remotes", &git::Info::remotes),   imlui::field("stashes", &git::Info::stashes),
         imlui::field("rebasing", &git::Info::rebasing), imlui::field("rebased", &git::Info::rebased),
         imlui::field("step", &git::Info::step),         imlui::field("steps", &git::Info::steps),
-        imlui::field("upstreamGone", &git::Info::upstreamGone), imlui::field("underWay", &git::Info::underWay)};
+        imlui::field("upstreamGone", &git::Info::upstreamGone), imlui::field("underWay", &git::Info::underWay),
+        imlui::field("paused", &git::Info::paused)};
 };
 export template <>
 struct imlui::LuaFields<git::Checkout> {

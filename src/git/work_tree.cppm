@@ -83,6 +83,7 @@ Info repositoryInfo(Git& git, const std::stop_token& stop) {
         const RebaseState state = rebaseState(git, stop);
         info.step = state.step;
         info.steps = state.steps;
+        info.paused = state.paused;
         if (state.branch.starts_with(branchRefs)) info.rebased = cleanText(state.branch.substr(branchRefs.size()));
     }
     info.remotes = remotes(git, stop);

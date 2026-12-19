@@ -118,7 +118,8 @@ private:
     /// As git::GitProgram refuses when something else is checked out than the user was asked about.
     void requireCheckout(const git::Checkout& asked) const;
 
-    int m_step = 0; ///< of a rebase that waits, of two
+    int m_step = 0;        ///< of a rebase that waits, of two
+    bool m_paused = false; ///< it waits where its list of steps says so, not for conflicts: git::Info::paused
     git::Distance m_distance{.ours = 2, .theirs = 3, .pushed = 0};
     /// What `pulled` with conflicts leaves.
     void leaveConflicts(const git::Pulled& pulled);
@@ -151,6 +152,8 @@ public:
     void setFiles(std::vector<git::WorkFile> files, std::vector<std::string> apart);
     void setDiff(std::string path, std::string patch, bool staged);
     void startMerge();
+    /// A rebase begun in a terminal waits at an `edit`, at its first commit of two.
+    void pauseRebase();
     void makeStashesClash();
     /// What was begun in a terminal: git::Info::underWay.
     void setUnderWay(std::string what);
@@ -356,6 +359,7 @@ git::Info Repository::info(std::stop_token stop) {
         info.rebased = "main";
         info.step = m_step;
         info.steps = 2;
+        info.paused = m_paused;
         return info;
     }
     {
@@ -880,11 +884,13 @@ git::Pulled Repository::continueRebase(bool skip, int step, std::stop_token stop
         pulled.result = git::PullResult::RebaseConflicts;
         leaveConflicts(pulled);
         m_step = 2;
+        m_paused = false;
         return pulled;
     }
     pulled.result = git::PullResult::Rebased;
     pulled.files.clear();
     m_step = 0;
+    m_paused = false;
     m_files.clear();
     return pulled;
 }
@@ -893,6 +899,7 @@ void Repository::abortRebase(std::stop_token stop) {
     answer("abortRebase", stop);
     const std::scoped_lock lock{m_mutex};
     m_step = 0;
+    m_paused = false;
     m_files.clear();
 }
 
@@ -983,6 +990,7 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .doc("Gives a changed file these changes, none of them staged or all: \"@@ 10 title\", \" context\", "
              "\"-deleted\", \"+added\", \"\\note\" lines.")
         .method("startMerge", &Fake::startMerge)
+        .method("pauseRebase", &Fake::pauseRebase)
         .method("setUnderWay", &Fake::setUnderWay, {"what"})
         .doc("The file in conflict is from a merge, whose message git has prepared.")
         .method("makeStashesClash", &Fake::makeStashesClash)
@@ -1070,6 +1078,11 @@ void Fake::setDiff(std::string path, std::string patch, bool staged) {
 void Fake::startMerge() {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_merging = true;
+}
+void Fake::pauseRebase() {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_step = 1;
+    m_repository->m_paused = true;
 }
 void Fake::setUnderWay(std::string what) {
     const std::scoped_lock lock{m_repository->m_mutex};
