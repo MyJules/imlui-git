@@ -804,7 +804,7 @@ void testHostile() {
     const std::string stale = index();
     same(draw(source.status({})), ".M f\n.? new\n", "(a status leaves the index as it is)");
     check(index() == stale, "(it does)");
-    git::Git{repo.folder.path, testEnvironment}.refreshIndex();
+    check(git::Git{repo.folder.path, testEnvironment}.refreshIndex(), "(it is done)");
     check(index() != stale, "the index is written when that is asked for");
     same(draw(source.status({})), ".M f\n.? new\n", "and says the same");
 
@@ -921,6 +921,26 @@ void testFreshness() {
     fresh.done();
     check(!fresh.isDue(3s, at + 2h + 4min), "(it didn't help: they have changed)");
     check(!fresh.isDue(3s, at + 3h), "so it isn't done again");
+
+    // A refresh that failed: the status after it isn't one with a fresh index, and the next slow one tries again.
+    git::Freshness failed;
+    check(failed.isDue(3s, at), "(a slow status)");
+    failed.undone();
+    check(failed.isDue(3s, at + 1s), "a refresh that failed is tried again");
+    failed.done();
+    check(!failed.isDue(400ms, at + 2s), "(the status after one that was done is measured)");
+    check(failed.isDue(3s, at + 1h), "and a slower one later refreshes again");
+
+    // git fails to refresh while another git holds the index's lock.
+    Repo repo{"locked index"};
+    repo.write("f", "one\n");
+    repo.commit("One");
+    fs::last_write_time(repo.folder.path / "f", fs::file_time_type::clock::now() - std::chrono::hours{1});
+    git::Git git{repo.folder.path, testEnvironment};
+    std::ofstream{repo.folder.path / ".git/index.lock"};
+    check(!git.refreshIndex(), "a refresh fails while the index is locked");
+    fs::remove(repo.folder.path / ".git/index.lock");
+    check(git.refreshIndex(), "and is done once it isn't");
 }
 
 /// git's own file system monitor is used where the user has it, and only when it runs: a status would start it.

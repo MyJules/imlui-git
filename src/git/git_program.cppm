@@ -31,9 +31,9 @@ public:
     using Clock = std::chrono::steady_clock;
     /// Whether that is to be done now, after a status that took `took`. When it is, done() or undone() follows.
     [[nodiscard]] bool isDue(Clock::duration took, Clock::time_point now);
-    /// It was: the next status says how long one takes with an index that is fresh.
+    /// It was: the next status says how long one takes with an index that is fresh. Only then is that measured.
     void done();
-    /// It wasn't: the next slow status tries again.
+    /// It wasn't, or failed: the next slow status tries again.
     void undone();
 
 private:
@@ -161,14 +161,20 @@ void Freshness::undone() {
 
 void GitProgram::freshen(std::chrono::steady_clock::duration took, const std::stop_token& stop) {
     if (!m_freshness.isDue(took, std::chrono::steady_clock::now())) return;
+    bool done = false;
     try {
         // It writes the index, as a change does: not while one is made, and to its end once it has begun. `stop`
         // only ends the wait for its turn; the app waits for it when it quits, as for a change.
-        m_changes.runStoppable(stop, [&] { m_git.refreshIndex(); });
-        m_freshness.done();
-    } catch (const std::exception&) { // stopped: the next slow one tries again
-        m_freshness.undone();
+        m_changes.runStoppable(stop, [&] { done = m_git.refreshIndex(); });
+    } catch (const std::exception&) { // stopped
+        done = false;
     }
+    // Stopped, or another git held the index: the next slow one tries again, and the status after a refresh that
+    // wasn't done isn't taken for one with a fresh index.
+    if (done)
+        m_freshness.done();
+    else
+        m_freshness.undone();
 }
 
 void GitProgram::stage(const std::vector<std::string>& paths, std::stop_token stop) {

@@ -60,7 +60,8 @@ public:
     /// nothing else (a folder copied, a build that touched them) are compared once, and the index knows them again.
     /// Without it every status would read each of them, every time. Runs no filter; what goes wrong is left alone.
     /// Nothing stops it: git killed while it writes its index leaves the lock behind, and no git command works then.
-    void refreshIndex();
+    /// Returns whether it was done: not while another git holds the index's lock.
+    bool refreshIndex();
     /// The settings that keep it from running a filter that the repository's config names.
     std::vector<std::pair<std::string, std::string>> filtersOff(const std::stop_token& stop);
 
@@ -482,7 +483,12 @@ wrap::Output Git::read(Arguments arguments, const std::stop_token& stop, std::fu
     return look(at, std::move(all), says ? withoutFilters(*says) : m_toLook, stop, std::move(take));
 }
 
-void Git::refreshIndex() { std::ignore = read({"update-index", "-q", "--refresh"}, {}); }
+bool Git::refreshIndex() {
+    // 1: some files are in conflict, and the others are taken note of all the same. 128: the index couldn't be
+    // written, as another git holds its lock.
+    const int exitCode = read({"update-index", "-q", "--refresh"}, {}).exitCode;
+    return exitCode == 0 || exitCode == 1;
+}
 
 std::string Git::readText(Arguments arguments, const std::stop_token& stop) {
     wrap::Output output = read(std::move(arguments), stop);
