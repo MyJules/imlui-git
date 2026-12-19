@@ -828,10 +828,12 @@ void testKeptConfig() {
     const std::string text = read(repo, ".git/config"), filter = "[filter \"late\"]\n\tclean = sh .git/ran.sh\n";
     repo.write(".git/config", text + "#" + std::string(filter.size() - 2, '-') + "\n");
     age();
+    const auto aged = fs::last_write_time(config);
     auto source = repo.source();
     touch();
     same(draw(source.status({})), "", "nothing changed");
     repo.write(".git/config", text + filter); // as long as before
+    fs::last_write_time(config, aged);        // and of the same time, as an archive's files may be
     touch();
     same(draw(source.status({})), "", "nothing changed, with a filter");
     check(!fs::exists(ran), "a filter the repository's config names later isn't run");
@@ -848,6 +850,38 @@ void testKeptConfig() {
     check(!fs::exists(ran), "a filter that file names isn't run either");
     runGit(repo.folder.path, {"diff"});
     check(fs::exists(ran), "(git itself would have run it)");
+
+    // The work tree's `.git` file rewritten to name another git folder, with as many bytes and its old time.
+    Repo moved{"kept config moved"};
+    moved.write("f", "one\n");
+    moved.commit("One");
+    const Folder gits{"kept config gits"};
+    const fs::path one = gits.path / "one", two = gits.path / "two", link = moved.folder.path / ".git";
+    fs::rename(link, one);
+    fs::copy(one, two, fs::copy_options::recursive);
+    const auto name = [](const fs::path& path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string{text.begin(), text.end()};
+    };
+    std::ofstream{two / "ran.sh", std::ios::binary} << "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\ncat\n";
+    std::ofstream{two / "config", std::ios::binary | std::ios::app}
+        << std::format("[filter \"late\"]\n\tclean = sh \\\"{}\\\"\n", name(two / "ran.sh"));
+    std::ofstream{two / "info/attributes", std::ios::binary} << "* filter=late\n";
+    for (const fs::path& folder : {one, two})
+        fs::last_write_time(folder / "config", fs::file_time_type::clock::now() - std::chrono::hours{1});
+    const auto point = [&](const fs::path& to) { std::ofstream{link, std::ios::binary} << "gitdir: " << name(to); };
+    point(one);
+    const auto pointed = fs::last_write_time(link);
+    auto elsewhere = moved.source();
+    fs::last_write_time(moved.folder.path / "f", fs::file_time_type::clock::now());
+    same(draw(elsewhere.status({})), "", "nothing changed in a work tree with a .git file");
+    point(two);
+    fs::last_write_time(link, pointed);
+    fs::last_write_time(moved.folder.path / "f", fs::file_time_type::clock::now() + std::chrono::seconds{2});
+    same(draw(elsewhere.status({})), "", "nothing changed, with the other git folder");
+    check(!fs::exists(two / "ran"), "a filter of the git folder the .git file names now isn't run");
+    runGit(moved.folder.path, {"diff"});
+    check(fs::exists(two / "ran"), "(git itself would have run it)");
 }
 
 /// Git for Windows' cmd\git.exe only starts the real git: that one is run, as the wrapper would run it.

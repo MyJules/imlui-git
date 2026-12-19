@@ -29,6 +29,9 @@ struct RealGit {
 /// is run instead, which saves a process each time. nullopt for any other, as Scoop's: that is run.
 [[nodiscard]] std::optional<RealGit> realGit(const std::filesystem::path& found, const wrap::Environment& environment);
 
+/// The folder of what all of a repository's work trees share, from the folder `own` that git keeps one of them in.
+[[nodiscard]] std::filesystem::path commonFolder(const std::filesystem::path& own);
+
 /// Adds `more` to the end of `to`.
 template <class To, class More>
 void append(To& to, const More& more) {
@@ -87,16 +90,11 @@ private:
         std::vector<std::pair<std::string, std::string>> filtersOff;
         bool monitor = false; ///< git's own file system monitor is the user's
     };
-    /// A file as it was: what tells whether it has changed since.
-    struct FileStamp {
-        bool there = false;
-        std::uintmax_t size = 0;
-        std::filesystem::file_time_type time{};
-        bool operator==(const FileStamp&) const = default;
-    };
+    /// The bytes of files, each nullopt when it isn't there: what tells whether they have changed since.
+    using FileBytes = std::vector<std::optional<std::string>>;
     struct KeptConfig {
         ConfigSays says;
-        std::vector<FileStamp> stamps; ///< of the repository's config files
+        FileBytes bytes; ///< of the repository's config files, and of those that say where they are
         std::chrono::steady_clock::time_point asked;
     };
 
@@ -163,8 +161,6 @@ constexpr std::string_view settings[] = {
 /// How long what the config says is kept while the repository's config files are as they were: the user's and the
 /// system's may have changed meanwhile.
 constexpr std::chrono::seconds configKept{30};
-/// A config file written so shortly before it was read may be written again in the same tick of the file's time.
-constexpr std::chrono::seconds configSettled{3};
 
 /// The GIT_ variables kept to look: how git and its config are found. The others say which repository, or what to run.
 constexpr std::string_view keptToLook[] = {"GIT_EXEC_PATH",           "GIT_CONFIG_GLOBAL",
@@ -238,20 +234,52 @@ wrap::Environment environmentToChange(wrap::Environment environment) {
 /// The longest a remote may send nothing, in seconds.
 constexpr int stallTime = 60;
 
-/// The repository's own config files, which may name programs: of all its work trees, and of this one.
-std::array<fs::path, 2> repositoryConfigs(const fs::path& own) {
-    // A work tree's own folder says where the one of all of them is.
-    std::string common;
-    std::getline(std::ifstream{own / "commondir", std::ios::binary}, common);
-    while (common.ends_with('\r'))
-        common.pop_back();
-    return {(common.empty() ? own : (own / pathOf(common)).lexically_normal()) / "config", own / "config.worktree"};
+/// The first line of a file of git's, "" without one.
+std::string lineIn(const fs::path& file) {
+    std::string line;
+    std::getline(std::ifstream{file, std::ios::binary}, line);
+    while (line.ends_with('\r'))
+        line.pop_back();
+    return line;
 }
 
-/// Whether a config file brings in others, whose changes its own stamp wouldn't show: [include] or [includeIf].
-bool includes(const fs::path& file) {
-    std::ifstream in{file, std::ios::binary};
-    std::string text{std::istreambuf_iterator{in}, {}};
+/// The folder git keeps the work tree's state in now. A `.git` file at the root names it, and may have been rewritten
+/// to name another one since the repository was found. `named`: git is told the folder each time.
+fs::path ownNow(const Git::Repository& found, bool named) {
+    if (named) return found.own;
+    const fs::path link = found.root / ".git";
+    std::error_code ec;
+    if (fs::is_directory(link, ec)) return link;
+    constexpr std::string_view prefix = "gitdir: ";
+    const std::string line = lineIn(link);
+    if (!line.starts_with(prefix)) return found.own;
+    return (found.root / pathOf(std::string_view{line}.substr(prefix.size()))).lexically_normal();
+}
+
+/// How many of configSources() say where the others are.
+constexpr std::size_t configPointers = 2;
+
+/// The files that what the repository's config says depends on: the `.git` file that names the work tree's folder
+/// and that folder's `commondir`, which names the one of all its work trees; then its own config files, which may
+/// name programs: of all its work trees, and of this one.
+std::vector<fs::path> configSources(const Git::Repository& found, bool named) {
+    const fs::path own = ownNow(found, named);
+    return {found.root / ".git", own / "commondir", commonFolder(own) / "config", own / "config.worktree"};
+}
+
+std::vector<std::optional<std::string>> bytesOf(const std::vector<fs::path>& files) {
+    std::vector<std::optional<std::string>> out;
+    for (const fs::path& file : files) {
+        std::error_code ec;
+        std::ifstream in;
+        if (fs::is_regular_file(file, ec)) in.open(file, std::ios::binary);
+        out.push_back(in ? std::optional{std::string{std::istreambuf_iterator{in}, {}}} : std::nullopt);
+    }
+    return out;
+}
+
+/// Whether a config file's text brings in others, whose changes it wouldn't show: [include] or [includeIf].
+bool includes(std::string text) {
     for (char& c : text)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     return text.contains("include");
@@ -283,6 +311,12 @@ std::string commandOf(const Arguments& arguments) {
 }
 
 } // namespace
+
+fs::path commonFolder(const fs::path& own) {
+    // A work tree's own folder says where the one of all of them is.
+    const std::string common = lineIn(own / "commondir");
+    return common.empty() ? own : (own / pathOf(common)).lexically_normal();
+}
 
 std::vector<std::string> stallSettings(std::string_view configured) {
     if (!configured.empty()) return {};
@@ -408,41 +442,27 @@ std::vector<std::pair<std::string, std::string>> Git::filtersOff(const std::stop
 }
 
 Git::ConfigSays Git::configSays(const Found& at, const std::stop_token& stop) {
-    const auto files = repositoryConfigs(at.repository.own);
-    const auto stamps = [&] {
-        std::vector<FileStamp> out;
-        for (const fs::path& file : files) {
-            std::error_code ec;
-            FileStamp stamp;
-            stamp.time = fs::last_write_time(file, ec);
-            if (!ec) stamp.size = fs::file_size(file, ec);
-            stamp.there = !ec;
-            out.push_back(stamp.there ? stamp : FileStamp{});
-        }
-        return out;
-    };
+    const std::vector<fs::path> files = configSources(at.repository, !at.options.empty());
     const auto now = std::chrono::steady_clock::now();
-    const std::vector<FileStamp> before = stamps();
+    const FileBytes before = bytesOf(files);
     {
-        // A filter that the repository's config names now is never run because of what was kept: its files are
-        // looked at each time.
+        // A filter that the repository's config names now is never run because of what was kept: its files are read
+        // each time, all of them, as one may be rewritten with as many bytes and its old time.
         const std::scoped_lock lock{m_keptMutex};
-        if (m_config && m_config->stamps == before && now - m_config->asked < configKept) return m_config->says;
+        if (m_config && m_config->bytes == before && now - m_config->asked < configKept) return m_config->says;
     }
     const wrap::Output said =
         look(at, {"config", "-z", "--show-scope", "--get-regexp", "^filter\\.|^core\\.fsmonitor$"}, m_toLook, stop);
     if (said.exitCode > 1) throw std::runtime_error{errorText(said.err)}; // 1: there are none
     ConfigSays says{.filtersOff = safeFilters(said.out),
                     .monitor = at.version >= monitorGit && isBuiltInMonitor(said.out)};
-    // Kept only when what was read is what the stamps tell: none of the files written just now, none that brings in
-    // others, and all of them the same after git and this have read them as before.
-    const auto settled = fs::file_time_type::clock::now() - configSettled;
-    bool keep = true;
-    for (std::size_t i = 0; i < files.size(); ++i)
-        keep &= !before[i].there || (before[i].time < settled && !includes(files[i]));
-    if (keep && stamps() == before) {
+    // Kept only when what was read is what the files have: none that brings in others, and all of them the same
+    // after git has read them as before.
+    const bool keep = std::ranges::none_of(before | std::views::drop(configPointers),
+                                           [](const auto& text) { return text && includes(*text); });
+    if (keep && bytesOf(files) == before) {
         const std::scoped_lock lock{m_keptMutex};
-        m_config = KeptConfig{.says = says, .stamps = before, .asked = now};
+        m_config = KeptConfig{.says = says, .bytes = before, .asked = now};
     }
     return says;
 }
