@@ -755,6 +755,69 @@ void testHostile() {
     check(fs::exists(ran), "(git itself would have run one)");
 }
 
+/// What the repository's config says is kept, but never once it may name a filter that wasn't there.
+void testKeptConfig() {
+    Repo repo{"kept config"};
+    repo.write("f", "one\n");
+    repo.commit("One");
+    repo.write(".git/ran.sh", "#!/bin/sh\ntouch .git/ran\ncat\n");
+    repo.write(".git/info/attributes", "* filter=late\n");
+    const fs::path config = repo.folder.path / ".git/config", ran = repo.folder.path / ".git/ran";
+    const auto age = [&] { fs::last_write_time(config, fs::file_time_type::clock::now() - std::chrono::hours{1}); };
+    // git looks into the file again, and would run a filter on it.
+    const auto touch = [&] { fs::last_write_time(repo.folder.path / "f", fs::file_time_type::clock::now()); };
+    const std::string text = read(repo, ".git/config"), filter = "[filter \"late\"]\n\tclean = sh .git/ran.sh\n";
+    repo.write(".git/config", text + "#" + std::string(filter.size() - 2, '-') + "\n");
+    age();
+    auto source = repo.source();
+    touch();
+    same(draw(source.status({})), "", "nothing changed");
+    repo.write(".git/config", text + filter); // as long as before
+    touch();
+    same(draw(source.status({})), "", "nothing changed, with a filter");
+    check(!fs::exists(ran), "a filter the repository's config names later isn't run");
+
+    // A config file that brings in another one.
+    repo.write(".git/config", text);
+    repo.git({"config", "include.path", "../more"});
+    age();
+    touch();
+    same(draw(source.status({})), "", "nothing changed, with an include");
+    repo.write("more", filter);
+    touch();
+    same(draw(source.status({})), ".? more\n", "nothing changed in f, with a filter in the other file");
+    check(!fs::exists(ran), "a filter that file names isn't run either");
+    runGit(repo.folder.path, {"diff"});
+    check(fs::exists(ran), "(git itself would have run it)");
+}
+
+/// git's own file system monitor is used where the user has it, and only when it runs: a status would start it.
+void testMonitor() {
+#if defined(_WIN32) || defined(__APPLE__)
+    Repo repo{"monitor"};
+    repo.write("f", "one\n");
+    repo.commit("One");
+    repo.git({"config", "core.fsmonitor", "true"});
+    const auto runs = [&] { return runGit(repo.folder.path, {"fsmonitor--daemon", "status"}).exitCode == 0; };
+    repo.write("f", "two\n");
+    same(draw(repo.source().status({})), ".M f\n", "a change");
+    check(!runs(), "no monitor was started");
+    const bool started = runGit(repo.folder.path, {"fsmonitor--daemon", "start"}).exitCode == 0;
+    check(started, "(a monitor starts)");
+    if (!started) return;
+    struct Stop {
+        const Repo& repo;
+        ~Stop() { runGit(repo.folder.path, {"fsmonitor--daemon", "stop"}); }
+    } stop{repo};
+    check(runs(), "(one runs)");
+    auto source = repo.source();
+    same(draw(source.status({})), ".M f\n", "with the monitor");
+    repo.write("g", "new\n");
+    repo.write("f", "one\n");
+    same(draw(source.status({})), ".? g\n", "it tells what changed");
+#endif
+}
+
 /// A folder that holds repositories, and one that is in a repository itself.
 void testFolderOfRepositories() {
     const Folder folder{"many"};
@@ -1031,6 +1094,7 @@ int main(int, char** arguments) {
         {"errors", testErrors},     {"hostile", testHostile},          {"other kinds", testOtherKinds},
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
         {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories},
-        {"ambiguous refs", testAmbiguousRefs}, {"big untracked", testBigUntracked}};
+        {"ambiguous refs", testAmbiguousRefs}, {"big untracked", testBigUntracked},
+        {"kept config", testKeptConfig},       {"monitor", testMonitor}};
     return runTests(tests);
 }

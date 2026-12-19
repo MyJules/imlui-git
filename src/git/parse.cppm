@@ -74,6 +74,8 @@ struct DiffLimits {
 /// naming programs for git to run. What it says of a driver is replaced by what the user's or the system's says, or
 /// nothing.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view text);
+/// Whether the same text's last core.fsmonitor, the one git takes, is git's own daemon rather than a program.
+[[nodiscard]] bool isBuiltInMonitor(std::string_view text);
 
 } // namespace git
 
@@ -402,6 +404,7 @@ std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view te
         const std::string_view scope = reader.until();
         TextReader entry{reader.until()};
         std::string key{entry.until('\n')};
+        if (!key.starts_with("filter.")) continue;
         if (scope == "system" || scope == "global")
             trusted[std::move(key)] = entry.rest();
         else
@@ -413,6 +416,27 @@ std::vector<std::pair<std::string, std::string>> safeFilters(std::string_view te
         out.emplace_back(key, found != trusted.end() ? found->second : key.ends_with(".required") ? "false" : "");
     }
     return out;
+}
+
+bool isBuiltInMonitor(std::string_view text) {
+    std::optional<std::string> value;
+    for (TextReader reader{text}; !reader.done();) {
+        reader.until(); // the scope
+        const std::string_view entry = reader.until();
+        if (entry.starts_with("core.fsmonitor\n"))
+            value = entry.substr(entry.find('\n') + 1);
+        else if (entry == "core.fsmonitor")
+            value = "true"; // a name alone is true
+    }
+    if (!value) return false;
+    std::string word = *value;
+    for (char& c : word)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    // git's words for true, or a number other than 0. Anything else names a program.
+    long long number = 0;
+    const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), number);
+    const bool isNumber = !word.empty() && error == std::errc{} && end == word.data() + word.size();
+    return word == "true" || word == "yes" || word == "on" || (isNumber && number != 0);
 }
 
 } // namespace git

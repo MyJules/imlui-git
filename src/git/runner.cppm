@@ -72,6 +72,28 @@ public:
     std::atomic<std::size_t> manyUntracked{0};
 
 private:
+    /// What the config says that a command reading the work tree's files depends on.
+    struct ConfigSays {
+        std::vector<std::pair<std::string, std::string>> filtersOff;
+        bool monitor = false; ///< git's own file system monitor is the user's
+    };
+    /// A file as it was: what tells whether it has changed since.
+    struct FileStamp {
+        bool there = false;
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type time{};
+        bool operator==(const FileStamp&) const = default;
+    };
+    struct KeptConfig {
+        ConfigSays says;
+        std::vector<FileStamp> stamps; ///< of the repository's config files
+        std::chrono::steady_clock::time_point asked;
+    };
+    struct Monitor {
+        bool running = false; ///< in this work tree
+        std::chrono::steady_clock::time_point asked;
+    };
+
     struct Found {
         std::filesystem::path program;
         std::pair<int, int> version{};
@@ -82,13 +104,20 @@ private:
     Found find(const std::stop_token& stop);
     wrap::Output look(const Found& at, Arguments arguments, wrap::Environment environment, const std::stop_token& stop,
                       std::function<bool(std::string_view)> take = {});
-    /// For a command that reads the work tree's files. Asked for each time, as the config may change.
-    wrap::Environment withoutFilters(const std::stop_token& stop);
+    /// Asked for again once the repository's config files have changed, and now and then.
+    ConfigSays configSays(const Found& at, const std::stop_token& stop);
+    /// For a command that reads the work tree's files.
+    wrap::Environment withoutFilters(const ConfigSays& says);
+    /// Whether git's own file system monitor watches the work tree now. Asked for now and then.
+    bool monitorRuns(const Found& at, const std::stop_token& stop);
 
     const std::filesystem::path m_folder;
     const wrap::Environment m_toLook, m_toChange;
     std::mutex m_mutex;
     std::optional<Found> m_found; ///< guarded by m_mutex
+    std::mutex m_keptMutex;
+    std::optional<KeptConfig> m_config; ///< guarded by m_keptMutex
+    std::optional<Monitor> m_monitor;   ///< guarded by m_keptMutex
 };
 
 } // namespace git
@@ -102,12 +131,16 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::pair oldestGit{2, 31};
+constexpr std::pair monitorGit{2, 36};     ///< with a file system monitor of its own: true named a program before
 constexpr std::size_t maxTalk = 64 * 1024; ///< what is kept of the errors of a fetch or a push
+
+/// Empty: before git 2.36 "false" would be the name of a program.
+constexpr std::string_view noMonitor = "core.fsmonitor=";
 
 /// Settings that keep git from running programs, writing, or printing by the user's taste.
 constexpr std::string_view settings[] = {
     "core.quotePath=false",
-    "core.fsmonitor=", // empty: before git 2.36 "false" would be the name of a program
+    noMonitor,
     "core.hooksPath=/dev/null",
     "core.abbrev=auto",
     "core.warnAmbiguousRefs=true", // a branch and a tag of one name get longer ones
@@ -119,6 +152,14 @@ constexpr std::string_view settings[] = {
     "log.showRoot=true",
     "log.showSignature=false",
 };
+
+/// How long what the config says is kept while the repository's config files are as they were: the user's and the
+/// system's may have changed meanwhile.
+constexpr std::chrono::seconds configKept{30};
+/// A config file written so shortly before it was read may be written again in the same tick of the file's time.
+constexpr std::chrono::seconds configSettled{3};
+/// How long it is taken for known whether the file system monitor runs.
+constexpr std::chrono::seconds monitorKept{60};
 
 /// The GIT_ variables kept to look: how git and its config are found. The others say which repository, or what to run.
 constexpr std::string_view keptToLook[] = {"GIT_EXEC_PATH",           "GIT_CONFIG_GLOBAL",
@@ -191,6 +232,25 @@ wrap::Environment environmentToChange(wrap::Environment environment) {
 
 /// The longest a remote may send nothing, in seconds.
 constexpr int stallTime = 60;
+
+/// The repository's own config files, which may name programs: of all its work trees, and of this one.
+std::array<fs::path, 2> repositoryConfigs(const fs::path& own) {
+    // A work tree's own folder says where the one of all of them is.
+    std::string common;
+    std::getline(std::ifstream{own / "commondir", std::ios::binary}, common);
+    while (common.ends_with('\r'))
+        common.pop_back();
+    return {(common.empty() ? own : (own / pathOf(common)).lexically_normal()) / "config", own / "config.worktree"};
+}
+
+/// Whether a config file brings in others, whose changes its own stamp wouldn't show: [include] or [includeIf].
+bool includes(const fs::path& file) {
+    std::ifstream in{file, std::ios::binary};
+    std::string text{std::istreambuf_iterator{in}, {}};
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text.contains("include");
+}
 
 /// What the user would type for it: "git commit".
 std::string commandOf(const Arguments& arguments) {
@@ -277,15 +337,65 @@ wrap::Output Git::look(const Found& at, Arguments arguments, wrap::Environment e
 }
 
 std::vector<std::pair<std::string, std::string>> Git::filtersOff(const std::stop_token& stop) {
-    const wrap::Output filters =
-        look(find(stop), {"config", "-z", "--show-scope", "--get-regexp", "^filter\\."}, m_toLook, stop);
-    if (filters.exitCode > 1) throw std::runtime_error{errorText(filters.err)}; // 1: there are none
-    return safeFilters(filters.out);
+    return configSays(find(stop), stop).filtersOff;
 }
 
-wrap::Environment Git::withoutFilters(const std::stop_token& stop) {
+Git::ConfigSays Git::configSays(const Found& at, const std::stop_token& stop) {
+    const auto files = repositoryConfigs(at.repository.own);
+    const auto stamps = [&] {
+        std::vector<FileStamp> out;
+        for (const fs::path& file : files) {
+            std::error_code ec;
+            FileStamp stamp;
+            stamp.time = fs::last_write_time(file, ec);
+            if (!ec) stamp.size = fs::file_size(file, ec);
+            stamp.there = !ec;
+            out.push_back(stamp.there ? stamp : FileStamp{});
+        }
+        return out;
+    };
+    const auto now = std::chrono::steady_clock::now();
+    const std::vector<FileStamp> before = stamps();
+    {
+        // A filter that the repository's config names now is never run because of what was kept: its files are
+        // looked at each time.
+        const std::scoped_lock lock{m_keptMutex};
+        if (m_config && m_config->stamps == before && now - m_config->asked < configKept) return m_config->says;
+    }
+    const wrap::Output said =
+        look(at, {"config", "-z", "--show-scope", "--get-regexp", "^filter\\.|^core\\.fsmonitor$"}, m_toLook, stop);
+    if (said.exitCode > 1) throw std::runtime_error{errorText(said.err)}; // 1: there are none
+    ConfigSays says{.filtersOff = safeFilters(said.out),
+                    .monitor = at.version >= monitorGit && isBuiltInMonitor(said.out)};
+    // Kept only when what was read is what the stamps tell: none of the files written just now, none that brings in
+    // others, and all of them the same after git and this have read them as before.
+    const auto settled = fs::file_time_type::clock::now() - configSettled;
+    bool keep = true;
+    for (std::size_t i = 0; i < files.size(); ++i)
+        keep &= !before[i].there || (before[i].time < settled && !includes(files[i]));
+    if (keep && stamps() == before) {
+        const std::scoped_lock lock{m_keptMutex};
+        m_config = KeptConfig{.says = says, .stamps = before, .asked = now};
+    }
+    return says;
+}
+
+bool Git::monitorRuns(const Found& at, const std::stop_token& stop) {
+    const auto now = std::chrono::steady_clock::now();
+    {
+        const std::scoped_lock lock{m_keptMutex};
+        if (m_monitor && now - m_monitor->asked < monitorKept) return m_monitor->running;
+    }
+    // Only one that runs is used: a status would start one, which goes on after the app.
+    const bool running = look(at, {"fsmonitor--daemon", "status"}, m_toLook, stop).exitCode == 0;
+    const std::scoped_lock lock{m_keptMutex};
+    m_monitor = Monitor{.running = running, .asked = now};
+    return running;
+}
+
+wrap::Environment Git::withoutFilters(const ConfigSays& says) {
     // In the environment rather than with `-c`: a driver's name may hold a `=`.
-    const auto safe = filtersOff(stop);
+    const auto& safe = says.filtersOff;
     wrap::Environment environment = m_toLook;
     environment.emplace_back("GIT_CONFIG_COUNT", std::to_string(safe.size()));
     for (std::size_t i = 0; i < safe.size(); ++i) {
@@ -299,13 +409,17 @@ wrap::Output Git::read(Arguments arguments, const std::stop_token& stop, std::fu
     const Found at = find(stop);
     const bool readsFiles =
         arguments.front() == "status" || arguments.front() == "diff" || arguments.front() == "update-index";
+    std::optional<ConfigSays> says;
+    if (readsFiles) says = configSays(at, stop);
+    // Where the user has git's own monitor, and it runs: it tells which files have changed, and runs no program.
+    const bool monitor = says && says->monitor && monitorRuns(at, stop);
     Arguments all{"--no-pager", "--no-optional-locks", "--literal-pathspecs"};
     for (const std::string_view setting : settings) {
         all.emplace_back("-c");
-        all.emplace_back(setting);
+        all.emplace_back(setting == noMonitor && monitor ? "core.fsmonitor=true" : setting);
     }
     append(all, arguments);
-    return look(at, std::move(all), readsFiles ? withoutFilters(stop) : m_toLook, stop, std::move(take));
+    return look(at, std::move(all), says ? withoutFilters(*says) : m_toLook, stop, std::move(take));
 }
 
 void Git::refreshIndex() { std::ignore = read({"update-index", "-q", "--refresh"}, {}); }
