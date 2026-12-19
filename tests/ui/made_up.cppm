@@ -27,7 +27,7 @@ public:
     void stage(const std::vector<std::string>& paths, std::stop_token stop) override;
     void stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) override;
     void unstage(const std::vector<std::string>& paths, std::stop_token stop) override;
-    void stageAll(std::stop_token stop) override;
+    std::vector<std::string> stageAll(std::stop_token stop) override;
     void unstageAll(std::stop_token stop) override;
     git::RevertPlan revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) override;
     void revert(const git::RevertPlan& plan, std::stop_token stop) override;
@@ -610,11 +610,14 @@ void Repository::unstage(const std::vector<std::string>& paths, std::stop_token 
     m_files.append_range(gone);
 }
 
-void Repository::stageAll(std::stop_token stop) {
+std::vector<std::string> Repository::stageAll(std::stop_token stop) {
     answer("stageAll", stop);
     const std::scoped_lock lock{m_mutex};
+    std::vector<std::string> left;
     for (git::WorkFile& file : m_files)
-        if (file.unstaged != git::Change::Conflicted) stageFile(file);
+        if (file.repository) left.push_back(file.path);
+        else if (file.unstaged != git::Change::Conflicted) stageFile(file);
+    return left;
 }
 
 void Repository::unstageAll(std::stop_token stop) {

@@ -243,10 +243,15 @@ std::string commitToAmend(Git& git, const std::stop_token& stop) {
 }
 
 std::vector<WorkFile> workFiles(Git& git, Untracked untracked, const std::stop_token& stop) {
-    return parseStatus(git.readText({"status", "--porcelain=v2", "-z", "--find-renames", "--ignore-submodules=dirty",
-                                     untrackedOption(untracked)},
-                                    stop))
-        .files;
+    std::vector<WorkFile> files = parseStatus(git.readText({"status", "--porcelain=v2", "-z", "--find-renames",
+                                                            "--ignore-submodules=dirty", untrackedOption(untracked)},
+                                                           stop))
+                                      .files;
+    // Listed each, untracked files are never folders: but for a repository, whose files git doesn't look at.
+    if (untracked == Untracked::Each)
+        for (WorkFile& file : files)
+            file.repository = file.unstaged == Change::Untracked && file.path.ends_with('/');
+    return files;
 }
 
 Arguments onlyThese(const std::vector<std::string>& paths) {

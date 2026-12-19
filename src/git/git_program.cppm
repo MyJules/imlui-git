@@ -61,7 +61,7 @@ public:
     void stage(const std::vector<std::string>& paths, std::stop_token stop) override;
     void stageWithMarkers(const std::vector<std::string>& paths, std::stop_token stop) override;
     void unstage(const std::vector<std::string>& paths, std::stop_token stop) override;
-    void stageAll(std::stop_token stop) override;
+    std::vector<std::string> stageAll(std::stop_token stop) override;
     void unstageAll(std::stop_token stop) override;
     RevertPlan revertPlan(const std::vector<std::string>& paths, bool staged, std::stop_token stop) override;
     void revert(const RevertPlan& plan, std::stop_token stop) override;
@@ -180,8 +180,8 @@ void GitProgram::stageWithMarkers(const std::vector<std::string>& paths, std::st
 void GitProgram::unstage(const std::vector<std::string>& paths, std::stop_token stop) {
     m_changes.run(stop, "unstaging", [&] { git::unstage(m_git, paths); });
 }
-void GitProgram::stageAll(std::stop_token stop) {
-    m_changes.run(stop, "staging", [&] { git::stageAll(m_git); });
+std::vector<std::string> GitProgram::stageAll(std::stop_token stop) {
+    return m_changes.run(stop, "staging", [&] { return git::stageAll(m_git); });
 }
 void GitProgram::unstageAll(std::stop_token stop) {
     m_changes.run(stop, "unstaging", [&] { git::unstageAll(m_git); });

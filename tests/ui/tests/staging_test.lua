@@ -88,6 +88,41 @@ test("A stages all but the conflicts, then unstages all", function(t)
     expect(writes()):eq("stageAll; unstageAll")
 end)
 
+-- Two changed files, and an untracked folder that is a repository of its own.
+local function withRepository(t)
+    steps.start(t, 100, 30)
+    fake:setFiles({ { path = "a.txt", oldPath = "", unstaged = "modified" },
+                    { path = "b.txt", oldPath = "", unstaged = "modified" },
+                    { path = "nested/", oldPath = "", unstaged = "untracked", repository = true } }, {})
+    steps.press(t, "F3", "F5")
+end
+
+test("A leaves out a repository of its own and names it, and then unstages all", function(t)
+    withRepository(t)
+    steps.press(t, "A")
+    steps.says(t, "Not staged, as repositories of their own: nested/")
+    expect(steps.section "Staged"):eq("a.txt b.txt")
+    steps.says(t, "a unstage all")
+    steps.press(t, "A")
+    expect(steps.section "Staged"):eq("")
+    expect(writes()):eq("stageAll; unstageAll")
+end)
+
+test("what waits behind A is done when a repository is left out", function(t)
+    withRepository(t)
+    fake:hold("stageAll")
+    t:press("A")
+    t:frames(2)
+    t:press("C")
+    t:frames(2)
+    t:type("Both")
+    t:press("Enter")
+    t:frames(2)
+    fake:release()
+    steps.settle(t)
+    expect(steps.calls("stageAll", "makeCommit")):eq("stageAll; makeCommit Both\n")
+end)
+
 test("a conflict is resolved once its markers are gone", function(t)
     open(t)
     steps.says(t, "Space mark resolved")
