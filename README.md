@@ -159,7 +159,9 @@ of where the branch was, the reflog, tells. When the remote has changed since it
 since the question, nothing is pushed. Publishing a branch never replaces anything: when the remote has a branch of
 that name already, with commits that aren't here, nothing is pushed and that branch becomes the upstream, so that p
 brings them in first. A branch is published to the remote git itself would push it to (`pushRemote`,
-`remote.pushDefault`), which the question names.
+`remote.pushDefault`), which the question names. A branch pulled from one remote and pushed to another is pushed under
+its own name, also when it isn't there yet, and its upstream stays; when that remote has commits that aren't here, it is
+fetched (f), not pulled.
 
 ## Install on Windows
 

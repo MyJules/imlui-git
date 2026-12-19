@@ -138,6 +138,7 @@ PushPlan pushPlan(Git& git, const std::stop_token& stop) {
         plan.remote = std::ranges::contains(plan.remotes, usual) ? usual : plan.remotes.front();
     }
     const std::string there = commitAt(git, std::format("refs/remotes/{}/{}", plan.remote, plan.target), stop);
+    plan.isNew = there.empty();
     // Published before, with its upstream left as it was: it is pushed again, and asked about what that replaces.
     plan.followsLocal = remote == ".";
     if (plan.followsLocal && !there.empty()) plan.publish = false;
@@ -180,8 +181,10 @@ void push(Git& git, const PushPlan& plan, const Progress& progress, const std::s
                                              plan.remote, plan.target)};
     if (output.err.contains("! [rejected]")) {
         const std::string there = std::format("{}/{}", plan.remote, plan.target);
-        // Its upstream is a local branch: a pull wouldn't bring these in.
-        if (plan.followsLocal)
+        // Its upstream is a local branch, or on another remote: a pull wouldn't bring these in.
+        const std::string upstreamRemote =
+            firstLine(git.read({"config", "--get", std::format("branch.{}.remote", plan.branch)}, stop).out);
+        if (plan.followsLocal || (!plan.publish && upstreamRemote != plan.remote))
             throw std::runtime_error{std::format("{} has commits that aren't here, so nothing was pushed. Fetch (f), "
                                                  "and P says what a push would replace.",
                                                  there)};
