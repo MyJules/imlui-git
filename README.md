@@ -127,9 +127,9 @@ A pull's merge with conflicts waits in Changes: resolve the files in an editor, 
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
 the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too. Where its list
 of steps stops it (`edit`, `break`, an `exec` that failed) its title says "stopped after", c goes on, and there is no
-commit to leave out. Where it is to reword a commit or join messages (`reword`, `squash`), which takes an editor, it
-is continued in a terminal: the app says so and does nothing. Where git
-resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
+commit to leave out. Where it is to reword a commit or join messages (`reword`, `squash`, `fixup -c`), which takes an
+editor, also after conflicts in the commits it joins, it is continued in a terminal: the app says so and does nothing.
+Where git resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
 for you to look at the files; so does a stash, which is kept then. A merge that git makes but can't commit, as with a
 key it can't sign with here, waits as well, and the message says so.
 

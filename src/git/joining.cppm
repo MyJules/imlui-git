@@ -140,14 +140,26 @@ bool needsEditor(std::string_view step) {
     return false;
 }
 
+/// Whether a step of a rebase's list joins its commit to the one before: `squash`, `fixup`.
+bool joinsMessages(std::string_view step) {
+    const std::string_view command = step.substr(0, step.find_first_of(" \t"));
+    return command == "squash" || command == "s" || command == "fixup" || command == "f";
+}
+
 /// Throws when going on would have git ask for a message. Here it would take the one it has, without a word: the
 /// user's wish would be lost. `paused`: RebaseState's.
 void requireNoEditor(Git& git, NextStep next, bool paused) {
     std::vector<std::string> steps = rebaseSteps(git, RebaseSteps::ToDo);
-    // At conflicts the commit it stopped at is made too.
-    if (const std::vector<std::string> done = rebaseSteps(git, RebaseSteps::Done);
-        next == NextStep::Continue && !done.empty() && !paused)
-        steps.push_back(done.back());
+    if (const std::vector<std::string> done = rebaseSteps(git, RebaseSteps::Done); !paused && !done.empty()) {
+        // At conflicts the commit it stopped at is made too, unless it is left out.
+        if (next == NextStep::Continue) steps.push_back(done.back());
+        // In a chain of `squash` and `fixup` git writes the joined message at the chain's last commit: with an editor
+        // when one of them asked for it, also one that is done already.
+        std::error_code ec;
+        if (std::filesystem::exists(git.repository().own / "rebase-merge" / "current-fixups", ec))
+            for (auto step = std::next(done.rbegin()); step != done.rend() && joinsMessages(*step); ++step)
+                steps.push_back(*step);
+    }
     if (std::ranges::any_of(steps, needsEditor))
         throw std::runtime_error{std::format(
             "The rebase is to reword a commit or to join messages (reword, squash), which needs an editor: go on with "

@@ -209,9 +209,11 @@ RebaseState rebaseState(Git& git, const std::stop_token& stop) {
     };
     const int done = commits(rebaseSteps(git, RebaseSteps::Done, stop));
     std::error_code ec;
-    // At conflicts git notes the commit it stopped at. At an `edit` it notes that one too, for an amend; at a `break`
-    // or an `exec` that failed neither.
-    const bool paused = !fs::exists(folder / "stopped-sha", ec) || fs::exists(folder / "amend", ec);
+    // At conflicts git notes the commit it stopped at. At an `edit` it notes that one too, and the commit to amend; at
+    // a `break` or an `exec` that failed neither. Conflicts in a `squash` or a `fixup` have a commit to amend as well,
+    // the one the chain is joined into, and the list of the chain's commits beside it.
+    const bool paused = !fs::exists(folder / "stopped-sha", ec) ||
+                        (fs::exists(folder / "amend", ec) && !fs::exists(folder / "current-fixups", ec));
     return {.branch = std::move(branch),
             .step = done,
             .steps = done + commits(rebaseSteps(git, RebaseSteps::ToDo, stop)),
@@ -228,10 +230,14 @@ std::string commitToAmend(Git& git, const std::stop_token& stop) {
     if (exists(git, "REVERT_HEAD", stop))
         throw std::runtime_error{"A revert isn't finished: continue it in a terminal"};
     if (rebasing(git, stop)) {
-        // Fine where git has stopped for just that. In a conflict the last commit isn't the one it has stopped at.
+        // Fine where git has stopped for just that. In a conflict the last commit isn't the one it has stopped at, but
+        // in the conflict of a `squash` or a `fixup` it is: the one the chain is joined into.
+        const fs::path folder = git.repository(stop).own / "rebase-merge";
         std::string edited;
-        std::ifstream{git.repository(stop).own / "rebase-merge" / "amend"} >> edited;
-        if (edited != head) throw std::runtime_error{"A rebase isn't finished: continue it first, or abort it"};
+        std::ifstream{folder / "amend"} >> edited;
+        std::error_code ec;
+        if (edited != head || fs::exists(folder / "current-fixups", ec))
+            throw std::runtime_error{"A rebase isn't finished: continue it first, or abort it"};
     }
     return head;
 }
