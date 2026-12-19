@@ -184,8 +184,8 @@ function M.open()
     local obstacle = not staging.isBusy() and M.obstacle()
     if obstacle then return tell.why(obstacle) end
     turnTo(false)
-    local at = { kind = (repo.isMerging() or repo.underWay()) and "pending" or "own", head = repo.info.value.head,
-                 what = repo.isMerging() and "merge" or repo.underWay() }
+    local at = { kind = (repo.isMerging() or repo.underWay()) and "pending" or "own",
+                 head = repo.info.value and repo.info.value.head, what = repo.isMerging() and "merge" or repo.underWay() }
     openedFor = at
     -- What was written for a commit of its own comes back after what waits, and git's message comes before it. What
     -- was written for what waits comes back once git's message tells that it is the same.
