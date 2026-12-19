@@ -126,6 +126,7 @@ private:
     int m_unmerged = 0;              ///< commits only a branch has
     std::set<std::string> m_deleted; ///< branches
     std::string m_branch;            ///< HEAD's, once it was switched to
+    std::string m_called;            ///< another name for main, which keeps its upstream: git::Info::branch
     git::Pulled m_pull{.result = git::PullResult::FastForward, .ahead = 0, .behind = 1, .files = {}}; ///< what one does
     int m_ahead = 2, m_behind = 1;
     int m_onlyThere = 0, m_foreign = 0; ///< commits a push would replace, and those of them that were never here
@@ -170,6 +171,8 @@ public:
     void of(std::string name);
     /// How far the branch and its upstream are apart.
     void setApart(int ahead, int behind);
+    /// Another name for the branch main, which keeps its upstream.
+    void callBranch(std::string name);
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -379,6 +382,7 @@ git::Info Repository::info(std::stop_token stop) {
     info.upstream = "origin/main";
     info.ahead = ahead();
     info.behind = m_behind;
+    if (!m_called.empty()) info.branch = m_called;
     return info;
 }
 
@@ -1010,7 +1014,9 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("of", &Fake::of, {"name"})
         .doc("In a folder of repositories: the one that the other calls are about from here on.")
         .method("setApart", &Fake::setApart, {"ahead", "behind"})
-        .doc("How many commits only the branch has, and how many only its upstream.");
+        .doc("How many commits only the branch has, and how many only its upstream.")
+        .method("callBranch", &Fake::callBranch, {"name"})
+        .doc("Another name for the branch main, which keeps its upstream.");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -1128,6 +1134,10 @@ void Fake::of(std::string name) {
     const auto found = m_named.find(name);
     if (found == m_named.end()) throw std::runtime_error{std::format("No repository {}", name)};
     m_repository = found->second;
+}
+void Fake::callBranch(std::string name) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_called = std::move(name);
 }
 void Fake::setApart(int ahead, int behind) {
     const std::scoped_lock lock{m_repository->m_mutex};

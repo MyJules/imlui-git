@@ -41,6 +41,26 @@ int main(int argc, char** argv) {
                                      "    [\"/work/other\"] = { summary = \"Another one's\", description = \"\" },\n"
                                      "    [\"/work/sample\"] = { summary = \"From last time\", description = \"Its second line\" },\n"
                                      "}\n");
+        // And what was written for the merge that waits, at the commit HEAD is at now.
+        if (host.test().ends_with("::what was written for a merge is there again in the same merge"))
+            host.store("drafts.lua",
+                       std::format("{{\n    [\"/work/sample\"] = {{ summary = \"From last time\", description = \"\",\n"
+                                   "        pending = {{ summary = \"Merge topic, as I wrote it\", description = \"\", "
+                                   "head = \"{}\" }} }},\n}}\n",
+                                   repository->info({}).head));
+        // Drafts of many repositories, the oldest of long ago.
+        if (host.test().ends_with("::only the newest drafts are kept")) {
+            const auto now =
+                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                    .count();
+            constexpr int many = 55, longAgo = 2 * 365 * 24 * 60 * 60;
+            std::string drafts = "{\n";
+            for (int i = 0; i < many; ++i)
+                drafts +=
+                    std::format("    [\"/work/r{}\"] = {{ summary = \"Draft {}\", time = {} }},\n", i, i, now - i);
+            drafts += std::format("    [\"/work/old\"] = {{ summary = \"Old\", time = {} }},\n}}\n", now - longAgo);
+            host.store("drafts.lua", drafts);
+        }
     });
     return tests.run();
 }

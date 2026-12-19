@@ -1,4 +1,5 @@
 -- What fits in terminals of different sizes.
+local cells = require "lib.cells"
 local steps = require "steps"
 
 local function resize(t, columns, rows)
@@ -61,6 +62,35 @@ test("narrow, the branch shows before the folder's name, and the tabs are their 
     local spans = pieces.labels({ { kind = "remote", name = ("dependabot/npm/"):rep(4) } }, 26)
     expect(#spans):eq(1)
     expect(#spans[1][1] <= 26 + 3):eq(true) -- the ellipsis is three bytes
+
+    -- The count of those that don't fit has room too, though one more fits without it.
+    local labels = { { kind = "branch", name = "main" }, { kind = "tag", name = "v1.0.0" },
+                     { kind = "remote", name = "origin/main" } }
+    for room = 8, 40 do
+        spans = pieces.labels(labels, room)
+        local text = ""
+        for _, span in ipairs(spans) do text = text .. span[1] end
+        expect(cells.width(text) <= math.max(room, 4), ("%d columns: %s"):format(room, text)):eq(true)
+        if #spans < 3 then expect(spans[#spans][1]):eq("+" .. 4 - #spans) end
+    end
+    expect(#pieces.labels(labels, 29)):eq(3)
+end)
+
+test("the header fits in one line at every width: the branch and the folder's name give way", function(t)
+    steps.start(t, 130, 24)
+    local long = "feature/a-branch-whose-name-is-much-too-long-for-the-header"
+    fake:callBranch(long)
+    steps.press(t, "F5")
+    expect(steps.line(t, 1)):contains(long)
+    for columns = 37, 130 do -- with fewer the two can't give way enough
+        steps.start(t, columns, 24)
+        local first = steps.line(t, 1):gsub("%s+$", "")
+        expect(first, columns):contains(" \u{2191}2 \u{2193}1")
+        -- Below 60 columns the tabs are their keys alone, and where their titles would leave too little.
+        expect(first:sub(-2) == "F4" or first:sub(-11) == "F4 Branches" and columns >= 60, first):eq(true)
+        if columns >= 70 then expect(first):contains("F4 Branches") end
+        if first:find("origin/", 1, true) then expect(first):contains("  origin/main") end
+    end
 end)
 
 test("a resize keeps the part with the keys and the current line in view", function(t)

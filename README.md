@@ -61,7 +61,7 @@ list on a wide terminal.
 | a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file. A file that can't be read, as while another program has it, is named, and the others are staged. Untracked folders that are repositories of their own aren't staged, and are named too |
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
-| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later, also for the next time the app runs |
+| c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later, also for the next time the app runs: what is written for a merge apart, which comes back in the same merge |
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one needs a force push then |
 | x | In Changes, during a merge or a rebase: abort it. It asks first |
 | c, X (Shift+x) | In Changes, during a rebase: continue it; where it stopped for conflicts, go on without the commit it is at, which asks first |
@@ -140,8 +140,8 @@ A branch that follows a local branch (`git switch --track -c next main`) is publ
 pushed again like any other: after an amend or a rebase the push asks about what it replaces.
 
 Quitting waits for the changes that were asked for, and stays when one of them ends in conflicts, as it does when one
-fails: what is said then would be lost. Below 60 columns the tabs are their keys alone, and the folder's name gives way
-to the branch.
+fails: what is said then would be lost. Below 60 columns, or where their titles would leave the rest too little room,
+the tabs are their keys alone. The folder's name and the branch give way to what follows them.
 
 In a folder whose files were copied or touched, git reads every file again for each status, since the app keeps it from
 writing its index while it only looks. When a status is slow the app has git take note of them once (`git update-index
