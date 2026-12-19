@@ -18,7 +18,8 @@ constexpr std::string_view usage =
     "  imlui_git             the repository around the current folder\n"
     "  imlui_git ~/code/app  the one around this folder\n"
     "  imlui_git ~/code      a folder that is no repository but holds some: all of them\n"
-    "  imlui_git --version   the version; --help or -h, this text\n";
+    "  imlui_git --version   the version; --help or -h, this text\n"
+    "  imlui_git -- -odd     a folder whose name starts with -\n";
 
 /// imlui's own options that a value follows (imlui::defaultConfig()): neither of the two is the folder.
 constexpr std::string_view imluiOptions[] = {"--lua-defs", "--backend", "--screenshot", "--screenshot-after"};
@@ -29,7 +30,13 @@ struct CommandLine {
     /// imlui would take an argument for a script that replaces the app: one whose name ends with ".lua", even a folder.
     bool script = false;
     std::vector<std::string> imlui; ///< its own options, with their values, as they were given in argv
+    std::string mistake;            ///< what is wrong with it, "" for nothing: an option it doesn't know, a second path
 };
+
+std::string text(const fs::path& path) {
+    const std::u8string name = path.u8string();
+    return {name.begin(), name.end()};
+}
 
 bool is(const fs::path& argument, std::string_view text) { return argument.native() == fs::path{text}.native(); }
 
@@ -54,6 +61,8 @@ CommandLine parse(const std::vector<fs::path>& arguments, int argc, char** argv)
         const fs::path& argument = arguments[i];
         if (plain || !argument.native().starts_with('-')) {
             if (!plain && endsWithLua(argument)) line.script = true;
+            if (line.folder && line.mistake.empty())
+                line.mistake = std::format("one folder at a time, not {} and {}", text(*line.folder), text(argument));
             if (!line.folder) line.folder = argument;
         } else if (is(argument, "--")) {
             plain = true;
@@ -62,14 +71,17 @@ CommandLine parse(const std::vector<fs::path>& arguments, int argc, char** argv)
         } else if (is(argument, "--version")) {
             line.version = true;
         } else {
+            bool known = false;
             for (const std::string_view option : imluiOptions) {
                 const bool apart = is(argument, option);
                 if (!apart && !startsWith(argument, std::string{option} + "=")) continue;
+                known = true;
                 if (same) line.imlui.emplace_back(argv[i]);
                 if (apart && i + 1 < arguments.size() && same) line.imlui.emplace_back(argv[i + 1]);
                 if (apart) ++i;
                 break;
             }
+            if (!known && line.mistake.empty()) line.mistake = "there is no option " + text(argument);
         }
     }
     return line;
@@ -93,11 +105,6 @@ imlui::EngineConfig configWithoutArguments(const CommandLine& line, char** argv)
         pointers.push_back(argument.data());
     pointers.push_back(nullptr);
     return imlui::defaultConfig(static_cast<int>(kept.size()), pointers.data(), imlui::embedded::git_app::packages());
-}
-
-std::string text(const fs::path& path) {
-    const std::u8string name = path.u8string();
-    return {name.begin(), name.end()};
 }
 
 /// A folder's name, of "work/" too.
@@ -130,6 +137,11 @@ void waitIfAlone(bool said) {
 
 int main(int argc, char** argv) {
     const CommandLine line = parse(imlui::platform::processArguments(argc, argv).args, argc, argv);
+    if (!line.mistake.empty()) {
+        say(std::format("imlui git: {}\n\n{}", line.mistake, usage.substr(0, usage.size() - 1))); // say() ends the line
+        waitIfAlone(true);
+        return 2;
+    }
     if (line.help) {
         std::print("{}", usage);
         return 0;

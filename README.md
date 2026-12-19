@@ -14,9 +14,11 @@ imlui_git             # the repository around the current folder
 imlui_git ~/code/app  # the one around this folder
 imlui_git ~/code      # a folder that is no repository but holds some: all of them
 imlui_git --version   # and --help, or -h: these three
+imlui_git -- -odd     # a folder whose name starts with -
 ```
 
-A path that is a file, or where there is nothing, is said in the terminal, and the app doesn't begin.
+A path that is a file, or where there is nothing, is said in the terminal, and the app doesn't begin; so is an option
+it doesn't know, or a second path, with the usage (exit code 2).
 
 ![The commits, with the branches and tags they are on, and what is in the selected one](docs/commits.png)
 
