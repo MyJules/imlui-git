@@ -77,7 +77,7 @@ they are never fetched, pulled or pushed at the same time.
 | f | Fetch from all remotes |
 | p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
 | P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where. When the remote has commits that the branch lacks, as after an amend or a rebase, it asks whether to replace them: a force push |
-| s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
+| s | In Branches: switch to the branch; for a remote's one to a local one that tracks it, made if there is none. A local one of that name that follows something else isn't switched to: the app says what it follows |
 | m | In Branches: merge the branch into the one you are on. It says first what comes in |
 | b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones need a force push then |
 | d | In Branches: delete the branch here, or a remote's one on the remote, for everybody. It asks first, and says how many commits no other branch or tag has. The last line names the commit it was at, to make it again with `git branch name commit` |
