@@ -6,7 +6,9 @@ local EVERY = 3000 -- ms at least from the end of one look at what has changed i
 local SHARE = 5    -- times what the last look took, if that is longer: many repositories don't keep git busy
 
 local s = state { hiding = false } -- whether the list leaves out those with nothing to do
-local M = { index = 1, state = s } -- the list's current line
+-- The list's current line, and the place in the list of all of the repository that was chosen for it: the line follows
+-- that one when lines come and go, or goes to the next one that shows.
+local M = { index = 1, chosen = 1, state = s }
 
 --- Whether nothing in it waits for the user, nor did anything that was done to all of them go wrong in it.
 function M.isQuiet(line)
@@ -16,16 +18,24 @@ function M.isQuiet(line)
         and line.outcome ~= "left" and line.outcome ~= "failed"
 end
 
-local all, shown, files, seen, seenHiding = {}, {}, {}, -1, false
+local all, shown, files, seen, seenHiding, seenChosen = {}, {}, {}, -1, false, nil
 local function fresh()
     local version, hiding = repos.version, s.hiding
-    if version == seen and hiding == seenHiding then return end
+    if version == seen and hiding == seenHiding and M.chosen == seenChosen then return end
     if version ~= seen then all, files = repos:lines(), {} end
-    seen, seenHiding, shown = version, hiding, {}
+    seen, seenHiding, seenChosen, shown = version, hiding, M.chosen, {}
     for place, line in ipairs(all) do
         line.place = place -- in the list of all, which repos:enter() and repos:files() count in
         if not hiding or not M.isQuiet(line) then shown[#shown + 1] = line end
     end
+    M.index = #shown
+    for i, line in ipairs(shown) do
+        if line.place >= M.chosen then
+            M.index = i
+            break
+        end
+    end
+    M.index = math.max(1, M.index)
 end
 
 --- The lines the list shows: those with nothing to do are left out while `state.hiding`.
@@ -51,7 +61,20 @@ function M.files(line)
     return files[line.place]
 end
 
-function M.current() return M.lines()[M.index] end
+--- The current line's index in `lines()`.
+function M.at()
+    fresh()
+    return M.index
+end
+
+--- Makes the line at `index` of `lines()` the current one.
+function M.select(index)
+    local line = M.lines()[index]
+    M.index = index
+    if line then M.chosen = line.place end
+end
+
+function M.current() return M.lines()[M.at()] end
 
 local running -- the future of what is done to all of them, nil once it was stopped
 
@@ -64,7 +87,8 @@ function M.stopping() return repos.doing ~= "" and not running end
 --- Whether Esc stops something.
 function M.canStop() return running ~= nil end
 
-local reading, again -- the read under way; whether all of them are to be read once it is through
+-- The read under way; whether all of them are to be read once it is through, or what is done to all of them.
+local reading, again
 local timer, watching
 
 local function later(took)
@@ -77,21 +101,21 @@ local function later(took)
     end, math.max(EVERY, took * SHARE))
 end
 
---- Reads them again: all of them, or those in which something has changed. Never two reads at once.
+--- Reads them again: all of them, or those in which something has changed. Never two reads at once, and none while
+--- something is done to all of them: what it read of one could be stored after what that one came to.
 function M.read(all)
-    if reading then
+    if reading or repos.doing ~= "" then
         again = again or all
+        if not reading and not timer then later(0) end
         return
     end
+    all, again = all or again, false
     local began, asked = ui.time(), repos:read(all or false)
     reading = asked
     local function done()
         if reading ~= asked then return end
         reading = nil
-        if again then
-            again = false
-            return M.read(true)
-        end
+        if again and repos.doing == "" then return M.read(true) end
         later((ui.time() - began) * 1000)
     end
     asked:next(done, done)
@@ -100,7 +124,7 @@ end
 --- Looks now and then at what has changed, until the returned function is called.
 function M.watch()
     watching = true
-    if reading then again = true else M.read(true) end
+    M.read(true)
     return function()
         watching = false
         clearTimer(timer)
@@ -119,8 +143,9 @@ local function isTaken()
 end
 
 -- The kinds of what came of each, in the order the summary counts them in.
-local KINDS = { "moved forward", "up to date", "with new commits", "with nothing new", "with no upstream", "updated",
-                "published", "went apart", "not fetched", "not pulled", "not pushed", "stopped", "failed" }
+local KINDS = { "moved forward", "up to date", "with new commits", "with nothing new", "with no upstream",
+                "with upstream gone", "updated", "published", "went apart", "not fetched", "not pulled", "not pushed",
+                "stopped", "failed" }
 
 -- What came of `doing` with all of them: "Pulled: 2 moved forward, 5 up to date, 1 went apart, 1 failed". Those that
 -- had nothing to do, as without a remote, aren't counted.
@@ -143,8 +168,11 @@ end
 
 local function run(future, done)
     running = future
+    -- A read under way may store what it read of one after what that one came to: all are read again at the end.
+    if reading then again = true end
     future:next(function()
         if running == future then running = nil end
+        if again then M.read(again) end
         snackbar(summary(done), { duration = 6000 })
     end, function(problem)
         if running ~= future then return end -- stopped
@@ -211,12 +239,8 @@ end
 --- Leaves out those with nothing to do, or shows them again. Returns the line of the current one then, or of the
 --- next one that shows.
 function M.toggleHiding()
-    local line = M.current()
     s.hiding = not s.hiding
-    for i, shownLine in ipairs(M.lines()) do
-        if line and shownLine.place >= line.place then return i end
-    end
-    return #M.lines()
+    return M.at()
 end
 
 --- Opens the current one: in `view`, or in its changes when it has some.
@@ -239,20 +263,16 @@ function M.back()
     if not isBusy() then session.show(nil) end
 end
 
---- From a repository to the next one the list shows (`by` 1), or the one before (-1), in the same `view`.
+--- From a repository to the next one of the list (`by` 1), or the one before (-1), in the same `view`: of all of them,
+--- as the header counts them, also those the list hides.
 function M.step(by, view)
     if isBusy() then return end
-    local lines = M.lines()
-    local from = by > 0 and 1 or #lines
-    local to, step = by > 0 and #lines or 1, by > 0 and 1 or -1
-    for i = from, to, step do
-        local line = lines[i]
-        if (by > 0 and line.place > repos.open) or (by < 0 and line.place < repos.open) then
-            M.index = i
-            return session.show(line.place, view)
-        end
+    local place = repos.open + by
+    if place < 1 or place > #M.all() then
+        return snackbar(by > 0 and "This is the last repository" or "This is the first repository")
     end
-    snackbar(by > 0 and "This is the last repository" or "This is the first repository")
+    M.chosen = place
+    session.show(place, view)
 end
 
 --- The place of the open one in the list of all, and how many there are: 2, 10.

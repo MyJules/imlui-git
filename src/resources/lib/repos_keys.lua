@@ -7,14 +7,16 @@ local repos_list = require "lib.repos"
 
 local M = {}
 
--- The list's current line is lib/repos.lua's, which stays while a repository is open.
+-- The list's current line is lib/repos.lua's, which stays while a repository is open and follows its repository when
+-- lines come and go: the cursor's index is always that one.
 M.cursor = cursor.row(repos_list.lines)
-M.cursor.index = repos_list.index
-local to = M.cursor.to
-function M.cursor.to(index)
-    to(index)
-    repos_list.index = M.cursor.index
-end
+M.cursor.index = nil
+setmetatable(M.cursor, {
+    __index = function(_, key) if key == "index" then return repos_list.at() end end,
+    __newindex = function(row, key, value)
+        if key == "index" then repos_list.select(value) else rawset(row, key, value) end
+    end,
+})
 
 local function move(does, by) return function() M.cursor[does](by) end end
 local function open(view) return function() repos_list.open(view) end end

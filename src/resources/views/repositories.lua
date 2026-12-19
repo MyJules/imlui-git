@@ -16,7 +16,10 @@ local question_box = require "views.question_box"
 local WIDE = 110 -- with room for the current one's files
 local SHARE = 0.6 -- the list's then
 local NAME, APART, STATE = 20, 7, 22 -- the most of a name; the widths of "↑12 ↓3" and "12 changed, 2 conflicts"
-local BRANCH = 12 -- what a branch's name keeps of the line when the news is long
+local BRANCH = 12 -- what a branch's name keeps of the line when the news is long, or the name
+local NEWS = 4 -- the least of the news that shows
+local LEAST = 4 -- of a name, however narrow the screen
+local AROUND = 6 -- the cursor's column, the one after the name and the spaces between the parts
 local GAP = 3 -- between the list and the files, with the line in it
 
 session.whileOpen(list.watch())
@@ -25,10 +28,23 @@ local cursor = keys.cursor
 local function wide() return look.columns() >= WIDE end
 local function listColumns() return wide() and math.floor(look.columns() * SHARE) or look.columns() end
 
+-- The branch a line shows: "detached at 77f9988f" for none.
+local function branchOf(repo)
+    return cells.clean(repo.branch == "" and "detached at " .. repo.head:sub(1, 8) or repo.branch)
+end
+
+-- The names' column: as wide as the longest one, but it gives way first, to leave each branch BRANCH columns, or its
+-- whole name, beside the least of the news.
 local function nameColumns()
-    local longest = 4
-    for _, repo in ipairs(list.lines()) do longest = math.max(longest, cells.width(repo.name)) end
-    return math.min(NAME, longest)
+    local longest, branch = LEAST, 0
+    for _, repo in ipairs(list.lines()) do
+        longest = math.max(longest, cells.width(repo.name))
+        if repo.known and repo.problem == "" then
+            branch = math.max(branch, math.min(BRANCH, cells.width(branchOf(repo))))
+        end
+    end
+    local room = listColumns() - AROUND - APART - STATE - branch - NEWS - 1
+    return math.max(LEAST, math.min(NAME, longest, room))
 end
 
 -- What a line says of the files: "3 changed", "3 changed, 1 conflict", "rebase, 2 conflicts", "clean"; and of the
@@ -63,6 +79,26 @@ local function plain(text)
     return text
 end
 
+-- What the line says of one that can't be read, for git's words and the app's own, which may begin with a path and
+-- are beside the list in full: "E:\code\x isn't in a git repository" is "not a git repository".
+local PROBLEMS = {
+    { "not a git repository", "not a git repository" },
+    { "isn't in a git repository", "not a git repository" },
+    { "There is no folder ", "no such folder" },
+    { "has no work tree", "no work tree" },
+    { "isn't installed, or isn't in PATH", "git isn't installed" },
+    { "This needs git ", "git is too old" },
+}
+local function problemOf(text)
+    for _, known in ipairs(PROBLEMS) do
+        if text:find(known[1], 1, true) then return known[2] end
+    end
+    -- Else in a few words: up to ": " or " (", which a path's colon isn't.
+    text = plain(text)
+    local cut = math.min(text:find(": ", 1, true) or #text + 1, text:find(" (", 1, true) or #text + 1)
+    return (text:sub(1, cut - 1):gsub("%s+$", ""))
+end
+
 -- What is done to it, or what came of that.
 local OUTCOMES = { done = "success", left = "warning", failed = "error", none = "onSurfaceVariant" }
 local function newsOf(repo)
@@ -74,28 +110,27 @@ end
 
 local function row(repo, index)
     local function current() return cursor.index == index end
-    local name = Text { cells.firstPart(cells.clean(repo.name), NAME), width = function()
-        return (nameColumns() + 1) * look.COLUMN
-    end, style = "titleSmall", color = list.isQuiet(repo) and "onSurfaceVariant" or "onSurface" }
+    local name = Text { text = function() return cells.firstPart(cells.clean(repo.name), nameColumns()) end,
+                        width = function() return (nameColumns() + 1) * look.COLUMN end,
+                        style = "titleSmall", color = list.isQuiet(repo) and "onSurfaceVariant" or "onSurface" }
     local content
     if not repo.known then
         content = { name, Text { "", width = "fill" } }
     elseif repo.problem ~= "" then
         -- In a few words: what git said is beside the list.
-        local short = plain(repo.problem):match("^(.-)[:(]") or plain(repo.problem)
-        content = { name, Text { cells.clean((short:gsub("%s+$", ""))), width = "fill", color = "error" } }
+        content = { name, Text { cells.clean(problemOf(repo.problem)), width = "fill", color = "error" } }
     else
         local state, stateColor = stateOf(repo)
         local news, newsColor = newsOf(repo)
         local detached = repo.branch == ""
-        local branch = cells.clean(detached and "detached at " .. repo.head:sub(1, 8) or repo.branch)
+        local branch = branchOf(repo)
         news = cells.clean(news)
         -- The branch and the news share what the other columns leave: the branch keeps a few columns at least.
-        local function room() return listColumns() - nameColumns() - APART - STATE - 6 end
+        local function room() return listColumns() - nameColumns() - APART - STATE - AROUND end
         local function newsColumns()
             if news == "" then return 0 end
             local forBranch = math.min(cells.width(branch), BRANCH)
-            return math.max(4, math.min(cells.width(news), room() - forBranch - 1))
+            return math.max(NEWS, math.min(cells.width(news), room() - forBranch - 1))
         end
         content = {
             name,

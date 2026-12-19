@@ -168,9 +168,6 @@ constexpr std::size_t filesShown = 200; // of a repository, beside the list
 constexpr std::string_view done = "done", left = "left", failed = "failed";
 constexpr std::string_view nothingToDo = "none"; // nothing was to be done in it: no remote, no branch to pull into
 
-// What a push of all says of a branch to publish that has no commits of its own.
-constexpr std::string_view noCommits = "no commits of its own";
-
 bool isRepository(const std::filesystem::path& folder) {
     std::error_code ec;
     return std::filesystem::exists(folder / ".git", ec); // a folder, or the file of a worktree or a submodule
@@ -208,6 +205,16 @@ std::string lineOf(const std::filesystem::path& file) {
 std::filesystem::path from(const std::filesystem::path& folder, std::string_view path) {
     const std::filesystem::path written = pathOf(path);
     return written.is_absolute() ? written : folder / written;
+}
+
+/// Why a push of all leaves out a branch to publish that brings no commits: the remote's branch of its name has them
+/// already, or they are on its other branches.
+std::string withoutCommits(Source& source, const PushPlan& plan, const std::stop_token& stop) {
+    const std::string target = std::format("{}/{}", plan.remote, plan.target);
+    const auto isTarget = [&](const Ref& ref) { return ref.kind == RefKind::Remote && ref.name == target; };
+    if (std::ranges::any_of(source.refs(stop), isTarget))
+        return std::format("{} has it already: publish it from the repository", target);
+    return std::format("{} has no commits of its own", plan.branch);
 }
 
 } // namespace
@@ -549,22 +556,41 @@ imlui::Future<void> Workspace::read(bool everyOne) {
 }
 
 imlui::Future<void> Workspace::fetchAll() {
-    return runAsync([all = m_all, groups = together(everyIndex()), tell = teller(),
+    Groups groups = together(everyIndex());
+    // Those that share refs are read before the first of them is fetched: that one's fetch brings the others' news
+    // too. nullopt where it couldn't be read, which its own fetch says then.
+    std::vector<int> firstOf(m_all->entries.size());
+    for (const std::vector<int>& group : groups)
+        for (const int one : group) firstOf[static_cast<std::size_t>(one)] = group.front();
+    return runAsync([all = m_all, groups = std::move(groups), firstOf = std::move(firstOf), tell = teller(),
                      ending = begin("Fetching")](std::stop_token stop) {
+        std::vector<std::optional<Info>> before(all->entries.size()); // each group's only on its own thread
         ending->after([&] {
             each(groups, stop, [&](int index) {
+                if (firstOf[static_cast<std::size_t>(index)] == index)
+                    for (std::size_t one = 0; one < firstOf.size(); ++one) {
+                        if (firstOf[one] != index || std::cmp_equal(one, index)) continue;
+                        try {
+                            before[one] = all->entries[one].source->info(stop);
+                        } catch (const std::exception&) {
+                        }
+                    }
                 doOne(*all, index, "Fetching", "not fetched", stop, tell,
                       [&](Source& source, const Progress& progress) -> Came {
-                          const Info before = source.info(stop);
-                          if (before.remotes.empty()) return {std::string{nothingToDo}, "", "no remote"};
+                          const std::optional<Info>& read = before[static_cast<std::size_t>(index)];
+                          const Info was = read ? *read : source.info(stop);
+                          if (was.remotes.empty()) return {std::string{nothingToDo}, "", "no remote"};
                           source.fetch(true, progress, stop);
                           const Info after = source.info(stop);
-                          if (after.upstream.empty() || after.upstream != before.upstream)
+                          if (after.upstream.empty() || after.upstream != was.upstream)
                               return {std::string{done}, "with no upstream", "fetched"};
-                          if (after.behind <= before.behind)
+                          // As with `fetch.prune`.
+                          if (after.upstreamGone && !was.upstreamGone)
+                              return {std::string{left}, "with upstream gone", "upstream gone"};
+                          if (after.behind <= was.behind)
                               return {std::string{done}, "with nothing new", "nothing new"};
                           return {std::string{done}, "with new commits",
-                                  std::format("{} new on {}", after.behind - before.behind, after.upstream)};
+                                  std::format("{} new on {}", after.behind - was.behind, after.upstream)};
                       });
             });
         });
@@ -585,11 +611,14 @@ imlui::Future<void> Workspace::pullAll() {
                               return {std::string{left}, "not pulled", std::format("finish the {} first", waits)};
                           if (info.branch.empty()) return {std::string{nothingToDo}, "", "detached: nothing to pull"};
                           if (info.upstream.empty()) return {std::string{nothingToDo}, "", "not published"};
-                          if (info.upstreamGone) return {std::string{left}, "not pulled", "upstream gone"};
                           source.fetch(false, progress, stop);
+                          // After the fetch: the upstream may have been made again on the remote, or deleted.
+                          const Info fetched = source.info(stop);
+                          if (fetched.upstreamGone) return {std::string{left}, "not pulled", "upstream gone"};
                           // Only forward: nothing that could end in a conflict is begun in a repository nobody looks
                           // at, and no merge commit is made.
-                          const Pulled pulled = source.integrate(PullWay::Forward, {info.branch, info.head}, stop);
+                          const Pulled pulled =
+                              source.integrate(PullWay::Forward, {fetched.branch, fetched.head}, stop);
                           switch (pulled.result) {
                           case PullResult::UpToDate: return {std::string{done}, "up to date", "up to date"};
                           case PullResult::FastForward:
@@ -621,7 +650,7 @@ imlui::Future<std::vector<PushOffer>> Workspace::pushOffers() {
                 if (info.upstreamGone)
                     offer.left = std::format("{}/{} is gone: push it from the repository", plan.remote, plan.target);
                 else if (plan.publish && plan.commits == 0)
-                    offer.left = noCommits;
+                    offer.left = withoutCommits(*entry.source, plan, stop);
                 else if (!plan.publish && plan.replaced > 0)
                     offer.left = std::format("{}/{} has {} more: pull first", plan.remote, plan.target,
                                              plural(plan.replaced, "commit"));
@@ -633,8 +662,6 @@ imlui::Future<std::vector<PushOffer>> Workspace::pushOffers() {
         std::vector<PushOffer> offers;
         for (std::optional<PushOffer>& offer : found)
             if (offer) offers.push_back(std::move(*offer));
-        // A branch without commits of its own is named only beside others that have something to push, or are left.
-        if (std::ranges::all_of(offers, [](const PushOffer& offer) { return offer.left == noCommits; })) offers.clear();
         return offers;
     });
 }

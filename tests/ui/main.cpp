@@ -29,12 +29,17 @@ int main(int argc, char** argv) {
                 {"docs", Clean}, {"engine", Full}, {"protocol", Detached}, {"tools", Broken}, {"ui", Clean}};
             // docs and ui share their refs, as a repository and its worktree do: the same folder has no .git, which
             // makes it the common one of both.
-            const bool sharing = host.test().ends_with("::a repository and its worktree are never at work at once");
-            for (const auto& [name, of] : inside) {
+            const bool sharing = host.test().ends_with("::a repository and its worktree are never at work at once") ||
+                                 host.test().ends_with("::a worktree fetched after its repository has the same news");
+            // protocol's name is a long one: "protocol-buffers-and-their-schemas".
+            const bool longName = host.test().contains("a long name");
+            for (const auto& [shortName, of] : inside) {
+                const std::string name =
+                    longName && shortName == "protocol" ? "protocol-buffers-and-their-schemas" : std::string{shortName};
                 auto one = std::make_shared<made_up::Repository>(of);
-                fake->add(std::string{name}, one);
+                fake->add(name, one);
                 const bool shares = sharing && (name == "docs" || name == "ui");
-                repositories.emplace_back(std::string{name}, std::move(one),
+                repositories.emplace_back(name, std::move(one),
                                           shares ? std::filesystem::path{"/work/docs"} : std::filesystem::path{});
             }
         }

@@ -134,6 +134,9 @@ private:
     std::vector<std::string> m_remotes{"origin"};
     bool m_hasUpstream = true;
     bool m_gone = false; ///< the upstream's branch was deleted on the remote
+    /// What a fetch brings, in this one and those that share its refs: how far the upstream is ahead, whether it is gone.
+    std::optional<std::pair<int, bool>> m_fetched;
+    std::vector<Repository*> m_sharing; ///< those that share its refs, as a repository's linked worktrees do
 };
 
 /// The Lua global `fake`: what a test does to the repository.
@@ -178,6 +181,10 @@ public:
     void addStashes(int count);
     /// Another name for the branch main, which keeps its upstream.
     void callBranch(std::string name);
+    /// This one and `name` share their refs, as a repository and its linked worktree do.
+    void share(std::string name);
+    void setFetched(int behind, bool gone);
+    void removeRef(std::string name);
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -822,6 +829,18 @@ void Repository::dropStash(const std::string& id, std::stop_token stop) {
 void Repository::fetch(bool all, const git::Progress& progress, std::stop_token stop) {
     progress("Receiving objects: 42%");
     answer(all ? "fetch all" : "fetch", stop);
+    std::optional<std::pair<int, bool>> brought;
+    std::vector<Repository*> those{this};
+    {
+        const std::scoped_lock lock{m_mutex};
+        brought = m_fetched;
+        those.append_range(m_sharing);
+    }
+    if (!brought) return;
+    for (Repository* one : those) {
+        const std::scoped_lock lock{one->m_mutex};
+        std::tie(one->m_behind, one->m_gone) = *brought;
+    }
 }
 
 git::Pulled Repository::integrate(git::PullWay way, const git::Checkout& asked, std::stop_token stop) {
@@ -1032,7 +1051,14 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("addStashes", &Fake::addStashes, {"count"})
         .doc("Stashes of nothing, as if they were made elsewhere.")
         .method("callBranch", &Fake::callBranch, {"name"})
-        .doc("Another name for the branch main, which keeps its upstream.");
+        .doc("Another name for the branch main, which keeps its upstream.")
+        .method("share", &Fake::share, {"name"})
+        .doc("In a folder of repositories: this one and that one share their refs, as a repository and its linked "
+             "worktree do. What a fetch brings shows in both.")
+        .method("setFetched", &Fake::setFetched, {"behind", "gone"})
+        .doc("What the next fetches bring: the upstream this many commits ahead, or gone, or there again.")
+        .method("removeRef", &Fake::removeRef, {"name"})
+        .doc("A branch, or a remote's, is deleted elsewhere: \"origin/main\".");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -1160,6 +1186,21 @@ void Fake::of(std::string name) {
 void Fake::callBranch(std::string name) {
     const std::scoped_lock lock{m_repository->m_mutex};
     m_repository->m_called = std::move(name);
+}
+void Fake::share(std::string name) {
+    const auto other = m_named.find(name);
+    if (other == m_named.end()) throw std::runtime_error{std::format("No repository {}", name)};
+    const std::scoped_lock lock{m_repository->m_mutex, other->second->m_mutex};
+    m_repository->m_sharing.push_back(other->second.get());
+    other->second->m_sharing.push_back(m_repository.get());
+}
+void Fake::setFetched(int behind, bool gone) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_fetched = std::pair{behind, gone};
+}
+void Fake::removeRef(std::string name) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_deleted.insert(std::move(name));
 }
 void Fake::setApart(int ahead, int behind) {
     const std::scoped_lock lock{m_repository->m_mutex};

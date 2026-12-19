@@ -25,9 +25,10 @@ A path that is a file, or where there is nothing, is said in the terminal, and t
 A project that is made of several repositories side by side: start the app in their folder. It lists the repositories
 that are right in it, each with its branch, how far that is from its upstream ("new" for a branch that isn't on the
 remote yet, "gone" for one whose upstream was deleted there), how many files are changed and stashes kept, and what
-waits to be finished in it (a merge, a rebase). On a wide terminal the changed files of the current one are beside the
-list, or what git said of one that can't be read. What is changed in one of them elsewhere shows by itself: the app
-looks every three seconds, and less often when a look takes long, as with many repositories.
+waits to be finished in it (a merge, a rebase); on a narrow terminal a long name gives way to the branch. On a wide
+terminal the changed files of the current one are beside the list, or what git said of one that can't be read. What is
+changed in one of them elsewhere shows by itself, a remote that was added too: the app looks every three seconds, and
+less often when a look takes long, as with many repositories.
 
 | Key | Does |
 |---|---|
@@ -36,19 +37,20 @@ looks every three seconds, and less often when a look takes long, as with many r
 | F1, or Esc where it has nothing else to do | In a repository: back to the list. Not while a change is being made |
 | f | Fetch in every one, a few at a time. Each line says how far it is, and then what came of it |
 | p | Pull every one whose branch only has to move forward. One whose branch and upstream both have commits is left as it is, and so is one whose changes the pull would overwrite, or whose config asks for a merge commit (`pull.ff`, `merge.ff`): its line says so, and p in the repository asks how to join them |
-| P (Shift+p) | Push every one that has new commits, and publish the branches that aren't on a remote yet. It says first what goes where in each. It never replaces commits on a remote, makes a branch again that was deleted there, or publishes a branch without commits of its own: such a repository is named, and left for a push of its own |
+| P (Shift+p) | Push every one that has new commits, and publish the branches that aren't on a remote yet. It says first what goes where in each. It never replaces commits on a remote, makes a branch again that was deleted there, or publishes a branch without commits of its own, or one the remote has under its name already: such a repository is named with the reason, also when nothing else is to be pushed, and left for a push of its own |
 | Esc | Stop the fetch, the pull or the push. Until git has ended the last line says "Stopping..." |
-| h | Hide the repositories with nothing to do: clean, the same as their upstream, nothing under way, nothing that failed. Again shows them |
-| ] and [ | In a repository: the next one of the list, or the one before, in the same view |
+| h | Hide the repositories with nothing to do: clean, the same as their upstream, nothing under way, nothing that failed. Again shows them. The selected line stays on its repository while others come and go, or goes to the next one when its own is hidden |
+| ] and [ | In a repository: the next one of the list, or the one before, in the same view; hidden ones too, as the header counts them ("2/10") |
 | F5 | Read them all again |
 | ? or F1 | Help |
 | Ctrl+Q, Ctrl+C | Quit |
 
 A fetch, a pull or a push of all goes on while a repository is open, and one of them at a time. Each line says what came
-of it ("2 new on origin/main", "up to date", "went apart"), and at the end the app counts them: "Pulled: 2 moved
-forward, 5 up to date, 1 went apart". One without a remote, or a branch to pull into, isn't counted. What git said of
-one that failed is beside the list on a wide terminal. A repository and its linked worktrees share their branches, so
-they are never fetched, pulled or pushed at the same time.
+of it ("2 new on origin/main", "up to date", "went apart", "upstream gone"), and at the end the app counts them:
+"Pulled: 2 moved forward, 5 up to date, 1 went apart". One without a remote, or a branch to pull into, isn't counted.
+What git said of one that failed is beside the list on a wide terminal. A repository and its linked worktrees share
+their branches, so they are never fetched, pulled or pushed at the same time; each of them says what is new since
+before the first of them was fetched. F5 meanwhile reads them all once it is through.
 
 ## Keys
 
