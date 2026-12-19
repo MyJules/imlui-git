@@ -325,14 +325,15 @@ std::optional<RealGit> realGit(const fs::path& found, const wrap::Environment& e
         std::optional<std::string> home = valueOf("HOME");
         if (!home) {
             const std::string profile = valueOf("HOMEDRIVE").value_or("") + valueOf("HOMEPATH").value_or("");
-            const bool there = !valueOf("HOMEDRIVE").value_or("").empty() && !valueOf("HOMEPATH").value_or("").empty() &&
-                               fs::is_directory(pathOf(profile), ec);
+            const bool there = !valueOf("HOMEDRIVE").value_or("").empty() &&
+                               !valueOf("HOMEPATH").value_or("").empty() && fs::is_directory(pathOf(profile), ec);
             home = there ? profile : valueOf("USERPROFILE").value_or("");
-            real.variables.emplace_back("HOME", *home);
+            if (!home->empty()) real.variables.emplace_back("HOME", *home);
         }
-        const std::string path = valueOf("PATH").value_or("");
-        real.variables.emplace_back("PATH", std::format("{};{};{};{}", nativeText(bin), nativeText(root / "usr" / "bin"),
-                                                        nativeText(pathOf(*home) / "bin"), path));
+        std::string path = std::format("{};{};", nativeText(bin), nativeText(root / "usr" / "bin"));
+        // Not a folder relative to where it runs: the repository's.
+        if (const fs::path mine = pathOf(*home) / "bin"; mine.is_absolute()) path += nativeText(mine) + ";";
+        real.variables.emplace_back("PATH", path + valueOf("PATH").value_or(""));
         return real;
     }
     return {};

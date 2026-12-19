@@ -800,19 +800,30 @@ void testRealGit() {
         fs::create_directories((root.path / file).parent_path());
         std::ofstream{root.path / file};
     }
-    const wrap::Environment some{{"Path", "C:\\Windows"}, {"HOMEDRIVE", "Q:"}, {"HOMEPATH", "\\nowhere"},
-                                 {"USERPROFILE", "C:\\Users\\me"}, {"MSYSTEM", "MSYS"}};
+    const wrap::Environment some{{"Path", "C:\\Windows"},
+                                 {"HOMEDRIVE", "Q:"},
+                                 {"HOMEPATH", "\\nowhere"},
+                                 {"USERPROFILE", "C:\\Users\\me"},
+                                 {"MSYSTEM", "MSYS"}};
     const auto real = git::realGit(root.path / "cmd/git.exe", some);
     check(real && real->program == root.path / "mingw64/bin/git.exe", "the real one");
     if (real) {
-        const std::string bin = git::textOf(root.path / "mingw64/bin"), usr = git::textOf(root.path / "usr/bin");
         std::map<std::string, std::string> set{real->variables.begin(), real->variables.end()};
         for (auto& [name, value] : set)
             std::ranges::replace(value, '\\', '/');
         same(set["MSYSTEM"], "MINGW64", "MSYSTEM");
         same(set["PLINK_PROTOCOL"], "ssh", "PLINK_PROTOCOL");
         same(set["HOME"], "C:/Users/me", "HOME, without the one of HOMEDRIVE and HOMEPATH");
+#if defined(_WIN32) // elsewhere C:\Users\me is no whole path
+        const std::string bin = git::textOf(root.path / "mingw64/bin"), usr = git::textOf(root.path / "usr/bin");
         same(set["PATH"], std::format("{};{};C:/Users/me/bin;C:/Windows", bin, usr), "PATH");
+#endif
+    }
+    if (const auto bare = git::realGit(root.path / "cmd/git.exe", {{"PATH", "C:\\Windows"}}); bare) {
+        const auto path = std::ranges::find(bare->variables, "PATH", &std::pair<std::string, std::string>::first);
+        const std::string value = path != bare->variables.end() ? path->second : "";
+        check(value.ends_with(";C:\\Windows") && !value.contains(";bin;"),
+              "without a HOME no folder of it is in PATH: " + value);
     }
     check(!git::realGit(root.path / "shims/git.exe", some), "another git.exe is run itself");
     fs::remove_all(root.path / "usr");
