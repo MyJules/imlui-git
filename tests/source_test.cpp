@@ -791,6 +791,28 @@ void testKeptConfig() {
     check(fs::exists(ran), "(git itself would have run it)");
 }
 
+/// The index is refreshed after a slow status, and again only when a status is slower than with a fresh one.
+void testFreshness() {
+    using namespace std::chrono_literals;
+    git::Freshness fresh;
+    const auto at = git::Freshness::Clock::time_point{} + 1h;
+    check(!fresh.isDue(100ms, at), "not after a fast status");
+    check(fresh.isDue(400ms, at), "after a slow one");
+    fresh.done();
+    check(!fresh.isDue(400ms, at + 1s), "(the next one tells how long one takes with a fresh index)");
+    bool again = false;
+    for (int i = 1; i <= 12; ++i)
+        again |= fresh.isDue(500ms, at + i * 10min);
+    check(!again, "a big repository's fresh index isn't refreshed again and again");
+    check(fresh.isDue(3s, at + 2h + 1min), "but once all its files look changed to git, after a build");
+    check(!fresh.isDue(3s, at + 2h + 2min), "not again so soon");
+    fresh.undone();
+    check(fresh.isDue(3s, at + 2h + 3min), "unless it wasn't done");
+    fresh.done();
+    check(!fresh.isDue(3s, at + 2h + 4min), "(it didn't help: they have changed)");
+    check(!fresh.isDue(3s, at + 3h), "so it isn't done again");
+}
+
 /// git's own file system monitor is used where the user has it, and only when it runs: a status would start it.
 void testMonitor() {
 #if defined(_WIN32) || defined(__APPLE__)
@@ -1095,6 +1117,7 @@ int main(int, char** arguments) {
         {"together", testTogether}, {"old git", testOldGit},           {"elsewhere", testFilesElsewhere},
         {"under way", testUnderWay},       {"folder of repositories", testFolderOfRepositories},
         {"ambiguous refs", testAmbiguousRefs}, {"big untracked", testBigUntracked},
-        {"kept config", testKeptConfig},       {"monitor", testMonitor}};
+        {"kept config", testKeptConfig},       {"monitor", testMonitor},
+        {"freshness", testFreshness}};
     return runTests(tests);
 }

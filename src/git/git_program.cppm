@@ -24,6 +24,25 @@ import wrap.process;
 
 export namespace git {
 
+/// When git is to take note of the files it only thought changed (Git::refreshIndex()): after a slow status, and only
+/// when that may be why, as it locks the index, which other git commands may want meanwhile.
+class Freshness {
+public:
+    using Clock = std::chrono::steady_clock;
+    /// Whether that is to be done now, after a status that took `took`. When it is, done() or undone() follows.
+    [[nodiscard]] bool isDue(Clock::duration took, Clock::time_point now);
+    /// It was: the next status says how long one takes with an index that is fresh.
+    void done();
+    /// It wasn't: the next slow status tries again.
+    void undone();
+
+private:
+    std::mutex m_mutex;
+    std::optional<Clock::time_point> m_last, m_before; ///< when it was done; before isDue() said it was due
+    std::optional<Clock::duration> m_fresh;            ///< how long a status took right after
+    bool m_measures = false;                           ///< the next status is that one
+};
+
 /// What these do is told in Source.
 class GitProgram final : public Source {
 public:
@@ -81,7 +100,7 @@ private:
 
     Git m_git;
     ChangeLock m_changes;
-    std::atomic<std::chrono::steady_clock::rep> m_freshened{0}; ///< when freshen() last did it; 0: never
+    Freshness m_freshness;
 };
 
 } // namespace git
@@ -114,20 +133,41 @@ Signs GitProgram::signs(std::stop_token stop) {
     return signs;
 }
 
-void GitProgram::freshen(std::chrono::steady_clock::duration took, const std::stop_token& stop) {
+bool Freshness::isDue(Clock::duration took, Clock::time_point now) {
     using namespace std::chrono_literals;
-    constexpr auto slow = 300ms;  // a status of a repository that git knows well is faster, of a big one too
-    constexpr auto apart = 5min; // and when that isn't why it is slow, it is seldom tried again
-    const auto now = std::chrono::steady_clock::now().time_since_epoch();
-    const std::chrono::steady_clock::duration last{m_freshened.load()};
-    if (took < slow || (last.count() != 0 && now - last < apart)) return;
-    m_freshened = now.count();
+    constexpr auto slow = 300ms;        // a status of a repository that git knows well is faster, of a big one too
+    constexpr auto apart = 5min;        // and when that isn't why it is slow, it is seldom tried again
+    constexpr int slower = 3, than = 2; // than one right after: files have changed since, or look so to git
+    const std::scoped_lock lock{m_mutex};
+    if (m_measures) {
+        m_measures = false;
+        m_fresh = took;
+        return false;
+    }
+    if (took < slow || (m_last && now - *m_last < apart) || (m_fresh && took * than < *m_fresh * slower)) return false;
+    m_before = std::exchange(m_last, now);
+    return true;
+}
+
+void Freshness::done() {
+    const std::scoped_lock lock{m_mutex};
+    m_measures = true;
+}
+
+void Freshness::undone() {
+    const std::scoped_lock lock{m_mutex};
+    m_last = m_before;
+}
+
+void GitProgram::freshen(std::chrono::steady_clock::duration took, const std::stop_token& stop) {
+    if (!m_freshness.isDue(took, std::chrono::steady_clock::now())) return;
     try {
         // It writes the index, as a change does: not while one is made, and to its end once it has begun. `stop`
         // only ends the wait for its turn; the app waits for it when it quits, as for a change.
         m_changes.runStoppable(stop, [&] { m_git.refreshIndex(); });
+        m_freshness.done();
     } catch (const std::exception&) { // stopped: the next slow one tries again
-        m_freshened = last.count();
+        m_freshness.undone();
     }
 }
 
