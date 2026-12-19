@@ -261,7 +261,8 @@ so. Changes are made one after the other, and one that has begun is finished, al
 pushing can be stopped. Ctrl+Q waits for those that haven't begun yet too; a second one doesn't, and neither does
 closing the terminal's window. What fails or isn't done after that the app says in the terminal, with the message of a
 commit that isn't made and, of a folder of repositories, the repository's name; its exit code is 1 then. A window
-that Windows opened for the app alone, as from Explorer's menu, waits for a key before it closes.
+that Windows opened for the app alone, as from Explorer's menu, waits for a key before it closes; a console that nobody
+sees, as of the task scheduler, doesn't.
 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's

@@ -15,7 +15,8 @@ import std;
 export namespace wrap {
 
 /// Whether this process is the only one in its console, which then closes when it ends: one that Windows opened for it,
-/// as for a click in Explorer. Never elsewhere, where a terminal's window stays.
+/// as for a click in Explorer. Never elsewhere, where a terminal's window stays, nor where nobody could press a key: a
+/// console without a window, or with a hidden one.
 [[nodiscard]] bool hasOwnConsole();
 
 /// Waits for a key pressed in the console. Returns at once where there is none to read.
@@ -31,7 +32,19 @@ namespace wrap {
 
 bool hasOwnConsole() {
     DWORD processes[2];
-    return GetConsoleProcessList(processes, 2) == 1;
+    if (GetConsoleProcessList(processes, 2) != 1) return false;
+    // Only where somebody can press a key: a console with a window that shows. One made with CREATE_NO_WINDOW, as by
+    // the task scheduler or CI, has none; one started hidden has a hidden one. In a terminal of ConPTY, as Windows
+    // Terminal, the window is a hidden stand-in of this class, and the terminal shows the console.
+    DWORD mode = 0;
+    for (const DWORD handle : {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE})
+        if (!GetConsoleMode(GetStdHandle(handle), &mode)) return false;
+    const HWND window = GetConsoleWindow();
+    if (window == nullptr) return false;
+    constexpr int longest = 32; // of the class names compared
+    wchar_t name[longest] = {};
+    return IsWindowVisible(window) || (GetClassNameW(window, name, longest) > 0 &&
+                                       std::wstring_view{name} == L"PseudoConsoleWindow");
 }
 
 void waitForKey() {
