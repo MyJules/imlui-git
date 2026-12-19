@@ -58,13 +58,13 @@ list on a wide terminal.
 | Space | In Changes: stage the file, or unstage it; a file in conflict is marked as resolved. One that still has conflict markers asks first: they may be its own text |
 | Space in the diff | In Changes: stage or unstage a part of the file, the lines with a bar at their left: the block of changed lines at the cursor, on another line the whole hunk, or the marked lines |
 | v | In the diff of Changes: mark lines from the cursor to where it moves, for Space; v again or Esc ends it. One line: v, Space |
-| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file. A file that can't be read, as while another program has it, is named, and the others are staged |
+| a | In Changes: stage everything but the conflicts; when nothing is left, unstage everything. In the diff: only its file. A file that can't be read, as while another program has it, is named, and the others are staged. Untracked folders that are repositories of their own aren't staged, and are named too |
 | r | In Changes: revert the file. One that isn't staged goes back to how it is staged, a staged one to the last commit; an untracked one is deleted. It asks first |
 | R (Shift+r) | In Changes: revert all that isn't staged, untracked files included; when nothing is left, all that is staged. It asks first |
 | c | In Changes: write the commit's message. Enter in the summary commits, Esc keeps the text for later, also for the next time the app runs |
 | A (Shift+a) | In Changes: amend the last commit: change its message, put what is staged into it, or both. It says so when a remote has that commit already, as the amended one needs a force push then |
 | x | In Changes, during a merge or a rebase: abort it. It asks first |
-| c, X (Shift+x) | In Changes, during a rebase: continue it; go on without the commit it is at, which asks first |
+| c, X (Shift+x) | In Changes, during a rebase: continue it; where it stopped for conflicts, go on without the commit it is at, which asks first |
 | z | In Changes: stash what isn't committed, with a message or without: everything, and untracked files too if that is ticked; only what is staged; or only the selected file |
 | Z (Shift+z) | The stashes, in the place of the commits: Enter shows the files of one and their diffs, Esc goes back |
 | Space, a, d | In the stashes: bring it back into the files; bring it back and keep it; delete it, which asks first |
