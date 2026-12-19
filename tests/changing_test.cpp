@@ -213,13 +213,16 @@ void testStageBesideUnreadable() {
 }
 
 /// A project's folder that is a repository and has others in it: `a` would stage each as a gitlink, with a warning.
+/// They are left out and named, as information: the others are staged, and a submodule too.
 void testStageRepositories() {
     Repo repo{"with repositories"};
     repo.write("a", "1\n");
-    repo.commit("One");
     Repo inner{"inner"};
     inner.write("x", "1\n");
     inner.commit("Inner");
+    fs::copy(inner.folder.path, repo.folder.path / "sub", fs::copy_options::recursive);
+    repo.commit("One"); // with `sub` as a submodule
+    repo.git({"-C", "sub", "commit", "-q", "--allow-empty", "-m", "Moved"});
     for (const std::string folder : {"lib", "tools/[deep]"}) {
         fs::create_directories(repo.folder.path / pathOf(folder));
         fs::copy(inner.folder.path, repo.folder.path / pathOf(folder), fs::copy_options::recursive);
@@ -228,12 +231,20 @@ void testStageRepositories() {
     repo.write("a", "2\n");
     repo.write("new", "x\n");
     auto source = repo.source();
-    const std::string said = errorOf([&] { source.stageAll({}); });
-    same(said,
-         "These are repositories of their own, so they weren't staged:\n  lib/\n  tools/[deep]/\n\nThe other files "
-         "are staged.",
-         "they are named");
-    same(status(repo), "M  a\nA  new\nA  tools/notes\n?? lib/\n?? tools/[deep]/", "and left out");
+    std::string flagged;
+    for (const git::WorkFile& file : source.status({}))
+        if (file.repository) flagged += file.path + " ";
+    same(flagged, "lib/ tools/[deep]/ ", "the list tells them");
+    const auto stagedAll = [&] {
+        std::vector<std::string> left;
+        same(errorOf([&] { left = source.stageAll({}); }), "", "no failure");
+        std::string out;
+        for (const std::string& path : left)
+            out += path + " ";
+        return out;
+    };
+    same(stagedAll(), "lib/ tools/[deep]/ ", "they are named");
+    same(status(repo), "M  a\nA  new\nM  sub\nA  tools/notes\n?? lib/\n?? tools/[deep]/", "and left out");
 
     // In a merge with conflicts the others are staged by name.
     source.unstageAll({});
@@ -244,7 +255,8 @@ void testStageRepositories() {
     repo.write("a", "main\n");
     repo.git({"commit", "-q", "-am", "Main"});
     check(runGit(repo.folder.path, {"merge", "-q", "topic"}).exitCode != 0, "a conflict");
-    same(errorOf([&] { source.stageAll({}); }), said, "the same in a merge");
+    same(stagedAll(), "lib/ tools/[deep]/ ", "the same in a merge");
+    // sub was committed with Topic.
     same(status(repo), "UU a\nA  new\nA  tools/notes\n?? lib/\n?? tools/[deep]/", "all but the conflict");
 }
 

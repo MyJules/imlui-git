@@ -48,10 +48,26 @@ std::string switchTo(Git& git, RefKind kind, const std::string& name) {
     std::string local = full.substr(prefixOf(kind).size());
     if (kind == RefKind::Remote) local = splitRemote(git, local).second;
     Arguments arguments{"switch", "--no-guess", "--no-overwrite-ignore"};
-    if (kind == RefKind::Remote && !exists(git, std::format("{}{}", branchRefs, local)))
+    const std::string localFull = std::format("{}{}", branchRefs, local);
+    if (kind == RefKind::Remote && !exists(git, localFull)) {
         append(arguments, Arguments{"--track", "--create", local, "--end-of-options", full});
-    else
+    } else {
+        // A local one of that name is the remote's only when it tracks it: it may follow another remote's. Ref names
+        // have no spaces.
+        if (kind == RefKind::Remote) {
+            const std::string upstream = firstLine(git.readText(
+                {"for-each-ref", "--format=%(upstream) %(upstream:short)", "--end-of-options", localFull}));
+            const std::size_t space = upstream.find(' ');
+            if (upstream.substr(0, space) != full) {
+                const std::string follows = space == 0 || space == std::string::npos
+                                                ? "follows no branch"
+                                                : "follows " + upstream.substr(space + 1);
+                throw std::runtime_error{
+                    cleanText(std::format("{} is here already and {}, not {}", local, follows, name))};
+            }
+        }
         append(arguments, Arguments{"--end-of-options", local});
+    }
     git.changeOrThrow(std::move(arguments));
     return cleanText(local);
 }

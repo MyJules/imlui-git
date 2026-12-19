@@ -117,7 +117,9 @@ function M.allVerb()
     end
     local staged
     for _, row in ipairs(changes.rows()) do
-        if row.path and not row.staged and row.change ~= "conflicted" then return "stage all" end
+        -- An untracked repository of its own isn't staged by a.
+        local stages = row.path and not row.staged and row.change ~= "conflicted" and not row.repository
+        if stages then return "stage all" end
         staged = staged or row.staged
     end
     return staged and "unstage all" or nil
@@ -130,6 +132,9 @@ function M.toggleAll()
     if verb == "stage all" then
         work.run {
             doing = "Staging", ask = function() return git:stageAll() end,
+            done = function(left)
+                if #left > 0 then snackbar("Not staged, as repositories of their own: " .. table.concat(left, ", ")) end
+            end,
             failed = M.failed "Git couldn't stage the files", dropped = M.dropped,
         }
     elseif verb then

@@ -19,9 +19,11 @@ local function trim(text) return text:match("^%s*(.-)%s*$") end
 local prepared = { summary = "", description = "" }
 local function isUntouched() return M.summary == prepared.summary and M.description == prepared.description end
 
+-- The summary is the whole first paragraph, as git's subject is: its lines joined by spaces.
 local function prepare(text)
-    local summary, rest = trim(text):match("^([^\n]*)\n*(.*)$")
-    prepared = { summary = summary, description = rest }
+    local first, rest = trim(text):match("^(.-)\n%s-\n(.*)$")
+    if not first then first, rest = trim(text), "" end
+    prepared = { summary = trim((first:gsub("%s*\n%s*", " "))), description = (rest:gsub("^%s*\n", "")) }
 end
 local function fill(text)
     prepare(text)
@@ -42,7 +44,7 @@ end
 -- What was written for a new commit and not committed, by the repository's folder: it is there again the next time
 -- the app runs, also after it was quit with the box open. `{ summary, description, time, pending }`: `pending` is the
 -- text written while a merge or something else begun in a terminal waits for its commit, `{ summary, description,
--- head }`, apart from the other one, which is for the commit after it.
+-- head, what, prepared }` as openedFor below, apart from the other one, which is for the commit after it.
 local drafts = savedState("drafts.lua", {})
 -- Those of repositories that are gone, or have long been committed elsewhere, aren't kept for ever: the newest ones.
 local KEPT = 50 -- drafts
@@ -60,25 +62,26 @@ do
     for i = KEPT + 1, #folders do drafts[folders[i]] = nil end
 end
 local restored = {} -- by what the text is for, "own" or "pending": the draft of the last time was looked at
+-- What the new commit's text is for, as it was when the box was opened: `{ kind, head, what, prepared }`. `kind` is
+-- "pending" while a merge or what was begun in a terminal waits for its commit, else "own"; `what` is "merge" or what
+-- else waits, and `prepared` git's message for it, which comes later.
+local openedFor
 
 local function root() return repo.info.value and repo.info.value.root end
 
--- What a new commit's text is for now: "pending" while a merge or what was begun in a terminal waits for its commit,
--- else "own".
-local function purpose() return (repo.isMerging() or repo.underWay()) and "pending" or "own" end
-
--- Keeps the new commit's text, whichever of the two shows; not the one git had ready, which it will have again.
+-- Keeps the new commit's text, whichever of the two shows; not the one git had ready, which it will have again. Under
+-- what it was written for, which may have changed since, as when a merge is begun in a terminal.
 local function keepDraft()
-    local folder, kind = root(), purpose()
-    if not folder or not restored[kind] then return end
+    local folder, at = root(), openedFor
+    if not folder or not at or not restored[at.kind] then return end
     local now = M.amending and other or { summary = M.summary, description = M.description, prepared = prepared }
     local untouched = now.summary == now.prepared.summary and now.description == now.prepared.description
     local written = not untouched and trim(now.summary .. now.description) ~= ""
     local was = drafts[folder] or {}
     local draft = { summary = was.summary, description = was.description, pending = was.pending, time = os.time() }
-    if kind == "pending" then
-        local head = repo.info.value.head
-        draft.pending = written and { summary = now.summary, description = now.description, head = head } or nil
+    if at.kind == "pending" then
+        draft.pending = written and { summary = now.summary, description = now.description, head = at.head,
+                                      what = at.what, prepared = at.prepared } or nil
     else
         draft.summary, draft.description = written and now.summary or nil, written and now.description or nil
     end
@@ -86,15 +89,17 @@ local function keepDraft()
 end
 
 -- Once of each kind, when a new commit is first written: the text of the last time. For what waits, the text the user
--- wrote for it, over git's: of the same commit, as a merge is aborted and begun again.
+-- wrote for it, over git's: of the same one, at the same commit, as a merge is aborted and begun again.
 local function restoreDraft()
-    local folder, kind = root(), purpose()
-    if restored[kind] or not folder then return end
-    restored[kind] = true
+    local folder, at = root(), openedFor
+    if restored[at.kind] or not folder then return end
+    restored[at.kind] = true
     local draft = drafts[folder] or {}
     local text = draft
-    if kind == "pending" then
-        text = draft.pending and draft.pending.head == repo.info.value.head and draft.pending or {}
+    if at.kind == "pending" then
+        local pending = draft.pending or {}
+        local same = pending.head == at.head and pending.what == at.what and pending.prepared == at.prepared
+        text = same and pending or {}
     end
     if text.summary and trim(M.summary .. M.description) == "" then
         M.summary, M.description = text.summary, text.description or ""
@@ -179,13 +184,22 @@ function M.open()
     local obstacle = not staging.isBusy() and M.obstacle()
     if obstacle then return tell.why(obstacle) end
     turnTo(false)
-    -- What was written for a commit of its own comes back after what waits, and git's message comes before it.
-    restoreDraft()
-    if isUntouched() then
-        fill ""
-        git:preparedMessage():next(function(text)
-            if isUntouched() and not M.committing and not M.amending then fill(text) end
-        end, function() end) -- the message is the user's anyway
+    local at = { kind = (repo.isMerging() or repo.underWay()) and "pending" or "own",
+                 head = repo.info.value and repo.info.value.head, what = repo.isMerging() and "merge" or repo.underWay() }
+    openedFor = at
+    -- What was written for a commit of its own comes back after what waits, and git's message comes before it. What
+    -- was written for what waits comes back once git's message tells that it is the same.
+    if at.kind == "own" then restoreDraft() end
+    local fills = isUntouched()
+    if fills then fill "" end
+    if fills or at.kind == "pending" then
+        local function given(text)
+            if M.committing or M.amending or openedFor ~= at then return end
+            at.prepared = text
+            if at.kind == "pending" then restoreDraft() end
+            if text and isUntouched() then fill(text) end
+        end
+        git:preparedMessage():next(given, function() given(nil) end) -- the message is the user's anyway
     end
     show()
 end
@@ -235,7 +249,8 @@ function M.commit()
     M.committing = true
     local summary, description = trim(M.summary), M.description:gsub("%s+$", "")
     local message = summary .. (description ~= "" and "\n\n" .. description or "") .. "\n"
-    if M.amending and isUntouched() then message = last.message end -- the two fields may not hold it as it was
+    -- An amend's message that isn't changed git keeps as it is: "". The two fields may not hold it as it was.
+    if M.amending and isUntouched() then message = "" end
     local function failed(text)
         M.committing, M.problem = false, text
         box.open "commit"

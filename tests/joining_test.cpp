@@ -286,6 +286,73 @@ void testRewordedRebase() {
     same(draw(continueRebase(other, true)), "rebase conflicts a", "but it can be left out");
 }
 
+/// Conflicts in a chain of `squash` and `fixup`: they are no pause, and the joined message needs an editor when one of
+/// the chain asks for it.
+void testSquashedRebase() {
+    // One, Two and Three write `a`, Four `b`. The list of steps leaves Two out, so Three has conflicts.
+    const auto started = [](Repo& repo, std::string_view steps) {
+        repo.write("a", "base\n");
+        repo.commit("Base");
+        for (const std::string name : {"One", "Two", "Three"}) {
+            repo.write("a", name + "\n");
+            repo.commit(name);
+        }
+        repo.write("b", "four\n");
+        repo.commit("Four");
+        // The steps by the commits' messages: "squash Four" is the line of Four with squash.
+        std::string script = ": > .git/steps; ";
+        for (const auto step : std::views::split(steps, ',')) {
+            const std::string_view text{step};
+            const std::size_t space = text.rfind(' ');
+            script += std::format("grep ' {}$' \"$1\" | sed 's/^pick/{}/' >> .git/steps; ", text.substr(space + 1),
+                                  text.substr(0, space));
+        }
+        repo.write(".git/edit.sh", script + "cp .git/steps \"$1\"\n");
+        (void)runGit(repo.folder.path, {"rebase", "-i", "HEAD~4"},
+                     {{"GIT_SEQUENCE_EDITOR", "sh .git/edit.sh"}, {"GIT_EDITOR", "false"}});
+        repo.write("a", "resolved\n");
+    };
+    // The whole messages of all the commits.
+    const auto messages = [](Repo& repo) {
+        std::string out = repo.git({"log", "--format=%B|"});
+        std::erase(out, '\n');
+        return out;
+    };
+
+    for (const std::string_view steps : {"pick One,squash Three,pick Four", "pick One,fixup -c Three,pick Four",
+                                         "pick One,squash Four,fixup Three"}) {
+        Repo repo{"squashed"};
+        auto source = repo.source();
+        started(repo, steps);
+        git::Info info = source.info({});
+        check(info.rebasing && !info.paused, std::format("{}: conflicts are no pause", steps));
+        same(info.step, steps.ends_with("Four") ? 2 : 3, std::format("{}: at the commit", steps));
+        same(errorOf([&] { (void)source.lastCommit({}); }), "A rebase isn't finished: continue it first, or abort it",
+             std::format("{}: nothing to amend", steps));
+        source.stage({"a"}, {});
+        const std::string head = repo.git({"rev-parse", "HEAD"});
+        const std::string said = errorOf([&] { (void)continueRebase(source, false); });
+        check(said.contains("needs an editor"), std::format("{}: the message is to be written: {}", steps, said));
+        check(source.info({}).rebasing && repo.git({"rev-parse", "HEAD"}) == head, "nothing was done");
+        if (steps.ends_with("Three")) {
+            check(errorOf([&] { (void)continueRebase(source, true); }).contains("needs an editor"),
+                  "the squash before it still is");
+            continue;
+        }
+        same(draw(continueRebase(source, true)), "rebased", std::format("{}: it can be left out", steps));
+        same(messages(repo), "Four|One|Base|", "without it");
+    }
+
+    // Of fixups alone the message is the first commit's, with no editor.
+    Repo repo{"fixups"};
+    auto source = repo.source();
+    started(repo, "pick One,fixup Four,fixup Three");
+    source.stage({"a"}, {});
+    same(draw(continueRebase(source, false)), "rebased", "fixups go on");
+    same(messages(repo), "One|Base|", "with the message of the first");
+    same(read(repo, "a"), "resolved\n", "and all of them in it");
+}
+
 /// Conflicts that git resolves by itself, as the user did the last time (rerere.autoUpdate): it stops all the same.
 void testResolvedBefore() {
     Forked repo{true};
@@ -342,6 +409,7 @@ int main() {
                                                              {"another's rebase", testOthersRebase},
                                                              {"paused rebase", testPausedRebase},
                                                              {"reworded rebase", testRewordedRebase},
+                                                             {"squashed rebase", testSquashedRebase},
                                                              {"resolved before", testResolvedBefore},
                                                              {"not committed", testNotCommitted}};
     return runTests(tests);

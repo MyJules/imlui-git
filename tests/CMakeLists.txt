@@ -20,3 +20,9 @@ add_test(NAME cli COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:imlui_git>
          -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake "-DMISSING=${CMAKE_CURRENT_BINARY_DIR}/no such folder"
          -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)
 set_tests_properties(cli PROPERTIES TIMEOUT 300)
+if(WIN32)
+    add_test(NAME cli_no_window COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+             -File ${CMAKE_CURRENT_SOURCE_DIR}/cli_no_window_test.ps1 $<TARGET_FILE:imlui_git>
+             "${CMAKE_CURRENT_BINARY_DIR}/no such folder")
+    set_tests_properties(cli_no_window PROPERTIES TIMEOUT 300)
+endif()

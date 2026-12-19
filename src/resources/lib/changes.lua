@@ -26,7 +26,7 @@ local function rowOf(file, group)
     local moved = change == "renamed" or change == "copied" -- else its other change is the rename
     return {
         path = file.path, oldPath = moved and file.oldPath or "", staged = group.staged or false, change = change,
-        key = group.title .. "\0" .. file.path, section = group.title,
+        key = group.title .. "\0" .. file.path, section = group.title, repository = file.repository,
     }
 end
 

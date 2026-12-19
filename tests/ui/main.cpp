@@ -51,13 +51,15 @@ int main(int argc, char** argv) {
                                      "    [\"/work/other\"] = { summary = \"Another one's\", description = \"\" },\n"
                                      "    [\"/work/sample\"] = { summary = \"From last time\", description = \"Its second line\" },\n"
                                      "}\n");
-        // And what was written for the merge that waits, at the commit HEAD is at now.
-        if (host.test().ends_with("::what was written for a merge is there again in the same merge"))
+        // And what was written for the merge that waits, at the commit HEAD is at now; or for another merge there.
+        const bool same = host.test().ends_with("::what was written for a merge is there again in the same merge");
+        if (same || host.test().ends_with("::what was written for another merge at the same commit isn't there"))
             host.store("drafts.lua",
                        std::format("{{\n    [\"/work/sample\"] = {{ summary = \"From last time\", description = \"\",\n"
                                    "        pending = {{ summary = \"Merge topic, as I wrote it\", description = \"\", "
-                                   "head = \"{}\" }} }},\n}}\n",
-                                   repository->info({}).head));
+                                   "head = \"{}\", what = \"merge\", prepared = \"Merge branch '{}'\\n\\nIts two commits "
+                                   "belong together.\\n\" }} }},\n}}\n",
+                                   repository->info({}).head, same ? "topic" : "other"));
         // Drafts of many repositories, the oldest of long ago.
         if (host.test().ends_with("::only the newest drafts are kept")) {
             const auto now =

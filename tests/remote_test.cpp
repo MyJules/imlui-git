@@ -659,10 +659,16 @@ void testSwitch() {
     r.here.git({"fetch", "-q"});
     same(source.switchTo(RefKind::Remote, "origin/feature/x", {}), "feature/x", "a remote's branch");
     same(source.info({}).upstream, "origin/feature/x", "is tracked");
-    same(source.switchTo(RefKind::Remote, "origin/topic", {}), "topic", "the local one there is");
-    check(source.info({}).upstream.empty(), "as it is");
+    // A local one of the same name is taken only when it follows that one.
+    same(errorOf([&] { (void)source.switchTo(RefKind::Remote, "origin/topic", {}); }),
+         "topic is here already and follows no branch, not origin/topic", "one that follows none");
+    same(source.info({}).branch, "feature/x", "isn't switched to");
+    r.here.git({"branch", "-q", "--set-upstream-to=origin/topic", "topic"});
+    same(source.switchTo(RefKind::Remote, "origin/topic", {}), "topic", "the local one that follows it");
     r.here.git({"remote", "add", "a/b", r.url()});
     r.here.git({"fetch", "-q", "a/b"});
+    same(errorOf([&] { (void)source.switchTo(RefKind::Remote, "a/b/topic", {}); }),
+         "topic is here already and follows origin/topic, not a/b/topic", "nor one of another remote");
     r.here.git({"branch", "-D", "feature/x"});
     same(source.switchTo(RefKind::Remote, "a/b/feature/x", {}), "feature/x", "of a remote with a slash");
 

@@ -44,7 +44,7 @@ public:
     imlui::Future<void> unstage(std::vector<std::string> paths);
     imlui::Future<void> stageLines(std::string path, std::string stamp, std::vector<int> lines);
     imlui::Future<void> unstageLines(std::string path, std::string stamp, std::vector<int> lines);
-    imlui::Future<void> stageAll();
+    imlui::Future<std::vector<std::string>> stageAll();
     imlui::Future<void> unstageAll();
     imlui::Future<RevertPlan> revertPlan(std::vector<std::string> paths, bool staged);
     imlui::Future<void> revert(RevertPlan plan);
@@ -130,7 +130,8 @@ void Viewer::declare(imlui::TypeBuilder<Viewer>& type) {
         .method("unstageLines", &Viewer::unstageLines, {"path", "stamp", "lines"})
         .doc("The same with `workDiff(path, true)`: they are only in the file then.")
         .method("stageAll", &Viewer::stageAll)
-        .doc("Stages all but the files in conflict.")
+        .doc("Stages all but the files in conflict, and the untracked folders that are repositories of their own: "
+             "those it gives, \"nested/\".")
         .method("unstageAll", &Viewer::unstageAll)
         .doc("Leaves nothing staged.")
         .method("revertPlan", &Viewer::revertPlan, {"paths", "staged"})
@@ -252,8 +253,8 @@ imlui::Future<void> Viewer::unstageLines(std::string path, std::string stamp, st
     return runAsync([source = m_source, path = std::move(path), stamp = std::move(stamp), lines = std::move(lines)](
                         std::stop_token stop) { source->unstageLines(path, stamp, lines, stop); });
 }
-imlui::Future<void> Viewer::stageAll() {
-    return runAsync([source = m_source](std::stop_token stop) { source->stageAll(stop); });
+imlui::Future<std::vector<std::string>> Viewer::stageAll() {
+    return runAsync([source = m_source](std::stop_token stop) { return source->stageAll(stop); });
 }
 imlui::Future<void> Viewer::unstageAll() {
     return runAsync([source = m_source](std::stop_token stop) { source->unstageAll(stop); });

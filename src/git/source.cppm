@@ -46,8 +46,9 @@ public:
     /// The same with workDiff(path, true).
     virtual void unstageLines(const std::string& path, const std::string& stamp, const std::vector<int>& lines,
                               std::stop_token stop) = 0;
-    /// All but the files in conflict.
-    virtual void stageAll(std::stop_token stop) = 0;
+    /// All but the files in conflict, and the untracked folders that are repositories of their own: those it returns,
+    /// "nested/".
+    virtual std::vector<std::string> stageAll(std::stop_token stop) = 0;
     virtual void unstageAll(std::stop_token stop) = 0;
     /// What reverting these would do: what isn't staged in them goes, or what is. A folder ("new/") is for what is
     /// untracked in it now.

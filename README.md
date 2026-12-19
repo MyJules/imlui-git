@@ -14,9 +14,11 @@ imlui_git             # the repository around the current folder
 imlui_git ~/code/app  # the one around this folder
 imlui_git ~/code      # a folder that is no repository but holds some: all of them
 imlui_git --version   # and --help, or -h: these three
+imlui_git -- -odd     # a folder whose name starts with -
 ```
 
-A path that is a file, or where there is nothing, is said in the terminal, and the app doesn't begin.
+A path that is a file, or where there is nothing, is said in the terminal, and the app doesn't begin; so is an option
+it doesn't know, or a second path, with the usage (exit code 2).
 
 ![The commits, with the branches and tags they are on, and what is in the selected one](docs/commits.png)
 
@@ -79,7 +81,7 @@ before the first of them was fetched. F5 meanwhile reads them all once it is thr
 | f | Fetch from all remotes |
 | p | Pull: fetch and bring in what is new on the upstream. If both sides have commits, it asks: merge or rebase |
 | P (Shift+p) | Push the branch to its upstream, or publish it. It says first what goes where. When the remote has commits that the branch lacks, as after an amend or a rebase, it asks whether to replace them: a force push |
-| s | In Branches: switch to the branch; for a remote's one to a local one that tracks it |
+| s | In Branches: switch to the branch; for a remote's one to a local one that tracks it, made if there is none. A local one of that name that follows something else isn't switched to: the app says what it follows |
 | m | In Branches: merge the branch into the one you are on. It says first what comes in |
 | b | In Branches: rebase the one you are on onto the branch. It says so when commits are pushed already, as the new ones need a force push then |
 | d | In Branches: delete the branch here, or a remote's one on the remote, for everybody. It asks first, and says how many commits no other branch or tag has. The last line names the commit it was at, to make it again with `git branch name commit` |
@@ -129,9 +131,9 @@ A pull's merge with conflicts waits in Changes: resolve the files in an editor, 
 c. So does one of a branch. A rebase stops at each commit that has conflicts, and its title says at which: resolve them
 the same way, then c goes on. One that was begun in a terminal can be continued and aborted here too. Where its list
 of steps stops it (`edit`, `break`, an `exec` that failed) its title says "stopped after", c goes on, and there is no
-commit to leave out. Where it is to reword a commit or join messages (`reword`, `squash`), which takes an editor, it
-is continued in a terminal: the app says so and does nothing. Where git
-resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
+commit to leave out. Where it is to reword a commit or join messages (`reword`, `squash`, `fixup -c`), which takes an
+editor, also after conflicts in the commits it joins, it is continued in a terminal: the app says so and does nothing.
+Where git resolves conflicts by itself, as you did the last time (`rerere.autoUpdate`), the merge or the rebase waits all the same,
 for you to look at the files; so does a stash, which is kept then. A merge that git makes but can't commit, as with a
 key it can't sign with here, waits as well, and the message says so.
 
@@ -261,7 +263,8 @@ so. Changes are made one after the other, and one that has begun is finished, al
 pushing can be stopped. Ctrl+Q waits for those that haven't begun yet too; a second one doesn't, and neither does
 closing the terminal's window. What fails or isn't done after that the app says in the terminal, with the message of a
 commit that isn't made and, of a folder of repositories, the repository's name; its exit code is 1 then. A window
-that Windows opened for the app alone, as from Explorer's menu, waits for a key before it closes.
+that Windows opened for the app alone, as from Explorer's menu, waits for a key before it closes; a console that nobody
+sees, as of the task scheduler, doesn't.
 
 Signing in to a remote works as on the command line when it needs no terminal: with a credential helper (also one with
 its own window), ssh-agent, or an askpass program you have set (`SSH_ASKPASS`, `GIT_ASKPASS`). A new host's key, a key's

@@ -22,8 +22,9 @@ enum class Markers { Refuse, Allow };
 /// The files as they are on the disk, gone ones too. One in conflict is resolved.
 void stage(Git& git, const std::vector<std::string>& paths, Markers markers = Markers::Refuse);
 void unstage(Git& git, const std::vector<std::string>& paths);
-/// All but the files in conflict.
-void stageAll(Git& git);
+/// All but the files in conflict, and the untracked folders that are repositories of their own: those it returns, as
+/// shown, with a slash.
+std::vector<std::string> stageAll(Git& git);
 void unstageAll(Git& git);
 
 /// Stages these lines of what isn't staged in `path`, or unstages them of what is: places in Diff::lines from 1 on, of
@@ -73,19 +74,14 @@ void addFiles(Git& git, const std::vector<std::string>& names) {
 /// git's paths, without the slash. `byFolder`: the work tree's files, the untracked ones by folder.
 std::vector<std::string> otherRepositories(Git& git, const std::vector<WorkFile>& byFolder) {
     constexpr std::size_t named = 100; // folders: of more all are looked in, rather than a long command line
-    Arguments folders;
+    std::vector<std::string> folders;
     for (const WorkFile& file : byFolder)
         if (file.unstaged == Change::Untracked && file.path.ends_with('/')) folders.push_back(file.path);
     if (folders.empty()) return {};
-    // Listed each, untracked files are never folders: but for a repository, whose files git doesn't look at.
-    Arguments arguments{"--literal-pathspecs",
-                        "status",
-                        "--porcelain=v2",
-                        "-z",
-                        "--ignore-submodules=all",
-                        untrackedOption(Untracked::Each),
-                        "--"};
-    if (folders.size() <= named) append(arguments, folders);
+    // Listed each, untracked files are never folders: but for a repository, whose files git doesn't look at. read()
+    // makes the paths literal, and runs no filter of the repository for a status.
+    Arguments arguments{"status", "--porcelain=v2", "-z", "--ignore-submodules=all", untrackedOption(Untracked::Each)};
+    if (folders.size() <= named) append(arguments, onlyThese(folders));
     std::vector<std::string> found;
     for (const WorkFile& file : parseStatus(git.readText(std::move(arguments))).files)
         if (file.unstaged == Change::Untracked && file.path.ends_with('/'))
@@ -93,9 +89,9 @@ std::vector<std::string> otherRepositories(Git& git, const std::vector<WorkFile>
     return found;
 }
 
-/// All of them, or `names`, but the repositories `left`. One that can't be read, as while another program has it,
-/// doesn't keep the others out.
-void addAll(Git& git, const std::vector<std::string>* names, const std::vector<std::string>& left) {
+/// All of them, or `names`, but the repositories `left`, which it returns as shown. One that can't be read, as while
+/// another program has it, doesn't keep the others out.
+std::vector<std::string> addAll(Git& git, const std::vector<std::string>* names, const std::vector<std::string>& left) {
     Arguments arguments{"add", "--all", "--ignore-errors"};
     std::vector<std::string> specs;
     if (left.empty()) {
@@ -118,10 +114,9 @@ void addAll(Git& git, const std::vector<std::string>* names, const std::vector<s
     std::vector<std::string> shown;
     for (const std::string& repository : left)
         shown.push_back(shownPath(repository) + "/");
+    if (output.exitCode == 0) return shown;
     const std::string untouched =
         left.empty() ? "" : listed("These are repositories of their own, so they weren't staged:", shown);
-    if (output.exitCode == 0 && untouched.empty()) return;
-    if (output.exitCode == 0) throw std::runtime_error{untouched + "\n\nThe other files are staged."};
     const std::string said = failureText(output.out, "git add");
     // 1: some of them couldn't be added, which --ignore-errors has it go on after. Else nothing was.
     const bool others = output.exitCode == 1 && output.out.contains("unable to index file");
@@ -162,7 +157,7 @@ void unstage(Git& git, const std::vector<std::string>& paths) {
     resetFiles(git, names);
 }
 
-void stageAll(Git& git) {
+std::vector<std::string> stageAll(Git& git) {
     const std::vector<WorkFile> files = workFiles(git, Untracked::ByFolder);
     const std::vector<std::string> left = otherRepositories(git, files);
     if (conflicts(git).empty()) return addAll(git, nullptr, left);
@@ -174,7 +169,7 @@ void stageAll(Git& git) {
         names.push_back(file.path);
         if (file.unstaged == Change::Renamed) names.push_back(file.oldPath);
     }
-    if (!names.empty() || !left.empty()) addAll(git, &names, left);
+    return names.empty() && left.empty() ? std::vector<std::string>{} : addAll(git, &names, left);
 }
 
 void unstageAll(Git& git) {

@@ -103,6 +103,29 @@ test("what was written for a merge is there again in the same merge", function(t
     steps.says(t, "From last time")
 end)
 
+test("what was written for another merge at the same commit isn't there", function(t)
+    open(t) -- main.cpp stored drafts.lua before the app loaded
+    fake:startMerge()
+    steps.press(t, "F5", "C")
+    steps.says(t, "Merge branch 'topic'")
+    steps.saysNot(t, "as I wrote it")
+    expect(writing.summary):eq("Merge branch 'topic'")
+end)
+
+test("what was written before a merge began in a terminal is kept as it was", function(t)
+    open(t)
+    fake:watch()
+    steps.press(t, "C")
+    t:type("Own text")
+    fake:startMerge()
+    t:waitUntil(function() return writing.what():find("The merge", 1, true) ~= nil end, 8000, "the merge")
+    steps.press(t, "Escape")
+    t:wait(1100)
+    local kept = ui.storage.read("drafts.lua")
+    expect(kept):contains("Own text")
+    expect(kept:find("pending", 1, true)):eq(nil)
+end)
+
 test("only the newest drafts are kept", function(t)
     open(t) -- main.cpp stored drafts.lua before the app loaded
     steps.press(t, "C")

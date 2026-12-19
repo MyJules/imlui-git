@@ -46,8 +46,19 @@ if(IMLUI_GIT_STATIC)
     execute_process(COMMAND ldd --version OUTPUT_VARIABLE said ERROR_QUIET)
     string(REGEX MATCH "^[^\n]*" glibc_said "${said}")
     string(REGEX MATCH "[0-9]+\\.[0-9]+(\\.[0-9]+)?$" found "${glibc_said}")
-    set(IMLUI_GIT_GLIBC_VERSION "${found}" CACHE STRING "The version of the GNU C Library that is linked in")
-    if(IMLUI_GIT_GLIBC_VERSION STREQUAL "")
+    # Found again at each configure, as the system's glibc may be newer since, unless it is set by hand.
+    # A build folder of before kept what was found then, with this help text: that isn't the user's.
+    get_property(help CACHE IMLUI_GIT_GLIBC_VERSION PROPERTY HELPSTRING)
+    if(help STREQUAL "The version of the GNU C Library that is linked in")
+        unset(IMLUI_GIT_GLIBC_VERSION CACHE)
+    endif()
+    set(IMLUI_GIT_GLIBC_VERSION "" CACHE STRING
+        "The version of the GNU C Library that is linked in; empty for what `ldd --version` says at each configure")
+    set(glibc_version "${IMLUI_GIT_GLIBC_VERSION}")
+    if(glibc_version STREQUAL "")
+        set(glibc_version "${found}")
+    endif()
+    if(glibc_version STREQUAL "")
         message(FATAL_ERROR "IMLUI_GIT_STATIC links the GNU C Library into the program, whose version is to be named "
                             "beside it, but `ldd --version` doesn't say it. Set IMLUI_GIT_GLIBC_VERSION.")
     endif()

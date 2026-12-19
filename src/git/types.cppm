@@ -82,6 +82,9 @@ struct WorkFile {
     std::string oldPath;
     std::optional<Change> staged;   ///< between HEAD and the index
     std::optional<Change> unstaged; ///< between the index and the disk; Untracked, Conflicted
+    /// An untracked folder that is a repository of its own, which `stageAll` leaves out. Known while the untracked
+    /// files are listed each, not by folder.
+    bool repository = false;
     bool operator==(const WorkFile&) const = default;
 };
 
@@ -479,7 +482,8 @@ struct imlui::LuaFields<git::WorkFile> {
     static constexpr std::string_view name = "GitWorkFile";
     static constexpr std::tuple fields{
         imlui::field("path", &git::WorkFile::path), imlui::field("oldPath", &git::WorkFile::oldPath),
-        imlui::field("staged", &git::WorkFile::staged), imlui::field("unstaged", &git::WorkFile::unstaged)};
+        imlui::field("staged", &git::WorkFile::staged), imlui::field("unstaged", &git::WorkFile::unstaged),
+        imlui::field("repository", &git::WorkFile::repository)};
 };
 export template <>
 struct imlui::LuaFields<git::DiffLine> {
