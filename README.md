@@ -179,7 +179,7 @@ sudo dnf install ./imlui-git-<version>-1.x86_64.rpm    # Fedora; to remove it: s
 ```
 
 On other distributions, or without root, unpack `imlui-git-<version>-linux-x64.tar.gz` anywhere and run
-`bin/imlui_git` from it, with `git` 2.31 or newer installed.
+`imlui-git-<version>-linux-x64/bin/imlui_git` from the folder it makes, with `git` 2.31 or newer installed.
 
 Then type `imlui_git` in a repository. Your settings stay when the app is removed, in `~/.local/share/imlui/imlui-git`.
 
@@ -212,7 +212,9 @@ cpack --preset clang-ship
 
 The Linux packages and the archive are made the same way on Linux with `clang-linux-ship`, the rpm when `rpmbuild` is
 installed. That preset links the C library into the program (`IMLUI_GIT_STATIC`, which takes glibc's static library,
-`libc6-dev` on Ubuntu), so it runs whatever glibc a system has, or none.
+`libc6-dev` on Ubuntu), so it runs whatever glibc a system has, or none. Its notice goes with the program: the configure
+fails without one (`/usr/share/doc/libc6/copyright`, or the file `IMLUI_GIT_GLIBC_NOTICE` names), and beside it a text
+says which version is in and where its source is.
 
 ## How it is made
 
