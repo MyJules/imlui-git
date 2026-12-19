@@ -85,6 +85,8 @@ private:
     int ahead() const { return m_ahead + m_newer - static_cast<int>(m_replaced.size()); }
     /// Takes what is staged out of the changed files.
     void commitStaged();
+    /// The whole message of commit `n`, as lastCommit() has it.
+    [[nodiscard]] std::string messageOf(int n) const;
     git::Signs signsNow() const;
 
     const Kind m_kind;
@@ -178,6 +180,7 @@ public:
     void addStashes(int count);
     /// Another name for the branch main, which keeps its upstream.
     void callBranch(std::string name);
+    void setMessage(std::string text);
 
 private:
     std::shared_ptr<Repository> m_repository;
@@ -710,11 +713,13 @@ git::Signs Repository::signs(std::stop_token stop) {
 git::LastCommit Repository::lastCommit(std::stop_token stop) {
     answer("lastCommit", stop);
     const std::scoped_lock lock{m_mutex};
-    const int n = head();
-    const git::Commit commit = commitNow(n);
-    std::string text = m_messages.contains(n) ? m_messages.at(n) : commit.subject + "\n";
-    if (n == 0) text += "\n" + std::string{newestBody};
-    return {commit.id, commit.shortId, std::move(text), m_hasUpstream && ahead() == 0 ? "origin/main" : ""};
+    const git::Commit commit = commitNow(head());
+    return {commit.id, commit.shortId, messageOf(head()), m_hasUpstream && ahead() == 0 ? "origin/main" : ""};
+}
+
+std::string Repository::messageOf(int n) const {
+    if (m_messages.contains(n)) return m_messages.at(n);
+    return commitNow(n).subject + "\n" + (n == 0 ? "\n" + std::string{newestBody} : "");
 }
 
 std::string Repository::amend(const std::string& id, const std::string& message, std::stop_token stop) {
@@ -722,8 +727,8 @@ std::string Repository::amend(const std::string& id, const std::string& message,
     const std::scoped_lock lock{m_mutex};
     const int old = head();
     if (idOf(old) != id) throw std::runtime_error{"The last commit is another one now"};
+    m_messages[old - 1] = message.empty() ? messageOf(old) : message; // "" keeps it
     m_replaced.insert(old);
-    m_messages[old - 1] = message;
     ++m_newer;
     commitStaged();
     return commitAt(head()).shortId;
@@ -1032,7 +1037,9 @@ void Fake::declare(imlui::TypeBuilder<Fake>& type) {
         .method("addStashes", &Fake::addStashes, {"count"})
         .doc("Stashes of nothing, as if they were made elsewhere.")
         .method("callBranch", &Fake::callBranch, {"name"})
-        .doc("Another name for the branch main, which keeps its upstream.");
+        .doc("Another name for the branch main, which keeps its upstream.")
+        .method("setMessage", &Fake::setMessage, {"text"})
+        .doc("The whole message of the last commit, as git has it.");
 }
 
 std::vector<std::string> Fake::calls() {
@@ -1175,6 +1182,10 @@ void Fake::addStashes(int count) {
     for (int i = 0; i < count; ++i)
         m_repository->m_stashes.insert(m_repository->m_stashes.begin(),
                                        {++m_repository->m_stashed, "On main: made elsewhere", {}});
+}
+void Fake::setMessage(std::string text) {
+    const std::scoped_lock lock{m_repository->m_mutex};
+    m_repository->m_messages[m_repository->head()] = std::move(text);
 }
 void Fake::removeMarkers() {
     const std::scoped_lock lock{m_repository->m_mutex};

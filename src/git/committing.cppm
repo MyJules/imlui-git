@@ -13,8 +13,8 @@ export namespace git {
 
 /// What is staged, or the merge that waits for it. Returns the commit's short id.
 std::string makeCommit(Git& git, const std::string& message);
-/// Replaces the last commit, which has to be `id` still, by one with this message and with what is staged too. Returns
-/// the new one's short id.
+/// Replaces the last commit, which has to be `id` still, by one with this message and with what is staged too; "" keeps
+/// its message as it is. Returns the new one's short id.
 std::string amend(Git& git, const std::string& id, const std::string& message);
 /// The message git has ready, as for a merge; "" without one.
 [[nodiscard]] std::string preparedMessage(Git& git, const std::stop_token& stop);
@@ -34,8 +34,12 @@ std::string writeCommit(Git& git, const std::string& message, const std::optiona
     if (amended && commitToAmend(git) != *amended)
         throw std::runtime_error{"The last commit is another one by now: look at it again"};
     requireNoConflicts(git);
-    // The message is UTF-8, whatever the user's config says of those typed elsewhere.
-    Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "commit", "--quiet", "--file=-", "--cleanup=whitespace"};
+    // The message is UTF-8, whatever the user's config says of those typed elsewhere. One that is kept is git's own,
+    // with its line ends.
+    const bool keeps = amended && message.empty();
+    Arguments arguments{"-c", "i18n.commitEncoding=UTF-8", "commit", "--quiet"};
+    append(arguments,
+           keeps ? Arguments{"--no-edit", "--cleanup=verbatim"} : Arguments{"--file=-", "--cleanup=whitespace"});
     if (amended) {
         arguments.emplace_back("--amend");
         // git wouldn't change just the message of a commit that is empty already.

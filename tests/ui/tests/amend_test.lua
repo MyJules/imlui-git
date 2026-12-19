@@ -50,6 +50,27 @@ test("the list looks no further for a commit that was replaced", function(t)
     expect(commits.cursor.index):eq(1)
 end)
 
+test("a message that isn't changed is kept as git has it", function(t)
+    open(t)
+    fake:setMessage("Fix the parser\r\nfor empty input\r\n\r\nBody\r\n")
+    steps.press(t, "Shift+A", "Enter")
+    expect(made()):eq("amend 0 ") -- "": git keeps it
+    steps.press(t, "Shift+A")
+    expect(writing.summary):eq("Fix the parser for empty input")
+end)
+
+test("a summary of two lines is all of it, as git's subject is", function(t)
+    open(t)
+    fake:setMessage("Fix the parser\nfor empty input\n\nBody\n")
+    steps.press(t, "Shift+A")
+    expect(writing.summary):eq("Fix the parser for empty input")
+    expect(writing.description):eq("Body")
+    steps.press(t, "Tab", "End")
+    t:type(" and more")
+    steps.press(t, "Shift+Tab", "Enter")
+    expect(made()):eq("amend 0 Fix the parser for empty input\n\nBody and more\n")
+end)
+
 test("with nothing staged only the message changes, and has to", function(t)
     open(t)
     steps.press(t, "A", "A") -- all, then nothing

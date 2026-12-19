@@ -78,7 +78,7 @@ void testAmend() {
     const auto amend = [&](const std::string& text) {
         return errorOf([&] { source.amend(source.lastCommit({}).id, text, {}); });
     };
-    same(amend(""), "Aborting commit due to empty commit message.", "an empty message");
+    same(amend("  \n"), "Aborting commit due to empty commit message.", "an empty message");
 
     repo.write("b", "1\n");
     repo.write("c", "1\n");
@@ -127,6 +127,30 @@ void testAmend() {
     gate.waitForHook();
     stop.request_stop();
     same(source.finish([&] { gate.open(); }), "no\n\nThe message was:\n\nKept", "what failed, with the message");
+}
+
+/// A message that isn't changed stays as git has it, with what isn't the app's text: its line ends, a byte that isn't
+/// UTF-8. git itself takes that byte for Latin-1, as on the command line.
+void testKeptMessage() {
+    Repo repo{"amend kept"};
+    auto source = repo.source();
+    repo.write("a", "1\n");
+    repo.commit("First");
+    const std::string tree = repo.git({"rev-parse", "HEAD^{tree}"});
+    repo.write(".git/raw", std::format("tree {}\nauthor A <a@b> 1700000000 +0000\ncommitter A <a@b> 1700000000 +0000\n\n"
+                                       "Caf\xe9 fix\r\n\r\nbody line\r\n",
+                                       tree));
+    repo.git({"reset", "-q", "--soft", repo.git({"hash-object", "-t", "commit", "-w", ".git/raw"})});
+    const auto body = [&] {
+        const std::string commit = repo.git({"cat-file", "commit", "HEAD"});
+        return commit.substr(commit.find("\n\n") + 2);
+    };
+    hook(repo, "commit-msg", "echo 'Change-Id: 1' >> \"$1\"");
+    repo.write("b", "1\n");
+    source.stage({"b"}, {});
+    same(errorOf([&] { (void)source.amend(source.lastCommit({}).id, "", {}); }), "", "amended");
+    same(body(), "Caf\xc3\xa9 fix\r\n\r\nbody line\r\nChange-Id: 1", "the message is git's, and the hook runs");
+    same(repo.git({"show", "--format=", "--name-only"}), "a\nb", "with what is staged");
 }
 
 /// While git is in the middle of something another commit than the one that is meant could be replaced.
@@ -285,6 +309,7 @@ int main() {
     if (!startGitTests()) return 1;
     const std::pair<std::string_view, void (*)()> tests[] = {{"last commit", testLastCommit},
                                                              {"amend", testAmend},
+                                                             {"kept message", testKeptMessage},
                                                              {"a diff program", testDiffProgram},
                                                              {"in between", testAmendInBetween},
                                                              {"signs", testSigns}};
