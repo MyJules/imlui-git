@@ -609,22 +609,47 @@ void testBigUntracked() {
         text += std::format("line {}\r\n", i);
     const std::string zero{"x\0y\n", 4};
     const std::map<std::string, std::string> files{
-        {"text", text},          {"no end", text + "end"}, {"one", "only line"}, {"binary", text + zero},
-        {"forced", zero + text}, {"not a diff", text},     {"encoded", text},    {"driver", zero + text}};
+        {"text", text},          {"no end", text + "end"}, {"one", "only line"},
+        {"binary", text + zero}, {"forced", zero + text},  {"not a diff", text},
+        {"encoded", text},       {"driver", zero + text},  {"text set", text},
+        {"eol", text},           {"auto", text},           {"lone cr", "a\rb\r\n" + text},
+        {"as is", text},         {"filtered", text},       {"with id", "$Id: abc $\r\n" + text}};
     for (const auto& [name, content] : files)
         repo.write(name, content);
-    repo.write(".gitattributes", "forced diff\nnot?a?diff -diff\nencoded working-tree-encoding=UTF-8\ndriver diff=x\n");
-    git::Git git{repo.folder.path, testEnvironment};
+    repo.write(".gitattributes", "forced diff\nnot?a?diff -diff\nencoded working-tree-encoding=UTF-8\ndriver diff=x\n"
+                                 "text?set text\neol eol=crlf\nauto text=auto\nlone?cr text=auto\nas?is -text\n"
+                                 "filtered filter=up\nwith?id ident\n");
+    // The user's config has a filter, which git runs on the file it shows, as Git LFS's.
+    repo.write(".git/user config", "[core]\n\tautocrlf = false\n[filter \"up\"]\n\tclean = tr a-z A-Z\n");
+    git::Git git{repo.folder.path, environmentWith((repo.folder.path / ".git/user config").string())};
     const auto patch = [&](const std::string& name, git::ReadLimits limits) {
         return git::workPatch(git, name, git::Section::Unstaged, {}, limits);
     };
     constexpr git::ReadLimits small{.patch = 1'000'000, .untracked = 10};
-    for (const auto& [name, content] : files) {
-        const git::WorkPatch here = patch(name, small), byGit = patch(name, {});
-        same(draw(here.diff), draw(byGit.diff), "as git shows " + name);
-        check(here.untracked && here.diff.binary == byGit.diff.binary && !here.diff.truncated,
-              "binary or not: " + name);
+    // Of the patch's text: its lines, with their ends.
+    const auto shown = [](const git::WorkPatch& work) {
+        const std::size_t lines = std::min(work.text.find("\n@@"), work.text.find("\nBinary "));
+        return lines == std::string::npos ? work.text : work.text.substr(lines);
+    };
+    const auto asGitShows = [&](std::string_view how) {
+        for (const auto& [name, content] : files) {
+            const git::WorkPatch here = patch(name, small), byGit = patch(name, {});
+            same(draw(here.diff), draw(byGit.diff), std::format("as git shows {}, {}", name, how));
+            check(shown(here) == shown(byGit), std::format("with its line ends: {}, {}", name, how));
+            check(here.untracked && here.diff.binary == byGit.diff.binary && !here.diff.truncated,
+                  std::format("binary or not: {}, {}", name, how));
+        }
+    };
+    asGitShows("without core.autocrlf");
+    check(patch("filtered", {}).text.contains("+LINE") && !patch("text set", {}).text.contains('\r') &&
+              patch("lone cr", {}).text.contains('\r'),
+          "(git shows some of them as their bytes aren't)");
+    for (const char* value : {"true", "input"}) {
+        repo.git({"config", "core.autocrlf", value});
+        asGitShows(std::format("with core.autocrlf={}", value));
     }
+    check(!patch("text", {}).text.contains('\r'), "(git shows a text's CRLF as LF then)");
+    repo.git({"config", "--unset", "core.autocrlf"});
     check(patch("binary", small).diff.binary && !patch("forced", small).diff.binary &&
               patch("not a diff", small).diff.binary && !patch("text", small).diff.binary,
           "(some are binary)");
@@ -636,6 +661,8 @@ void testBigUntracked() {
           "its first part");
     repo.git({"config", "core.bigFileThreshold", "100"});
     check(patch("text", small).diff.binary && patch("text", {}).diff.binary, "a file git takes for too big to diff");
+    same(draw(patch("forced", small).diff), draw(patch("forced", {}).diff), "but not one that `diff` makes text");
+    check(!patch("forced", small).diff.binary, "(which is shown)");
 }
 
 void testText() {
