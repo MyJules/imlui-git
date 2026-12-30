@@ -59,8 +59,8 @@ end
 local function onlyIf(can, hint) return free(function() return can() and hint end) end
 
 local function moves() return s.view == "commits" and actions.diff() ~= nil and "scroll" or "move" end
-local function enters() return s.searching and "to the list" or actions.enterHint() end
-local function backs() return s.searching and "end search" or actions.backTo() end
+local function enters() return notTyping() and actions.enterHint() end
+local function backs() return notTyping() and actions.backTo() end
 local function quits() return quitting.isWaiting() and "quit now" or "quit" end
 local function searches() return s.view == "commits" and "search" end
 local function parts() return #app.PARTS[s.view] > 1 and "next part" end
@@ -121,9 +121,11 @@ local PARTS = {
         { "UpArrow", "K", run = cursor("move", -1), when = notTyping, hint = moves, line = "move",
           typed = "\u{2191} \u{2193}, k j", description = "Up and down" },
         { "DownArrow", "J", run = cursor("move", 1), when = notTyping, hint = moves, line = "move" },
-        -- The search field moves the list itself.
+        -- The search field takes these itself.
         { "UpArrow", when = typing, hint = "move", line = "typed" },
         { "DownArrow", when = typing, hint = "move", line = "typed" },
+        { "Enter", when = typing, hint = "to the list", line = "enter" },
+        { "Escape", when = typing, hint = "end search", line = backsAt },
         { "PageUp", run = cursor("page", -1), typed = "PgUp PgDn", description = "A screen up and down" },
         { "PageDown", run = cursor("page", 1) },
         { "Home", run = cursor "first", when = notTyping, typed = "Home End", description = "First and last" },
